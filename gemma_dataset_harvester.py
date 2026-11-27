@@ -20,10 +20,18 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   parsed code, so docstring/string/comment mentions of deprecated APIs never
   quarantine; one shared DEPRECATED_SYMBOLS list drives BOTH the built-in
   detector and the external dataset_freshness_auditor hook.
+- License compliance (R-8): discovery requests cardData so each dataset's
+  upstream license is captured into the state DB (`license` column, schema
+  v4) and exposed via dataset_row; `license_allowlist` (fnmatch patterns,
+  case-insensitive) plus `license_missing_policy` (allow|block) gate each
+  candidate BEFORE any stream-open or LLM call — a disallowed license, or
+  an unpublished one under policy=block, records the terminal
+  LICENSE_BLOCKED status without consuming the retry streak.
 """
 
 import argparse
 import ast
+import fnmatch
 import hashlib
 import json
 import os
@@ -256,6 +264,13 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) 
 #                        all-duplicate datasets do not wear the zero-yield
 #                        cap. Content is in the corpus via its first owner.
 #     REJECTED_BY_GEMMA  Gemma rejected the dataset.
+#     LICENSE_BLOCKED    R-8 policy gate: the dataset's upstream license
+#                        matched no license_allowlist pattern, or no
+#                        license is published and license_missing_policy
+#                        is "block". Skips pre-stream/pre-LLM. A policy
+#                        decision, not a failure: it never consumes the
+#                        attempts streak and, like every non-failure
+#                        outcome, resets it.
 #     YIELD_EXHAUSTED    zero-yield dead-letter: MAX_ZERO_YIELD_ATTEMPTS
 #                        consecutive failures of the count-capped family.
 #     ERROR_EXHAUSTED    transient-error dead-letter: MAX_ERROR_ATTEMPTS
@@ -295,8 +310,9 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) 
 #   (dataset, category) against the current (sha, last_modified) pair — NOT
 #   per-status counters. Every retryable failure recording (either family,
 #   plus EMPTY_DATASET) increments it; a version change or any non-failure
-#   outcome (HARVESTED / HARVESTED_DUP_ONLY / REJECTED_BY_GEMMA) resets it
-#   to 0. The family of the LATEST recording picks the escalation target: a
+#   outcome (HARVESTED / HARVESTED_DUP_ONLY / REJECTED_BY_GEMMA /
+#   LICENSE_BLOCKED) resets it to 0. The family of the LATEST recording
+#   picks the escalation target: a
 #   zero-yield recording escalates to YIELD_EXHAUSTED at
 #   MAX_ZERO_YIELD_ATTEMPTS; a transient-error recording escalates to
 #   ERROR_EXHAUSTED at MAX_ERROR_ATTEMPTS. Sharing one streak means a
@@ -327,9 +343,10 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) 
 #   only purge paths are (a) a COMPLETED row loop and (b)
 #   _reconcile_staging_versions, which requires row status HARVESTED.
 #   Retention of previous-version records is therefore family-scoped:
-#   they are retained across pre-row-loop failures (LOAD_ERROR /
-#   GEMMA_ERROR / EMPTY_DATASET / SCHEMA_INVALID / REJECTED_BY_GEMMA —
-#   all `continue` before the row loop) and across the ERROR_EXHAUSTED
+#   they are retained across pre-row-loop outcomes (LOAD_ERROR /
+#   GEMMA_ERROR / EMPTY_DATASET / SCHEMA_INVALID / REJECTED_BY_GEMMA /
+#   LICENSE_BLOCKED — all `continue` before the row loop) and across the
+#   ERROR_EXHAUSTED
 #   dead-letter (the transient-error family never completes a row loop,
 #   so it never purges). They are NOT retained when the zero-yield
 #   family completes a row loop that stages zero records: the superseded
@@ -344,6 +361,7 @@ TERMINAL_STATUSES = (
     "HARVESTED",
     "HARVESTED_DUP_ONLY",
     "REJECTED_BY_GEMMA",
+    "LICENSE_BLOCKED",
     "YIELD_EXHAUSTED",
     "ERROR_EXHAUSTED",
 )
@@ -370,8 +388,9 @@ _KNOWN_STATUS_CODES = frozenset(
 # R-2: state-DB schema version, mirrored into PRAGMA user_version at open.
 # 0/1 = pre-R-2 (append-era outputs, ungated every-open presence backfill);
 # 2 = versioned staging + compaction + user_version-gated one-shot migrations;
-# 3 = R-5 retry/backoff (`next_eligible_at` column; `attempts` since R-3).
-SCHEMA_VERSION = 3
+# 3 = R-5 retry/backoff (`next_eligible_at` column; `attempts` since R-3);
+# 4 = R-8 license capture (`license` column, populated on every recording).
+SCHEMA_VERSION = 4
 
 
 class HarvesterStateDB:
@@ -385,6 +404,7 @@ class HarvesterStateDB:
                 rank_source TEXT NOT NULL,
                 sha TEXT,
                 last_modified TEXT,
+                license TEXT,
                 status TEXT NOT NULL,
                 records_saved INTEGER DEFAULT 0,
                 quarantined INTEGER DEFAULT 0,
@@ -467,6 +487,7 @@ class HarvesterStateDB:
         self.conn.commit()
         self._ensure_attempts_column()
         self._ensure_next_eligible_at_column()
+        self._ensure_license_column()
 
     def _ensure_attempts_column(self) -> None:
         """Lightweight migration: databases created before R-3 lack `attempts`."""
@@ -484,6 +505,17 @@ class HarvesterStateDB:
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(harvested_datasets)")}
         if "next_eligible_at" not in columns:
             self.conn.execute("ALTER TABLE harvested_datasets ADD COLUMN next_eligible_at TEXT")
+            self.conn.commit()
+
+    def _ensure_license_column(self) -> None:
+        """
+        Lightweight migration: databases created before R-8 (schema < 4)
+        lack `license`. Existing rows keep NULL (their license was never
+        captured); the column populates on each row's next recording.
+        """
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(harvested_datasets)")}
+        if "license" not in columns:
+            self.conn.execute("ALTER TABLE harvested_datasets ADD COLUMN license TEXT")
             self.conn.commit()
 
     def needs_harvest(self, dataset_id: str, category: str, sha: Optional[str], last_modified: str) -> bool:
@@ -533,6 +565,7 @@ class HarvesterStateDB:
         records_saved: int = 0,
         quarantined: int = 0,
         schema_map: Optional[Dict[str, Any]] = None,
+        license: Optional[str] = None,
     ):
         """
         Records one harvest outcome and advances the R-5 retry state machine
@@ -542,6 +575,10 @@ class HarvesterStateDB:
         short code, with the detail routed to schema_json.error_detail;
         unknown statuses are truncated to 64 chars. The stored status is
         therefore always <= 64 chars and never carries raw exception text.
+
+        `license` (R-8): the dataset's upstream license as captured at
+        discovery time — None when none is published/available. Stored on
+        every recording; legacy pre-R-8 rows carry NULL until re-recorded.
         """
         base_code = status.split(":", 1)[0].strip()
         detail = status.split(":", 1)[1].strip() if ":" in status else ""
@@ -596,12 +633,13 @@ class HarvesterStateDB:
         self.conn.execute(
             """
             INSERT INTO harvested_datasets
-                (dataset_id, category, rank_source, sha, last_modified, status, records_saved, quarantined, schema_json, attempts, next_eligible_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (dataset_id, category, rank_source, sha, last_modified, license, status, records_saved, quarantined, schema_json, attempts, next_eligible_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(dataset_id, category) DO UPDATE SET
                 rank_source=excluded.rank_source,
                 sha=excluded.sha,
                 last_modified=excluded.last_modified,
+                license=excluded.license,
                 status=excluded.status,
                 records_saved=excluded.records_saved,
                 quarantined=excluded.quarantined,
@@ -616,6 +654,7 @@ class HarvesterStateDB:
                 rank_source,
                 sha,
                 last_modified,
+                license,
                 stored_status,
                 records_saved,
                 quarantined,
@@ -714,7 +753,7 @@ class HarvesterStateDB:
     def dataset_row(self, dataset_id: str, category: str) -> Optional[Dict[str, Any]]:
         """The harvested_datasets row for (dataset_id, category), or None."""
         cur = self.conn.execute(
-            "SELECT dataset_id, category, rank_source, sha, last_modified, status,"
+            "SELECT dataset_id, category, rank_source, sha, last_modified, license, status,"
             " records_saved, quarantined, schema_json, attempts, next_eligible_at, updated_at"
             " FROM harvested_datasets WHERE dataset_id=? AND category=?",
             (dataset_id, category),
@@ -728,13 +767,14 @@ class HarvesterStateDB:
             "rank_source": row[2],
             "sha": row[3],
             "last_modified": row[4],
-            "status": row[5],
-            "records_saved": row[6],
-            "quarantined": row[7],
-            "schema_json": row[8],
-            "attempts": row[9],
-            "next_eligible_at": row[10],
-            "updated_at": row[11],
+            "license": row[5],
+            "status": row[6],
+            "records_saved": row[7],
+            "quarantined": row[8],
+            "schema_json": row[9],
+            "attempts": row[10],
+            "next_eligible_at": row[11],
+            "updated_at": row[12],
         }
 
     def rebuild_category_presence(self, category: str, occurrences: List[Tuple[str, str, str, str]]) -> None:
@@ -1487,21 +1527,184 @@ def _compact_category(out_dir: Path, category: str, state_db: HarvesterStateDB, 
     state_db.rebuild_category_presence(category, presence_rows)
 
 
+# ---------------------------------------------------------------------------
+# R-8 (H-4): license capture & allowlist gate.
+#
+# Discovery enrichment: expand=["cardData", ...] is the ONLY supported way
+# to obtain licenses from list_datasets on hub 1.x. Live-verified on the
+# installed hub 1.33.0 (2026-11-27): the task row's literal
+# expand=["license"] is a server-side 400 ("Invalid option: expected one
+# of ... cardData ..."), and default expand-less list responses return
+# card_data=None. cardData is therefore requested TOGETHER WITH the
+# properties the harvester already consumes (gated / lastModified / sha),
+# because the Hub returns ONLY the listed properties when expand is used —
+# requesting cardData alone would silently break gated filtering and
+# version tracking.
+#
+# Compatibility (fenced-mock contract): the enriched call is attempted
+# first and falls back on TypeError — raised by every test double (the
+# fenced MockHfApi signature has no expand kwarg) and by pre-expand hub
+# versions (the requirements floor 0.23.0 predates the kwarg) — to the
+# plain unenriched call. Such datasets carry no license and flow through
+# the missing-license policy below. requirements.txt is deliberately
+# untouched (R-16 owns pinning; flag only).
+#
+# Matching: fnmatch patterns, case-insensitive (both sides lowercased;
+# fnmatchcase avoids the platform-dependent normcase of fnmatch.fnmatch).
+# A multi-license dataset (card `license: [a, b]`, joined "a | b") passes
+# only when EVERY listed license matches — a dataset partly under a
+# disallowed license is blocked. Config validation proper is R-9: missing
+# keys fall back to the permissive defaults below.
+# ---------------------------------------------------------------------------
+
+# Default permissive allowlist (auditor-ruled composition). NOTE: "cc-by*"
+# is deliberately broad — it also matches -nc-/-sa- variants; operators
+# tightening compliance narrow it in categories.yaml. "other" and
+# "public-domain" cover the Hub's generic tags for unclassified/public
+# content.
+DEFAULT_LICENSE_ALLOWLIST = (
+    "mit",
+    "apache-2.0",
+    "bsd-*",
+    "cc-by*",
+    "cc0-*",
+    "public-domain",
+    "unlicense",
+    "other",
+)
+DEFAULT_LICENSE_MISSING_POLICY = "allow"
+# "cardData" carries the license (DatasetCardData.license on hub 1.x); the
+# other three keep the discovery contract intact under expand.
+_LICENSE_EXPAND_PROPERTIES = ("cardData", "gated", "lastModified", "sha")
+# Storage cap for one canonical license string (cards are untrusted YAML).
+_LICENSE_MAX_CHARS = 500
+
+
+def _normalize_license_value(value: Any) -> Optional[str]:
+    """
+    Canonical one-line license string from an untrusted card value:
+    str -> trimmed; list/tuple -> non-empty string entries joined with
+    " | " (None entries skipped); other truthy values -> str(). None /
+    empty -> None. Capped at _LICENSE_MAX_CHARS.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+    elif isinstance(value, (list, tuple)):
+        parts: List[str] = []
+        for item in value:
+            if item is None:
+                continue
+            item_text = str(item).strip()
+            if item_text:
+                parts.append(item_text)
+        text = " | ".join(parts)
+    else:
+        text = str(value).strip()
+    if not text:
+        return None
+    return text[:_LICENSE_MAX_CHARS]
+
+
+def _extract_dataset_license(ds_info: Any) -> Optional[str]:
+    """
+    R-8 (H-4): best-effort upstream license for a discovery-listed dataset,
+    or None when none is published/available. Never raises.
+
+    Read defensively, in order: a direct `license` attribute first (future
+    hub versions / test doubles), then `card_data` — on hub 1.x a
+    DatasetCardData object exposing `.license` (str | list | None); a
+    plain mapping is also accepted for duck-typed doubles. An unreadable
+    card degrades to None; the license_missing_policy then decides.
+    """
+    direct = _normalize_license_value(getattr(ds_info, "license", None))
+    if direct is not None:
+        return direct
+    card_data = getattr(ds_info, "card_data", None)
+    if card_data is None:
+        return None
+    if isinstance(card_data, dict):
+        return _normalize_license_value(card_data.get("license"))
+    return _normalize_license_value(getattr(card_data, "license", None))
+
+
+def _license_allowed(license_value: str, allowlist: List[str]) -> bool:
+    """
+    True when EVERY listed license of `license_value` matches at least one
+    fnmatch pattern in `allowlist`, case-insensitively. Multi-license
+    values use the " | " join produced by _normalize_license_value.
+    """
+    parts = [part for part in (seg.strip() for seg in license_value.split("|")) if part]
+    if not parts:
+        return False
+    lowered_patterns = [pattern.strip().lower() for pattern in allowlist]
+    return all(
+        any(fnmatch.fnmatchcase(part.lower(), pattern) for pattern in lowered_patterns)
+        for part in parts
+    )
+
+
+def _license_allowlist_from_config(raw: Any) -> List[str]:
+    """
+    Coerces the `license_allowlist` config value into a pattern list.
+    A single string is one pattern; missing/non-collection values fall
+    back to DEFAULT_LICENSE_ALLOWLIST, as does an explicitly empty result
+    (fail-open, consistent with the corrupt-timer policy; R-9 owns real
+    config validation).
+    """
+    if isinstance(raw, str):
+        patterns = [raw]
+    elif isinstance(raw, (list, tuple)):
+        patterns = [str(item).strip() for item in raw]
+    else:
+        patterns = list(DEFAULT_LICENSE_ALLOWLIST)
+    cleaned = [pattern for pattern in patterns if pattern]
+    return cleaned or list(DEFAULT_LICENSE_ALLOWLIST)
+
+
+def _list_datasets_enriched(api: Any, search_query: str, sort_key: str, limit: int) -> Any:
+    """
+    list_datasets with license enrichment (expand=["cardData", ...]).
+
+    Falls back to the plain unenriched call on TypeError — the signature
+    every test double and pre-expand hub version presents — so discovery
+    never breaks when the kwarg is unsupported; those datasets simply
+    carry no license (license_missing_policy then applies). Any other
+    exception (network, HTTP) propagates to the caller's existing
+    per-rank-source handling unchanged.
+    """
+    try:
+        return api.list_datasets(
+            search=search_query,
+            sort=sort_key,
+            limit=limit,
+            expand=list(_LICENSE_EXPAND_PROPERTIES),
+        )
+    except TypeError:
+        return api.list_datasets(search=search_query, sort=sort_key, limit=limit)
+
+
 def fetch_top_datasets(api: Any, search_query: str, top_k: int) -> List[Tuple[str, Any]]:
     """
     Fetches top_k datasets by downloads, likes, and trending_score in order,
     skipping duplicates and gated repos within the discovery pass.
+
+    R-8: each rank source is requested through _list_datasets_enriched so
+    the returned DatasetInfo objects carry cardData (license) where the
+    installed hub version supports it; unsupported expand signatures
+    degrade transparently to the plain call.
     """
     seen_ids = set()
     ordered: List[Tuple[str, Any]] = []
 
     for sort_key in ("downloads", "likes", "trending_score"):
         try:
-            results = list(api.list_datasets(search=search_query, sort=sort_key, limit=top_k * 2))
+            results = list(_list_datasets_enriched(api, search_query, sort_key, top_k * 2))
         except Exception:
             if sort_key == "trending_score":
                 try:
-                    results = list(api.list_datasets(search=search_query, sort="trendingScore", limit=top_k * 2))
+                    results = list(_list_datasets_enriched(api, search_query, "trendingScore", top_k * 2))
                 except Exception:
                     continue
             else:
@@ -1539,6 +1742,15 @@ def harvest_category(
     llm_cfg = global_cfg["local_llm"]
     max_rows = global_cfg["max_samples_per_dataset"]
     holdout_ratio = global_cfg["eval_holdout_ratio"]
+    # R-8 (H-4): license gate config. Missing keys fall back to the
+    # permissive module defaults; schema validation proper is R-9.
+    license_allowlist = _license_allowlist_from_config(global_cfg.get("license_allowlist"))
+    block_missing_license = (
+        str(global_cfg.get("license_missing_policy") or DEFAULT_LICENSE_MISSING_POLICY)
+        .strip()
+        .lower()
+        == "block"
+    )
 
     summary = {
         "category": category,
@@ -1574,6 +1786,46 @@ def harvest_category(
             summary["datasets_skipped"] += 1
             continue
 
+        # R-8 (H-4): license gate — the earliest skip point where a state-DB
+        # recording is possible (post needs_harvest, pre stream-open/LLM, so
+        # a blocked license spends neither). The license rides on the
+        # discovery object (cardData enrichment; None when discovery could
+        # not supply one — legacy hubs / test doubles). LICENSE_BLOCKED is
+        # terminal-for-this-version (R-5 taxonomy): re-enabled only by an
+        # upstream version change, never by a timer or attempt cap.
+        license_value = _extract_dataset_license(ds_info)
+        license_note: Dict[str, Any] = {}
+        if license_value is None:
+            if block_missing_license:
+                state_db.record_result(
+                    ds_id,
+                    category,
+                    rank_source,
+                    sha,
+                    last_mod,
+                    "LICENSE_BLOCKED",
+                    schema_map={"reason": "license information unavailable; blocked by license_missing_policy=block"},
+                    license=None,
+                )
+                continue
+            # Permissive missing-license policy: proceed, but mark every
+            # recording for this dataset with a visible warning.
+            license_note["license_warning"] = (
+                "license information unavailable; proceeded under license_missing_policy=allow"
+            )
+        elif not _license_allowed(license_value, license_allowlist):
+            state_db.record_result(
+                ds_id,
+                category,
+                rank_source,
+                sha,
+                last_mod,
+                "LICENSE_BLOCKED",
+                schema_map={"reason": f"license {license_value!r} not matched by license_allowlist"[:500]},
+                license=license_value,
+            )
+            continue
+
         try:
             stream = loader(ds_id, split="train", streaming=True)
             preview_rows = []
@@ -1584,7 +1836,16 @@ def harvest_category(
                 except StopIteration:
                     break
             if not preview_rows:
-                state_db.record_result(ds_id, category, rank_source, sha, last_mod, "EMPTY_DATASET")
+                state_db.record_result(
+                    ds_id,
+                    category,
+                    rank_source,
+                    sha,
+                    last_mod,
+                    "EMPTY_DATASET",
+                    schema_map=license_note or None,
+                    license=license_value,
+                )
                 continue
         except Exception as exc:
             # NOTE (QAQC R-2 iter1, non-blocking): after a pre-row-loop
@@ -1600,7 +1861,8 @@ def harvest_category(
                 sha,
                 last_mod,
                 "LOAD_ERROR",
-                schema_map={"error_detail": str(exc)[:500]},
+                schema_map={**license_note, "error_detail": str(exc)[:500]},
+                license=license_value,
             )
             continue
 
@@ -1622,7 +1884,8 @@ def harvest_category(
                 sha,
                 last_mod,
                 "SCHEMA_INVALID",
-                schema_map={"reason": str(exc)[:500]},
+                schema_map={**license_note, "reason": str(exc)[:500]},
+                license=license_value,
             )
             continue
         except Exception as exc:
@@ -1635,13 +1898,21 @@ def harvest_category(
                 sha,
                 last_mod,
                 "GEMMA_ERROR",
-                schema_map={"error_detail": str(exc)[:500]},
+                schema_map={**license_note, "error_detail": str(exc)[:500]},
+                license=license_value,
             )
             continue
 
         if schema_map.get("accept") is not True:
             state_db.record_result(
-                ds_id, category, rank_source, sha, last_mod, "REJECTED_BY_GEMMA", schema_map=schema_map
+                ds_id,
+                category,
+                rank_source,
+                sha,
+                last_mod,
+                "REJECTED_BY_GEMMA",
+                schema_map={**license_note, **schema_map},
+                license=license_value,
             )
             summary["datasets_rejected"] += 1
             continue
@@ -1665,7 +1936,8 @@ def harvest_category(
                 sha,
                 last_mod,
                 "SCHEMA_INVALID",
-                schema_map={"reason": reason[:500]},
+                schema_map={**license_note, "reason": reason[:500]},
+                license=license_value,
             )
             continue
 
@@ -1817,7 +2089,8 @@ def harvest_category(
             harvest_status,
             records_saved=saved_count,
             quarantined=quar_count,
-            schema_map=schema_map,
+            schema_map={**license_note, **schema_map},
+            license=license_value,
         )
         if harvest_status == "HARVESTED":
             summary["datasets_harvested"] += 1

@@ -543,7 +543,7 @@ def test_migration_v2_to_v3_adds_next_eligible_at(tmp_path):
     conn.commit()
     conn.close()
 
-    assert gh.SCHEMA_VERSION == 3
+    assert gh.SCHEMA_VERSION >= 3  # R-8 raised the floor to 4; this test pins the v2 -> v3 step
     db = HarvesterStateDB(db_path)
     columns = {row[1] for row in db.conn.execute("PRAGMA table_info(harvested_datasets)")}
     assert "next_eligible_at" in columns

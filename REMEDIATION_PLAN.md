@@ -78,6 +78,8 @@ Row: explicit yaml-missing error, config schema validation, per-category try/exc
 - Manifest written incrementally (always reflects completed categories); per-category isolation (one failure doesn't abort the run); unknown `--category` fails before any work; missing PyYAML → clear RuntimeError.
 - **[carried R-1/R-3/R-4/R-2]** summary counters + per-dataset manifest visibility: `schema_invalid`, `harvested_empty`, `yield_exhausted`, `duplicates_skipped` (currently category-level — make per-dataset visible), dup-only datasets, version-bump-purged-to-zero events (purge event in manifest), unattributable/torn staging file warnings; document corpus-retention semantics per status family in the manifest (NOTE: retention is family-scoped, not universal — pre-row-loop failures and ERROR_EXHAUSTED retain the previous version; the zero-yield family purges per ratified R-2 revise-to-latest policy; see R-5 taxonomy doc-block); consider operator flag `purge_on_empty_harvest` (auditor: only if corpus-loss pain reported — decision deferred here, document the option).
 - Config validation: dataclass/dict-schema for `categories.yaml` (all keys `harvester.*` + per-category), clear errors naming the missing key. Dead keys `seq_len`/`verifier`: leave to R-11 (validation must not reject them yet).
+- **[carried R-8 audit, EXPLICIT acceptance]** manifest lists license per harvested dataset AND LICENSE_BLOCKED rows (policy auditability); validator rejects an explicitly-empty `license_allowlist` loudly (no silent widening to permissive default); weigh per-record license stamping at staging write (self-describing corpus slices); take an explicit position on `HARVESTED_DUP_ONLY` in `datasets_harvested`; document per-status meaning of `records_saved` (=0 on failure recordings despite live corpus).
+- **[carried R-8 audit, taxonomy freeze]** status set is final at 11 post-R-8/R-9 — build counters over it; R-12's TRUNCATED must NOT become a 12th status.
 - Fence: `logging` migration is R-16 — R-9 may add counters/manifest fields but keep `print()` surface as-is.
 
 ### R-6 — Revision stage: quarantine → revise → reintegrate (P1, ~3 dd, feature capstone) — fixes H-2
@@ -99,7 +101,8 @@ Row: include decorator lines, support `ast.AsyncFunctionDef`; document top-level
 ### R-12 — Discovery & streaming robustness (P2, ~1 dd)
 Row: log/count `list_datasets` exceptions; abort category loudly if all rank sources fail; re-open stream after LLM verdict; track `rows_scanned` + `TRUNCATED` flag. Fixes M-3/M-4/M-5.
 - Discovery: capture exception type/message per rank source into summary (`discovery_errors`); all-three-failed → category-level error in manifest (R-9 surface) + no silent zero-candidate run.
-- Streaming: close/discard the preview iterator before the LLM call; open a FRESH stream for bulk consumption after acceptance (fixes idle-connection stalls). Rows scanned vs saved tracked; cap-binding → `TRUNCATED` visible in state DB (short status suffix or schema_json field — M-6 discipline).
+- Streaming: close/discard the preview iterator before the LLM call; open a FRESH stream for bulk consumption after acceptance (fixes idle-connection stalls). Rows scanned vs saved tracked; cap-binding → `TRUNCATED` visible in state DB as a **schema_json/column signal, NOT a 12th status** (taxonomy frozen post-R-9 — R-8 auditor directive).
+- **[carried R-8 audit]** broaden the `_list_datasets_enriched` fallback beyond `TypeError` (e.g. HTTP-400/BadRequest on expand) as part of the discovery-error rework — today a non-TypeError expand failure falls into the M-3 discovery-swallow class this task fixes.
 - Fence: `print()`→`logging` is R-16; use summary counters for now.
 
 ### R-13 — Schema-map cache (P2, ~0.5 dd)
@@ -133,6 +136,7 @@ Row: pyproject.toml, CI (pytest+pyflakes, py 3.11/3.13), logging migration, `ens
 - Remaining: `pyproject.toml` with tested dependency ranges (hub floor vs `expand`/sort-key contract — test against 0.x AND 1.x or raise floor deliberately; `datasets` compatibility with py3.14 verified or documented; libcst iff R-6 adopted it); GitHub Actions CI.
 - **CI gate rule [carried baseline QAQC]:** never gate on `probe_findings.py` exit code (0 = all defects reproduce). Convert probes to a **regression sentinel**: add an `--expect-fixed` mode (or pytest wrapper) asserting all 13 probes print INFO once R-5/R-7/R-10 land; until then gate on the per-probe mapping in SKILL.md.
 - `logging` migration (replace `print()`), `ensure_ascii=False` on all `json.dumps` record writes, run lockfile (concurrent instance exits with clear message), staging `.tmp` sweep + rotation policy, `YIELD_EXHAUSTED`/dead-letter operator recovery doc or CLI flag **[carried R-3/R-5]**.
+- **[carried R-8 audit]** CLI-ify the DELETE-row recovery for LICENSE_BLOCKED/YIELD_EXHAUSTED/ERROR_EXHAUSTED (operator widens allowlist or fixes LLM → one command re-qualifies); optional one-off license backfill pass for pre-R-8 NULL rows; operator-doc line for the stale-block recovery path.
 - **[carried R-2 craft]** convert process-prose NOTE comments (harvester ~:493, ~:1271 "QAQC iter-1" phrasing) to plain engineering notes.
 - Verify `datasets` actually installs/works in target env (audit Appendix C anomaly).
 

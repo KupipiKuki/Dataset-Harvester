@@ -4,6 +4,24 @@ harvester:
   eval_holdout_ratio: 0.10
   output_dir: "./harvested_datasets"
   state_db: "./harvester_state.db"
+  # R-8 license compliance gate. fnmatch patterns, matched case-insensitively
+  # against each dataset's upstream license; a dataset whose license matches
+  # NO pattern is skipped pre-LLM with LICENSE_BLOCKED status. Multi-license
+  # datasets pass only when EVERY listed license passes. NOTE: "cc-by*" also
+  # matches -nc-/-sa- variants — narrow it here for stricter compliance.
+  license_allowlist:
+    - "mit"
+    - "apache-2.0"
+    - "bsd-*"
+    - "cc-by*"
+    - "cc0-*"
+    - "public-domain"
+    - "unlicense"
+    - "other"
+  # allow|block — what to do when NO license is published: "allow" proceeds
+  # and records a license_warning on the dataset's state rows; "block"
+  # records LICENSE_BLOCKED. Defaults in code when absent: allow.
+  license_missing_policy: "allow"
   local_llm:
     model: "gemma3:12b"
     base_url: "http://localhost:11434/v1"
