@@ -16,6 +16,10 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   ERROR_EXHAUSTED after MAX_ERROR_ATTEMPTS consecutive failures; EMPTY_DATASET
   is stable until the upstream (sha, last_modified) pair changes; status is
   always a short bounded code (detail lives in schema_json, never status).
+- Freshness checking is AST-based (R-7): deprecation detection walks the
+  parsed code, so docstring/string/comment mentions of deprecated APIs never
+  quarantine; one shared DEPRECATED_SYMBOLS list drives BOTH the built-in
+  detector and the external dataset_freshness_auditor hook.
 """
 
 import argparse
@@ -904,30 +908,172 @@ def normalize_row(
     ]
 
 
-def check_freshness(record: Dict[str, Any], category: str) -> Tuple[bool, List[str]]:
-    if HAS_FRESHNESS_AUDITOR:
-        if category in ("python", "power_systems"):
-            status, reasons = audit_python_record(
-                record,
-                deprecated_symbols={"append", "iteritems", "np.bool", "np.int"},
-                run_strict_deprecation_check=False,
-            )
-            return (status == "FRESH"), reasons
-        if category == "java":
-            status, reasons = audit_java_record(record)
-            return (status == "FRESH"), reasons
+# ---------------------------------------------------------------------------
+# R-7 (H-3): freshness / deprecation checking.
+#
+# DEPRECATED_SYMBOLS is the ONE symbol list for BOTH check paths: the
+# external dataset_freshness_auditor call (deprecated_symbols=...) and the
+# built-in AST detector below both derive their notion of "deprecated" from
+# this single constant, so the two paths can never drift apart again (the
+# pre-R-7 asymmetry: the fallback substring-matched "np.int(" while the
+# auditor list said "np.int").
+#
+# "append" was REMOVED (R-7): list.append is modern Python; passing it as a
+# deprecated symbol risked mass false-quarantine of ordinary code through
+# the external auditor's symbol matching. Verification attempt
+# (2026-11-27): dataset_freshness_auditor is NOT installed in this
+# environment (ModuleNotFoundError on import; importlib.util.find_spec ->
+# None; no distribution in site-packages), so its semantics for "append"
+# could not be inspected. Per the remediation-plan default, removal is
+# correct. If a future install reveals an intended meaning, re-add it HERE
+# only — both paths follow this constant automatically.
+# ---------------------------------------------------------------------------
 
-    # Lightweight built-in fallback check when dataset_freshness_auditor is not installed
-    if category in ("python", "power_systems"):
-        code = record.get("full_code", "")
-        try:
-            ast.parse(code)
-        except SyntaxError as exc:
-            return False, [f"SyntaxError: {exc}"]
-        for bad in (".iteritems(", "np.bool", "np.int("):
-            if bad in code:
-                return False, [f"Deprecated API pattern: {bad}"]
+DEPRECATED_SYMBOLS = frozenset({"iteritems", "np.bool", "np.int"})
+
+# Module aliases accepted for dotted deprecated symbols: the spelled form
+# "np.bool" also matches "numpy.bool" (and vice versa). Attribute names are
+# compared with EXACT equality, so np.int64 / np.bool_ never match the
+# shorter np.int / np.bool (no prefix matching — the other pre-R-7 defect).
+_NUMPY_MODULE_ALIASES = frozenset({"np", "numpy"})
+
+
+def _deprecated_symbol_patterns() -> Tuple[Dict[str, frozenset], frozenset]:
+    """
+    Derives the AST matching patterns from DEPRECATED_SYMBOLS so the
+    built-in detector and the external-auditor symbol list are identical by
+    construction (single source of truth).
+
+    Returns (dotted, bare):
+      dotted — attr name -> accepted module aliases ("bool" -> {"np", "numpy"})
+      bare   — bare method names matched on CALL receivers ("iteritems")
+    """
+    dotted: Dict[str, set] = {}
+    bare: set = set()
+    for symbol in DEPRECATED_SYMBOLS:
+        if "." in symbol:
+            module_name, attr = symbol.split(".", 1)
+            aliases = dotted.setdefault(attr, set())
+            # Either spelled alias form ("np." / "numpy.") enables both.
+            if module_name in _NUMPY_MODULE_ALIASES:
+                aliases.update(_NUMPY_MODULE_ALIASES)
+            else:
+                aliases.add(module_name)
+        else:
+            bare.add(symbol)
+    return ({attr: frozenset(aliases) for attr, aliases in dotted.items()}, frozenset(bare))
+
+
+def _python_deprecation_reasons(full_code: str) -> List[str]:
+    """
+    R-7 (H-3): AST-based deprecation detection for python-family records.
+
+    Walks the parsed module for ACTUAL code references — ast.Attribute
+    nodes like np.bool / numpy.int (in an assignment, a call, a return, or
+    any other reference) and ast.Call nodes whose func is a `.iteritems`
+    attribute — so strings, comments, and docstrings never trigger a
+    quarantine (probe P3). Longer attribute names never match by prefix:
+    np.int64 / np.bool_ pass. Bare ast.Name matching is deliberately
+    excluded: a deprecated name imported directly (`from numpy import
+    bool`) is indistinguishable at use sites from the builtin, so matching
+    bare Names would quarantine ordinary code.
+
+    Parse-reuse note: the raw-code-file path (slice_python_functions)
+    parses the WHOLE source file per row, while this checker parses each
+    record's already-sliced full_code — a different (subset) text — and
+    records are plain JSON-serializable dicts flowing into staging, so
+    there is no clean plumbing path for the tree. We deliberately accept
+    the second (cheap, per-function) parse rather than contort the record
+    schema (flagged: simplicity chosen over reuse, per plan §3 R-7).
+
+    Returns reasons sorted by (line, symbol) — deterministic; each reason
+    carries the offending symbol plus its line number. Unparseable code
+    returns a single SyntaxError reason (existing quarantine behavior).
+    """
+    try:
+        tree = ast.parse(full_code)
+    except SyntaxError as exc:
+        return [f"SyntaxError: {exc}"]
+    dotted, bare = _deprecated_symbol_patterns()
+    hits: List[Tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            aliases = dotted.get(node.attr)
+            if (
+                aliases is not None
+                and isinstance(node.value, ast.Name)
+                and node.value.id in aliases
+            ):
+                hits.append((node.lineno, f"{node.value.id}.{node.attr}"))
+        elif isinstance(node, ast.Call):
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr in bare
+            ):
+                hits.append((node.lineno, f".{node.func.attr}()"))
+    hits.sort()
+    return [f"Deprecated API pattern: {symbol} at line {lineno}" for lineno, symbol in hits]
+
+
+def _freshness_python_ast(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
+    """python / power_systems strategy: external auditor when installed, AST detector otherwise."""
+    if HAS_FRESHNESS_AUDITOR:
+        status, reasons = audit_python_record(
+            record,
+            deprecated_symbols=DEPRECATED_SYMBOLS,
+            run_strict_deprecation_check=False,
+        )
+        return (status == "FRESH"), reasons
+    reasons = _python_deprecation_reasons(str(record.get("full_code", "") or ""))
+    return (not reasons), reasons
+
+
+def _freshness_java_external(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
+    """
+    java strategy: the external auditor when installed. Known gap (owned by
+    the external package's availability, unchanged pre-R-7 behavior): there
+    is no built-in java fallback, so java records pass freshness when
+    dataset_freshness_auditor is absent.
+    """
+    if HAS_FRESHNESS_AUDITOR:
+        status, reasons = audit_java_record(record)
+        return (status == "FRESH"), reasons
     return True, []
+
+
+def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
+    return True, []
+
+
+# R-11 SEAM (strategy interface, deliberately NOT wired to config yet):
+# FRESHNESS_STRATEGIES maps each category to a strategy NAME; the registry
+# maps names to checkers. A per-category `verifier` config value
+# (categories.yaml key, dead today under M-2) can later select the strategy
+# by overriding this mapping before the row loop, e.g.
+# FRESHNESS_STRATEGIES[category] = cat_cfg["verifier"]. No config key is
+# read here — R-11 owns the wiring; this is only the seam.
+FRESHNESS_STRATEGIES: Dict[str, str] = {
+    "python": "python_ast",
+    "power_systems": "python_ast",
+    "java": "java_external",
+}
+FRESHNESS_STRATEGY_REGISTRY: Dict[str, Callable[[Dict[str, Any]], Tuple[bool, List[str]]]] = {
+    "python_ast": _freshness_python_ast,
+    "java_external": _freshness_java_external,
+    "passthrough": _freshness_passthrough,
+}
+
+
+def check_freshness(record: Dict[str, Any], category: str) -> Tuple[bool, List[str]]:
+    """
+    Freshness gate for one normalized record, consumed in the harvest row
+    loop BEFORE any staging write. Signature (record, category) ->
+    (is_fresh, reasons) is unchanged from the baseline. Dispatches through
+    the R-11 strategy seam; unknown categories pass through fresh.
+    """
+    strategy = FRESHNESS_STRATEGIES.get(category, "passthrough")
+    checker = FRESHNESS_STRATEGY_REGISTRY[strategy]
+    return checker(record)
 
 
 def _content_sha256(full_code: str) -> str:
