@@ -1,0 +1,47 @@
+harvester:
+  top_k: 20
+  max_samples_per_dataset: 500
+  eval_holdout_ratio: 0.10
+  output_dir: "./harvested_datasets"
+  state_db: "./harvester_state.db"
+  local_llm:
+    model: "gemma3:12b"
+    base_url: "http://localhost:11434/v1"
+    api_key: "local-no-key"
+
+categories:
+  physics:
+    search_query: "physics"
+    modality: "science_qa"
+    seq_len: 256
+    verifier: "sympy_symbolic"
+  chemistry:
+    search_query: "chemistry"
+    modality: "science_qa"
+    seq_len: 256
+    verifier: "sympy_symbolic"
+  biology:
+    search_query: "biology"
+    modality: "science_qa"
+    seq_len: 256
+    verifier: "factual_qa"
+  electrical:
+    search_query: "electrical engineering circuits"
+    modality: "science_qa"
+    seq_len: 256
+    verifier: "sympy_symbolic"
+  power_systems:
+    search_query: "power systems grid"
+    modality: "code_or_qa"
+    seq_len: 256
+    verifier: "python_ast_exec"
+  python:
+    search_query: "python code"
+    modality: "code"
+    seq_len: 256
+    verifier: "python_ast_exec"
+  java:
+    search_query: "java code"
+    modality: "code"
+    seq_len: 256
+    verifier: "java_static"

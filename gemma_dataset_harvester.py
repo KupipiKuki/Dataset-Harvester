@@ -1,0 +1,512 @@
+"""
+Gemma Local Dataset Harvester for NCM Specialist Roster.
+- Fetches top-K downloaded, liked, and trending datasets per category from HuggingFace Hub.
+- Tracks seen datasets & upstream SHA/last_modified in SQLite to skip repeats and catch updates.
+- Uses a local Gemma model (OpenAI-compatible endpoint) to verify relevance and infer column mappings.
+- Normalizes records into unified NCM schema: {domain, header, full_code, unit_tests, source_dataset}.
+- Hooks into dataset_freshness_auditor (if installed on PYTHONPATH) and writes leak-free train/eval splits.
+"""
+
+import argparse
+import ast
+import hashlib
+import json
+import sqlite3
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+try:
+    from datasets import load_dataset as hf_load_dataset
+except ImportError:
+    hf_load_dataset = None
+
+try:
+    from huggingface_hub import HfApi
+except ImportError:
+    HfApi = None
+
+# Optional hook into your existing dataset_freshness_auditor package
+try:
+    from dataset_freshness_auditor.scripts.audit_and_revise import audit_python_record
+    from dataset_freshness_auditor.scripts.multilang_auditors import audit_java_record
+    HAS_FRESHNESS_AUDITOR = True
+except ImportError:
+    HAS_FRESHNESS_AUDITOR = False
+
+
+GEMMA_SCHEMA_PROMPT = """You are a dataset curation engineer preparing training data for a small Next-Concept Modeling (NCM) specialist.
+Inspect the HuggingFace dataset metadata and 3 sample rows below.
+
+Determine:
+1. Whether this dataset is genuinely relevant and usable text/code/Q&A for the target category (reject image-only, audio-only, or spam datasets).
+2. Which columns map to:
+   - `header_col`: prompt, question, instruction, or function signature/docstring
+   - `target_col`: code, answer, solution, or full text
+   - `test_col`: optional unit tests column (or null if none)
+   - `is_raw_code_file`: true if `target_col` contains full multi-function source files that need AST slicing, else false.
+
+Return strictly valid JSON:
+{
+  "accept": true/false,
+  "reason": "short explanation",
+  "header_col": "column_name_or_null",
+  "target_col": "column_name_or_null",
+  "test_col": "column_name_or_null",
+  "is_raw_code_file": true/false
+}
+"""
+
+
+class HarvesterStateDB:
+    def __init__(self, db_path: str):
+        self.conn = sqlite3.connect(db_path)
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS harvested_datasets (
+                dataset_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                rank_source TEXT NOT NULL,
+                sha TEXT,
+                last_modified TEXT,
+                status TEXT NOT NULL,
+                records_saved INTEGER DEFAULT 0,
+                quarantined INTEGER DEFAULT 0,
+                schema_json TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (dataset_id, category)
+            )
+            """
+        )
+        self.conn.commit()
+
+    def needs_harvest(self, dataset_id: str, category: str, sha: Optional[str], last_modified: str) -> bool:
+        cur = self.conn.execute(
+            "SELECT sha, last_modified, status FROM harvested_datasets WHERE dataset_id=? AND category=?",
+            (dataset_id, category),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return True
+        prev_sha, prev_mod, prev_status = row
+        if prev_status in ("HARVESTED", "REJECTED_BY_GEMMA") and prev_sha == sha and prev_mod == last_modified:
+            return False
+        return True
+
+    def record_result(
+        self,
+        dataset_id: str,
+        category: str,
+        rank_source: str,
+        sha: Optional[str],
+        last_modified: str,
+        status: str,
+        records_saved: int = 0,
+        quarantined: int = 0,
+        schema_map: Optional[Dict[str, Any]] = None,
+    ):
+        now = datetime.now(timezone.utc).isoformat()
+        self.conn.execute(
+            """
+            INSERT INTO harvested_datasets
+                (dataset_id, category, rank_source, sha, last_modified, status, records_saved, quarantined, schema_json, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dataset_id, category) DO UPDATE SET
+                rank_source=excluded.rank_source,
+                sha=excluded.sha,
+                last_modified=excluded.last_modified,
+                status=excluded.status,
+                records_saved=excluded.records_saved,
+                quarantined=excluded.quarantined,
+                schema_json=excluded.schema_json,
+                updated_at=excluded.updated_at
+            """,
+            (
+                dataset_id,
+                category,
+                rank_source,
+                sha,
+                last_modified,
+                status,
+                records_saved,
+                quarantined,
+                json.dumps(schema_map or {}),
+                now,
+            ),
+        )
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+
+def ask_gemma_schema_map(
+    dataset_id: str,
+    category: str,
+    modality: str,
+    sample_rows: List[Dict[str, Any]],
+    model: str,
+    base_url: str,
+    api_key: str,
+) -> Dict[str, Any]:
+    compact_samples = [{k: str(v)[:350] for k, v in row.items()} for row in sample_rows[:3]]
+    user_msg = (
+        f"Target Category: {category} (modality: {modality})\n"
+        f"Dataset ID: {dataset_id}\n"
+        f"Sample Rows:\n{json.dumps(compact_samples, indent=2)}"
+    )
+
+    body = json.dumps(
+        {
+            "model": model,
+            "temperature": 0.0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": GEMMA_SCHEMA_PROMPT},
+                {"role": "user", "content": user_msg},
+            ],
+        }
+    ).encode("utf-8")
+
+    req = urllib.request.Request(
+        url=f"{base_url.rstrip('/')}/chat/completions",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        return json.loads(data["choices"][0]["message"]["content"])
+
+
+def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[str, str]]:
+    """Extracts standalone Python functions (header, full_code) within NCM window bounds."""
+    try:
+        tree = ast.parse(source_code)
+    except SyntaxError:
+        return []
+
+    lines = source_code.splitlines()
+    results = []
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.body:
+            start, end = node.lineno - 1, node.end_lineno
+            if 4 <= (end - start) <= max_lines:
+                body_start = node.body[0].lineno - 1
+                if (
+                    isinstance(node.body[0], ast.Expr)
+                    and isinstance(node.body[0].value, ast.Constant)
+                    and isinstance(node.body[0].value.value, str)
+                ):
+                    body_start = node.body[0].end_lineno
+                header = "\n".join(lines[start:body_start]).strip()
+                full_code = "\n".join(lines[start:end]).strip()
+                if header and body_start < end:
+                    results.append((header, full_code))
+    return results
+
+
+def normalize_row(
+    row: Dict[str, Any],
+    category: str,
+    dataset_id: str,
+    schema_map: Dict[str, Any],
+    max_chars: int = 1200,
+) -> List[Dict[str, Any]]:
+    target_col = schema_map.get("target_col")
+    header_col = schema_map.get("header_col")
+    test_col = schema_map.get("test_col")
+
+    if not target_col or target_col not in row:
+        return []
+
+    raw_target = str(row[target_col] or "").strip()
+    if not raw_target:
+        return []
+
+    if category == "python" and schema_map.get("is_raw_code_file"):
+        out = []
+        for hdr, full_code in slice_python_functions(raw_target):
+            if len(full_code) <= max_chars:
+                out.append(
+                    {
+                        "domain": category,
+                        "header": hdr,
+                        "full_code": full_code,
+                        "unit_tests": [],
+                        "source_dataset": dataset_id,
+                    }
+                )
+        return out
+
+    header = str(row.get(header_col, "") or "").strip() if header_col else ""
+    if len(raw_target) > max_chars or (len(header) + len(raw_target)) > max_chars * 1.5:
+        return []
+
+    raw_tests = row.get(test_col, []) if test_col else []
+    if isinstance(raw_tests, str):
+        tests = [raw_tests] if raw_tests.strip() else []
+    elif isinstance(raw_tests, list):
+        tests = [str(t) for t in raw_tests if str(t).strip()]
+    else:
+        tests = []
+
+    return [
+        {
+            "domain": category,
+            "header": header,
+            "full_code": raw_target,
+            "unit_tests": tests,
+            "source_dataset": dataset_id,
+        }
+    ]
+
+
+def check_freshness(record: Dict[str, Any], category: str) -> Tuple[bool, List[str]]:
+    if HAS_FRESHNESS_AUDITOR:
+        if category in ("python", "power_systems"):
+            status, reasons = audit_python_record(
+                record,
+                deprecated_symbols={"append", "iteritems", "np.bool", "np.int"},
+                run_strict_deprecation_check=False,
+            )
+            return (status == "FRESH"), reasons
+        if category == "java":
+            status, reasons = audit_java_record(record)
+            return (status == "FRESH"), reasons
+
+    # Lightweight built-in fallback check when dataset_freshness_auditor is not installed
+    if category in ("python", "power_systems"):
+        code = record.get("full_code", "")
+        try:
+            ast.parse(code)
+        except SyntaxError as exc:
+            return False, [f"SyntaxError: {exc}"]
+        for bad in (".iteritems(", "np.bool", "np.int("):
+            if bad in code:
+                return False, [f"Deprecated API pattern: {bad}"]
+    return True, []
+
+
+def is_eval_holdout(record: Dict[str, Any], ratio: float) -> bool:
+    """Deterministic hash split so train/eval never leak across re-runs."""
+    digest = hashlib.sha256((record["header"] + "\n" + record["full_code"]).encode("utf-8")).hexdigest()
+    bucket = int(digest[:8], 16) / 0xFFFFFFFF
+    return bucket < ratio
+
+
+def fetch_top_datasets(api: Any, search_query: str, top_k: int) -> List[Tuple[str, Any]]:
+    """
+    Fetches top_k datasets by downloads, likes, and trending_score in order,
+    skipping duplicates and gated repos within the discovery pass.
+    """
+    seen_ids = set()
+    ordered: List[Tuple[str, Any]] = []
+
+    for sort_key in ("downloads", "likes", "trending_score"):
+        try:
+            results = list(api.list_datasets(search=search_query, sort=sort_key, limit=top_k * 2))
+        except Exception:
+            if sort_key == "trending_score":
+                try:
+                    results = list(api.list_datasets(search=search_query, sort="trendingScore", limit=top_k * 2))
+                except Exception:
+                    continue
+            else:
+                continue
+
+        added_for_sort = 0
+        for ds_info in results:
+            if ds_info.id in seen_ids or getattr(ds_info, "gated", False):
+                continue
+            seen_ids.add(ds_info.id)
+            ordered.append((sort_key, ds_info))
+            added_for_sort += 1
+            if added_for_sort >= top_k:
+                break
+
+    return ordered
+
+
+def harvest_category(
+    category: str,
+    cat_cfg: Dict[str, Any],
+    global_cfg: Dict[str, Any],
+    api: Any,
+    state_db: HarvesterStateDB,
+    dataset_loader: Optional[Callable[..., Iterable[Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
+    loader = dataset_loader or hf_load_dataset
+    if loader is None:
+        raise RuntimeError("`datasets` package is required when no custom dataset_loader is supplied.")
+
+    out_dir = Path(global_cfg["output_dir"]) / category
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    train_path = out_dir / "train.jsonl"
+    eval_path = out_dir / "eval.jsonl"
+    quarantine_path = out_dir / "quarantine.jsonl"
+
+    candidates = fetch_top_datasets(api, cat_cfg["search_query"], top_k=global_cfg["top_k"])
+    llm_cfg = global_cfg["local_llm"]
+    max_rows = global_cfg["max_samples_per_dataset"]
+    holdout_ratio = global_cfg["eval_holdout_ratio"]
+
+    summary = {
+        "category": category,
+        "datasets_checked": 0,
+        "datasets_skipped": 0,
+        "datasets_harvested": 0,
+        "datasets_rejected": 0,
+        "train_rows": 0,
+        "eval_rows": 0,
+        "quarantined": 0,
+    }
+
+    with (
+        open(train_path, "a", encoding="utf-8") as f_train,
+        open(eval_path, "a", encoding="utf-8") as f_eval,
+        open(quarantine_path, "a", encoding="utf-8") as f_quar,
+    ):
+        for rank_source, ds_info in candidates:
+            summary["datasets_checked"] += 1
+            ds_id = ds_info.id
+            sha = getattr(ds_info, "sha", None)
+            last_mod = str(getattr(ds_info, "last_modified", ""))
+
+            if not state_db.needs_harvest(ds_id, category, sha, last_mod):
+                summary["datasets_skipped"] += 1
+                continue
+
+            try:
+                stream = loader(ds_id, split="train", streaming=True)
+                preview_rows = []
+                iterator = iter(stream)
+                for _ in range(3):
+                    try:
+                        preview_rows.append(next(iterator))
+                    except StopIteration:
+                        break
+                if not preview_rows:
+                    state_db.record_result(ds_id, category, rank_source, sha, last_mod, "EMPTY_DATASET")
+                    continue
+            except Exception as exc:
+                state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"LOAD_ERROR: {exc}")
+                continue
+
+            try:
+                schema_map = ask_gemma_schema_map(
+                    dataset_id=ds_id,
+                    category=category,
+                    modality=cat_cfg["modality"],
+                    sample_rows=preview_rows,
+                    model=llm_cfg["model"],
+                    base_url=llm_cfg["base_url"],
+                    api_key=llm_cfg["api_key"],
+                )
+            except Exception as exc:
+                state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"GEMMA_ERROR: {exc}")
+                continue
+
+            if not schema_map.get("accept"):
+                state_db.record_result(
+                    ds_id, category, rank_source, sha, last_mod, "REJECTED_BY_GEMMA", schema_map=schema_map
+                )
+                summary["datasets_rejected"] += 1
+                continue
+
+            saved_count = 0
+            quar_count = 0
+            all_rows = list(preview_rows)
+            for _ in range(max_rows * 2):
+                try:
+                    all_rows.append(next(iterator))
+                except StopIteration:
+                    break
+
+            for raw_row in all_rows:
+                if saved_count >= max_rows:
+                    break
+                norm_records = normalize_row(raw_row, category, ds_id, schema_map)
+                for rec in norm_records:
+                    if saved_count >= max_rows:
+                        break
+                    is_fresh, reasons = check_freshness(rec, category)
+                    if not is_fresh:
+                        rec["audit_failures"] = reasons
+                        f_quar.write(json.dumps(rec) + "\n")
+                        quar_count += 1
+                        summary["quarantined"] += 1
+                        continue
+
+                    if is_eval_holdout(rec, holdout_ratio):
+                        f_eval.write(json.dumps(rec) + "\n")
+                        summary["eval_rows"] += 1
+                    else:
+                        f_train.write(json.dumps(rec) + "\n")
+                        summary["train_rows"] += 1
+                    saved_count += 1
+
+            state_db.record_result(
+                ds_id,
+                category,
+                rank_source,
+                sha,
+                last_mod,
+                "HARVESTED",
+                records_saved=saved_count,
+                quarantined=quar_count,
+                schema_map=schema_map,
+            )
+            summary["datasets_harvested"] += 1
+
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
+    parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
+    parser.add_argument("--category", type=str, default=None, help="Run a single category (default: all)")
+    args = parser.parse_args()
+
+    if HfApi is None:
+        raise RuntimeError("`huggingface_hub` package is required to run the live harvester.")
+
+    cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+    global_cfg = cfg["harvester"]
+    categories = cfg["categories"]
+
+    api = HfApi()
+    state_db = HarvesterStateDB(global_cfg["state_db"])
+
+    target_cats = [args.category] if args.category else list(categories.keys())
+    manifest = {"generated_at": datetime.now(timezone.utc).isoformat(), "categories": []}
+
+    try:
+        for cat in target_cats:
+            if cat not in categories:
+                raise ValueError(f"Unknown category '{cat}' in {args.config}")
+            res = harvest_category(cat, categories[cat], global_cfg, api, state_db)
+            manifest["categories"].append(res)
+            print(f"Completed '{cat}': {res}")
+    finally:
+        state_db.close()
+
+    manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"Saved handoff manifest -> {manifest_path}")
+
+
+if __name__ == "__main__":
+    main()

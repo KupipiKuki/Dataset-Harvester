@@ -1,0 +1,4 @@
+huggingface_hub>=0.23.0
+datasets>=2.19.0
+pyyaml>=6.0.1
+pytest>=8.0.0
