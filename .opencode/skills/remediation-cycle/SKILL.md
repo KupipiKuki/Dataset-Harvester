@@ -23,6 +23,9 @@ never edits code itself.
 
 1. Read `AUDIT_REPORT.md` section 6; resolve scope: explicit task IDs, a priority
    band (all not-DONE tasks of that priority, in R-order), or `next`.
+   Then read `REMEDIATION_PLAN.md` §2–§3: it defines the execution order,
+   dependencies, and the binding per-task brief (carried auditor addenda, traps,
+   fences). Every coder spawn must include the plan's brief for its task.
 2. Read `qa_qc/cycle_log.md` for prior state (DONE / BLOCKED / in-flight tasks).
 3. Baseline: run `python -m pytest tests -q` and `python qa_qc/probe_findings.py`;
    record results. If the baseline is already red, stop and surface it to the user.
