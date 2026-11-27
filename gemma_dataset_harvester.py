@@ -11,6 +11,11 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   <out>/<category>/staging/ and train/eval/quarantine.jsonl are compacted
   materializations of that staging set; re-harvesting at a new upstream sha
   purges superseded staging so stale-version rows cannot persist.
+- Retry/backoff state machine (R-5): transient failures (GEMMA_ERROR/
+  LOAD_ERROR) retry with exponential backoff and dead-letter to
+  ERROR_EXHAUSTED after MAX_ERROR_ATTEMPTS consecutive failures; EMPTY_DATASET
+  is stable until the upstream (sha, last_modified) pair changes; status is
+  always a short bounded code (detail lives in schema_json, never status).
 """
 
 import argparse
@@ -21,7 +26,7 @@ import os
 import re
 import sqlite3
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -227,49 +232,142 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) 
 
 
 # ---------------------------------------------------------------------------
-# Status taxonomy for harvested_datasets.status (R-3).
+# Status taxonomy for harvested_datasets.status (R-3, extended by R-5).
 #
-# Keep status strings short and bounded (<= 64 chars, no raw exception text —
-# M-6 discipline): detail belongs in schema_json / logs, not in status.
+# M-6 discipline: status is ALWAYS a short bounded code (<= 64 chars, never
+# raw exception text). record_result normalizes suffixed statuses
+# ("LOAD_ERROR: <detail>") to the base code and routes the suffix into
+# schema_json.error_detail. Full detail belongs in schema_json, not status.
 #
-#   HARVESTED          Records saved > 0. Terminal until the upstream
-#                      (sha, last_modified) pair changes.
-#   HARVESTED_EMPTY    Dataset was accepted (non-empty preview, accept gate
-#                      passed) but normalize_row yielded zero records (e.g.
-#                      hallucinated column, oversize/empty rows). Re-eligible;
-#                      capped at MAX_ZERO_YIELD_ATTEMPTS consecutive attempts
-#                      on an unchanged (sha, last_modified) pair.
-#   SCHEMA_INVALID     Schema map unusable: R-1's parse_schema_map rejected the
-#                      LLM reply, or the harvest-site re-validation found
-#                      target_col absent from the preview-row keys. Re-eligible
-#                      under the same cap as HARVESTED_EMPTY.
-#   YIELD_EXHAUSTED    Terminal: MAX_ZERO_YIELD_ATTEMPTS consecutive zero-yield
-#                      attempts on an unchanged (sha, last_modified) pair.
-#                      Skipped by needs_harvest until sha/last_modified change
-#                      (a change also resets the attempts counter).
-#   REJECTED_BY_GEMMA  Gemma rejected the dataset. Terminal until the upstream
-#                      (sha, last_modified) pair changes.
-#   EMPTY_DATASET      Stream produced no preview rows. Re-eligible every run
-#                      (retry/backoff semantics are R-5 territory).
-#   LOAD_ERROR:*       Dataset stream failed to open (suffix carries error
-#                      detail). Re-eligible every run (R-5 territory).
-#   GEMMA_ERROR:*      LLM endpoint/transport failure (suffix carries error
-#                      detail). Re-eligible every run (R-5 territory).
+# Eligibility families under needs_harvest (R-5 state machine):
 #
-# The `attempts` column counts consecutive zero-yield recordings against the
-# current (sha, last_modified) pair; any sha/last_modified change or any
-# non-zero-yield status resets it to 0. It is deliberately NOT used to gate
-# GEMMA_ERROR/LOAD_ERROR/EMPTY_DATASET re-eligibility (hard fence: those retry
-# until R-5 lands backoff/next_eligible_at) — it is a foundation R-5 extends.
+#   TERMINAL — skipped while the upstream (sha, last_modified) pair is
+#   unchanged; a version change re-enables and resets the streak:
+#     HARVESTED          records_saved > 0 (ratified "present in corpus"
+#                        semantics, incl. idempotent self-presence rewrites).
+#     HARVESTED_DUP_ONLY accepted and healthy, but every yielded record was
+#                        an exact duplicate of content already in the corpus
+#                        (nothing new staged, nothing quarantined). Split out
+#                        from HARVESTED_EMPTY (carried R-4) so healthy
+#                        all-duplicate datasets do not wear the zero-yield
+#                        cap. Content is in the corpus via its first owner.
+#     REJECTED_BY_GEMMA  Gemma rejected the dataset.
+#     YIELD_EXHAUSTED    zero-yield dead-letter: MAX_ZERO_YIELD_ATTEMPTS
+#                        consecutive failures of the count-capped family.
+#     ERROR_EXHAUSTED    transient-error dead-letter: MAX_ERROR_ATTEMPTS
+#                        consecutive failures of the backoff family.
+#
+#   VERSION-STABLE — skipped until the (sha, last_modified) pair changes,
+#   regardless of elapsed time:
+#     EMPTY_DATASET      the stream for THIS revision produced no preview
+#                        rows. An empty stream is a property of the revision
+#                        (deterministic per version), not a transient fault,
+#                        so no retry timer applies (R-5 task row:
+#                        "EMPTY_DATASET stable-until-sha-change").
+#
+#   COUNT-CAPPED — immediately re-eligible between attempts (no timer: the
+#   failures are deterministic given (version, LLM output), so a delay adds
+#   nothing; the streak cap bounds total attempts):
+#     HARVESTED_EMPTY    accepted but zero corpus records staged. Three
+#                        causes: (1) every row dropped by normalize_row
+#                        filters (oversize/empty target), (2) every yielded
+#                        record routed to quarantine (freshness failures —
+#                        the R-6 revision work queue), (3) a version bump
+#                        whose new revision yields zero rows (the ratified
+#                        revise-to-latest purge drops the old version's
+#                        staging; the corpus contribution drops to zero).
+#                        The pre-R-5 fourth cause, all-duplicate, is now
+#                        recorded as HARVESTED_DUP_ONLY.
+#     SCHEMA_INVALID     schema map unusable (R-1 parse rejection or
+#                        harvest-site re-validation failure). Same family
+#                        and cap as HARVESTED_EMPTY.
+#
+#   BACKOFF — re-attempted only once next_eligible_at passes:
+#     GEMMA_ERROR        LLM endpoint/transport failure (transient).
+#     LOAD_ERROR         dataset stream failed to open (transient).
+#
+# Retry bookkeeping (R-5, resolving the carried R-3/R-4 question):
+#   `attempts` is ONE global consecutive-failure streak per
+#   (dataset, category) against the current (sha, last_modified) pair — NOT
+#   per-status counters. Every retryable failure recording (either family,
+#   plus EMPTY_DATASET) increments it; a version change or any non-failure
+#   outcome (HARVESTED / HARVESTED_DUP_ONLY / REJECTED_BY_GEMMA) resets it
+#   to 0. The family of the LATEST recording picks the escalation target: a
+#   zero-yield recording escalates to YIELD_EXHAUSTED at
+#   MAX_ZERO_YIELD_ATTEMPTS; a transient-error recording escalates to
+#   ERROR_EXHAUSTED at MAX_ERROR_ATTEMPTS. Sharing one streak means a
+#   dataset alternating error and zero-yield statuses cannot retry forever
+#   (per-status counters would leave the total number of attempts
+#   unbounded). The `attempts` column is therefore no longer write-only
+#   state: it is the single gating counter for both caps (the old
+#   double-encoding — gating only via status text — is retired).
+#
+#   `next_eligible_at` is set only by the backoff family:
+#   now + min(ERROR_BACKOFF_BASE_SECONDS * 2**(attempts-1),
+#   ERROR_BACKOFF_MAX_SECONDS); NULL for every other status. needs_harvest
+#   returns False while now < next_eligible_at. Rows migrated from pre-R-5
+#   databases carry NULL: such datasets are attempted once more, after
+#   which the backoff engages normally.
+#
+# Operator recovery (carried R-3/R-5; a CLI flag is R-16 territory):
+#   YIELD_EXHAUSTED / ERROR_EXHAUSTED / EMPTY_DATASET rows are skipped until
+#   the upstream version changes. To force a re-attempt on the SAME version,
+#   delete the row — recovery is idempotent and never loses corpus content
+#   (deleting a row never deletes staging; the next harvest re-runs the
+#   dataset, rewrites the current version's staging, and compaction rebuilds
+#   the corpus from staging):
+#     DELETE FROM harvested_datasets WHERE dataset_id = ? AND category = ?;
+#
+# Dead-letter safety invariant (carried R-2), scoped per family: a
+#   dead-lettered or skipped dataset never itself triggers a purge — the
+#   only purge paths are (a) a COMPLETED row loop and (b)
+#   _reconcile_staging_versions, which requires row status HARVESTED.
+#   Retention of previous-version records is therefore family-scoped:
+#   they are retained across pre-row-loop failures (LOAD_ERROR /
+#   GEMMA_ERROR / EMPTY_DATASET / SCHEMA_INVALID / REJECTED_BY_GEMMA —
+#   all `continue` before the row loop) and across the ERROR_EXHAUSTED
+#   dead-letter (the transient-error family never completes a row loop,
+#   so it never purges). They are NOT retained when the zero-yield
+#   family completes a row loop that stages zero records: the superseded
+#   version's staging is purged immediately (ratified R-2
+#   revise-to-latest policy, pinned by
+#   test_version_bump_to_zero_rows_purges_staging), so after a
+#   HARVESTED_EMPTY on a version bump — and a fortiori after
+#   YIELD_EXHAUSTED — that dataset's corpus contribution is zero.
 # ---------------------------------------------------------------------------
 
+TERMINAL_STATUSES = (
+    "HARVESTED",
+    "HARVESTED_DUP_ONLY",
+    "REJECTED_BY_GEMMA",
+    "YIELD_EXHAUSTED",
+    "ERROR_EXHAUSTED",
+)
+# Count-capped family (R-3): immediately re-eligible, streak-capped.
 ZERO_YIELD_STATUSES = ("HARVESTED_EMPTY", "SCHEMA_INVALID")
+# Backoff family (R-5): transient failures, timer + dead-letter capped.
+TRANSIENT_ERROR_STATUSES = ("GEMMA_ERROR", "LOAD_ERROR")
 MAX_ZERO_YIELD_ATTEMPTS = 3
+# R-5 retry policy for the backoff family: 6h, 12h, then capped at 24h; the
+# 5th consecutive transient failure on one version dead-letters to
+# ERROR_EXHAUSTED. Constants chosen so ERROR_BACKOFF_MAX_SECONDS binds
+# before the dead-letter (no dead constant). Module-level constants only —
+# config wiring is deliberately left to R-11 (categories.yaml carries no
+# such keys today; reading keys absent from the config file is fine, but
+# adding unread keys would violate the M-2 dead-config discipline).
+MAX_ERROR_ATTEMPTS = 5
+ERROR_BACKOFF_BASE_SECONDS = 6 * 3600
+ERROR_BACKOFF_MAX_SECONDS = 24 * 3600
+
+_KNOWN_STATUS_CODES = frozenset(
+    TERMINAL_STATUSES + ZERO_YIELD_STATUSES + TRANSIENT_ERROR_STATUSES + ("EMPTY_DATASET",)
+)
 
 # R-2: state-DB schema version, mirrored into PRAGMA user_version at open.
 # 0/1 = pre-R-2 (append-era outputs, ungated every-open presence backfill);
-# 2 = versioned staging + compaction + user_version-gated one-shot migrations.
-SCHEMA_VERSION = 2
+# 2 = versioned staging + compaction + user_version-gated one-shot migrations;
+# 3 = R-5 retry/backoff (`next_eligible_at` column; `attempts` since R-3).
+SCHEMA_VERSION = 3
 
 
 class HarvesterStateDB:
@@ -288,6 +386,7 @@ class HarvesterStateDB:
                 quarantined INTEGER DEFAULT 0,
                 schema_json TEXT,
                 attempts INTEGER DEFAULT 0,
+                next_eligible_at TEXT,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (dataset_id, category)
             )
@@ -334,19 +433,24 @@ class HarvesterStateDB:
             )
             """
         )
-        # Idempotent backfill for DBs upgraded mid-flight from the iteration-1
-        # schema: a content_index row means its owning category was written, so
-        # mirror it into the presence ledger. INSERT OR IGNORE keeps every
-        # repeat open a no-op. (Foreign-category writes made by iteration 1
-        # left no row to backfill — such content is re-written at most once
-        # more, then deduped normally.)
+        # Backfill for DBs upgraded mid-flight from the iteration-1 schema:
+        # a content_index row means its owning category was written, so
+        # mirror it into the presence ledger. INSERT OR IGNORE keeps
+        # already-mirrored rows converged, but it does not make the
+        # backfill a no-op (see below). (Foreign-category writes made by
+        # iteration 1 left no row to backfill — such content is re-written
+        # at most once more, then deduped normally.)
         #
-        # R-2 (binding handoff (c)): the backfill is now gated on
-        # PRAGMA user_version — it runs exactly once, when a database at
-        # schema < SCHEMA_VERSION is first opened by this code. From schema 2
-        # on, the presence ledger is a derived cache rebuilt from the
-        # materialized staging set during compaction, so an every-open
-        # backfill could only re-create phantom rows.
+        # R-2 (binding handoff (c)): the backfill is version-gated on
+        # PRAGMA user_version — it re-runs once per schema bump, when a
+        # database at schema < SCHEMA_VERSION is first opened by this code
+        # (the 2 -> 3 bump in R-5 re-ran it). INSERT OR IGNORE re-creates
+        # transient phantom presence rows for content_index claims with no
+        # physical staging backing (the iteration-1 claim-before-write
+        # failure scar). These are harmless: start-of-category compaction
+        # rebuilds content_category as a derived cache from the materialized
+        # staging set before any row loop consults it, so no dedup decision
+        # ever reads a phantom row.
         schema_version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         if schema_version < SCHEMA_VERSION:
             self.conn.execute(
@@ -358,6 +462,7 @@ class HarvesterStateDB:
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
         self._ensure_attempts_column()
+        self._ensure_next_eligible_at_column()
 
     def _ensure_attempts_column(self) -> None:
         """Lightweight migration: databases created before R-3 lack `attempts`."""
@@ -366,21 +471,51 @@ class HarvesterStateDB:
             self.conn.execute("ALTER TABLE harvested_datasets ADD COLUMN attempts INTEGER DEFAULT 0")
             self.conn.commit()
 
+    def _ensure_next_eligible_at_column(self) -> None:
+        """
+        Lightweight migration: databases created before R-5 (schema < 3) lack
+        `next_eligible_at`. Existing rows get NULL = immediately eligible one
+        more time; the backoff engages on their next failure recording.
+        """
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(harvested_datasets)")}
+        if "next_eligible_at" not in columns:
+            self.conn.execute("ALTER TABLE harvested_datasets ADD COLUMN next_eligible_at TEXT")
+            self.conn.commit()
+
     def needs_harvest(self, dataset_id: str, category: str, sha: Optional[str], last_modified: str) -> bool:
+        """
+        R-5 eligibility gate: True when the dataset should be attempted this
+        run. Any upstream (sha, last_modified) change re-enables everything
+        and resets the streak. Otherwise: terminal and version-stable
+        (EMPTY_DATASET) statuses skip; backoff statuses skip until
+        next_eligible_at passes; the count-capped zero-yield family stays
+        immediately re-eligible.
+        """
         cur = self.conn.execute(
-            "SELECT sha, last_modified, status FROM harvested_datasets WHERE dataset_id=? AND category=?",
+            "SELECT sha, last_modified, status, next_eligible_at FROM harvested_datasets"
+            " WHERE dataset_id=? AND category=?",
             (dataset_id, category),
         )
         row = cur.fetchone()
         if row is None:
             return True
-        prev_sha, prev_mod, prev_status = row
-        if (
-            prev_status in ("HARVESTED", "REJECTED_BY_GEMMA", "YIELD_EXHAUSTED")
-            and prev_sha == sha
-            and prev_mod == last_modified
-        ):
+        prev_sha, prev_mod, prev_status, next_eligible = row
+        if prev_sha != sha or prev_mod != last_modified:
+            return True
+        # M-6: legacy rows may still carry suffixed ("CODE: detail") statuses.
+        base_code = prev_status.split(":", 1)[0].strip() if prev_status else ""
+        if base_code in TERMINAL_STATUSES or base_code == "EMPTY_DATASET":
             return False
+        if next_eligible:
+            try:
+                eligible_at = datetime.fromisoformat(next_eligible)
+            except ValueError:
+                eligible_at = None  # corrupt value: fail open (attempt once)
+            if eligible_at is not None:
+                if eligible_at.tzinfo is None:
+                    eligible_at = eligible_at.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) < eligible_at:
+                    return False
         return True
 
     def record_result(
@@ -395,11 +530,25 @@ class HarvesterStateDB:
         quarantined: int = 0,
         schema_map: Optional[Dict[str, Any]] = None,
     ):
-        # R-3 (C-3): capped re-eligibility bookkeeping. `attempts` counts
-        # consecutive zero-yield recordings against the current
-        # (sha, last_modified) pair; a version change or any non-zero-yield
-        # status resets the streak. Error statuses (GEMMA_ERROR/LOAD_ERROR/
-        # EMPTY_DATASET) never escalate — retry semantics are R-5 territory.
+        """
+        Records one harvest outcome and advances the R-5 retry state machine
+        (full semantics in the taxonomy block above the class).
+
+        Status normalization (M-6): a "CODE: detail" status is stored as the
+        short code, with the detail routed to schema_json.error_detail;
+        unknown statuses are truncated to 64 chars. The stored status is
+        therefore always <= 64 chars and never carries raw exception text.
+        """
+        base_code = status.split(":", 1)[0].strip()
+        detail = status.split(":", 1)[1].strip() if ":" in status else ""
+        payload = dict(schema_map or {})
+        if detail and "error_detail" not in payload:
+            payload["error_detail"] = detail[:500]
+        stored_status = base_code if base_code in _KNOWN_STATUS_CODES else status[:64]
+
+        # R-3/R-5 streak bookkeeping: ONE consecutive-failure streak shared
+        # by both retry families (interleaving decision documented in the
+        # taxonomy block). A version change or non-failure outcome resets it.
         cur = self.conn.execute(
             "SELECT sha, last_modified, attempts FROM harvested_datasets WHERE dataset_id=? AND category=?",
             (dataset_id, category),
@@ -413,17 +562,38 @@ class HarvesterStateDB:
             same_version = prev_sha == sha and prev_mod == last_modified
 
         attempts = 0
-        if status in ZERO_YIELD_STATUSES:
+        next_eligible_at: Optional[str] = None
+        is_retryable_failure = (
+            stored_status in ZERO_YIELD_STATUSES
+            or stored_status in TRANSIENT_ERROR_STATUSES
+            or stored_status == "EMPTY_DATASET"
+        )
+        if is_retryable_failure:
             attempts = (prev_attempts if same_version else 0) + 1
+        if stored_status in ZERO_YIELD_STATUSES:
             if attempts >= MAX_ZERO_YIELD_ATTEMPTS:
-                status = "YIELD_EXHAUSTED"
+                stored_status = "YIELD_EXHAUSTED"
+        elif stored_status in TRANSIENT_ERROR_STATUSES:
+            if attempts >= MAX_ERROR_ATTEMPTS:
+                stored_status = "ERROR_EXHAUSTED"
+            else:
+                delay = min(
+                    ERROR_BACKOFF_BASE_SECONDS * (2 ** (attempts - 1)),
+                    ERROR_BACKOFF_MAX_SECONDS,
+                )
+                next_eligible_at = (
+                    datetime.now(timezone.utc) + timedelta(seconds=delay)
+                ).isoformat()
+        # EMPTY_DATASET: increments the shared streak but sets neither a
+        # timer nor an escalation — needs_harvest skips it until the
+        # upstream version changes (version-stable semantics).
 
         now = datetime.now(timezone.utc).isoformat()
         self.conn.execute(
             """
             INSERT INTO harvested_datasets
-                (dataset_id, category, rank_source, sha, last_modified, status, records_saved, quarantined, schema_json, attempts, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (dataset_id, category, rank_source, sha, last_modified, status, records_saved, quarantined, schema_json, attempts, next_eligible_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(dataset_id, category) DO UPDATE SET
                 rank_source=excluded.rank_source,
                 sha=excluded.sha,
@@ -433,6 +603,7 @@ class HarvesterStateDB:
                 quarantined=excluded.quarantined,
                 schema_json=excluded.schema_json,
                 attempts=excluded.attempts,
+                next_eligible_at=excluded.next_eligible_at,
                 updated_at=excluded.updated_at
             """,
             (
@@ -441,11 +612,12 @@ class HarvesterStateDB:
                 rank_source,
                 sha,
                 last_modified,
-                status,
+                stored_status,
                 records_saved,
                 quarantined,
-                json.dumps(schema_map or {}),
+                json.dumps(payload),
                 attempts,
+                next_eligible_at,
                 now,
             ),
         )
@@ -539,7 +711,7 @@ class HarvesterStateDB:
         """The harvested_datasets row for (dataset_id, category), or None."""
         cur = self.conn.execute(
             "SELECT dataset_id, category, rank_source, sha, last_modified, status,"
-            " records_saved, quarantined, schema_json, attempts, updated_at"
+            " records_saved, quarantined, schema_json, attempts, next_eligible_at, updated_at"
             " FROM harvested_datasets WHERE dataset_id=? AND category=?",
             (dataset_id, category),
         )
@@ -557,7 +729,8 @@ class HarvesterStateDB:
             "quarantined": row[7],
             "schema_json": row[8],
             "attempts": row[9],
-            "updated_at": row[10],
+            "next_eligible_at": row[10],
+            "updated_at": row[11],
         }
 
     def rebuild_category_presence(self, category: str, occurrences: List[Tuple[str, str, str, str]]) -> None:
@@ -1273,7 +1446,16 @@ def harvest_category(
             # the physical corpus still holds the previous version's
             # staging. Harmless by construction: reconcile only acts on
             # status HARVESTED, and needs_harvest re-runs this dataset.
-            state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"LOAD_ERROR: {exc}")
+            # R-5/M-6: short code in status; bounded detail in schema_json.
+            state_db.record_result(
+                ds_id,
+                category,
+                rank_source,
+                sha,
+                last_mod,
+                "LOAD_ERROR",
+                schema_map={"error_detail": str(exc)[:500]},
+            )
             continue
 
         try:
@@ -1298,7 +1480,17 @@ def harvest_category(
             )
             continue
         except Exception as exc:
-            state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"GEMMA_ERROR: {exc}")
+            # R-5/M-6: short code in status; bounded detail in schema_json
+            # (the pre-R-5 form embedded str(exc) into the status column).
+            state_db.record_result(
+                ds_id,
+                category,
+                rank_source,
+                sha,
+                last_mod,
+                "GEMMA_ERROR",
+                schema_map={"error_detail": str(exc)[:500]},
+            )
             continue
 
         if schema_map.get("accept") is not True:
@@ -1333,6 +1525,10 @@ def harvest_category(
 
         saved_count = 0
         quar_count = 0
+        # R-5 (carried R-4): per-dataset duplicate-skip count — the signal
+        # for the dup-aware status below. (summary["duplicates_skipped"]
+        # stays the run-level counter; per-dataset visibility is R-9.)
+        dup_skip_count = 0
         # R-2 stage-then-claim buffer (binding handoff (a)): records are
         # buffered in memory and staged durably AFTER the row loop; presence
         # claims are only made once the physical staging file is on disk —
@@ -1369,6 +1565,7 @@ def harvest_category(
                 if content_sha in handled_shas:
                     # Same content twice within this dataset's rows.
                     summary["duplicates_skipped"] += 1
+                    dup_skip_count += 1
                     continue
                 presence = state_db.lookup_category_occurrence(content_sha, category)
                 if presence is not None:
@@ -1376,6 +1573,7 @@ def harvest_category(
                     # category (by this or another dataset, whatever the
                     # global owner): skip the write entirely.
                     summary["duplicates_skipped"] += 1
+                    dup_skip_count += 1
                     if presence["first_source_dataset"] == ds_id:
                         # R-2 self-presence rewrite (the C-2 purge trap):
                         # this dataset's superseded-version staging is
@@ -1441,14 +1639,29 @@ def harvest_category(
         _purge_superseded_staging(out_dir, ds_id, sha)
         # ...then the presence claims: every claim now has a physical
         # backing record (or the content was never claimed at all).
+        # R-5 (carried R-4, adopting claim_category_occurrence's bool
+        # return): True only for the FIRST write of that content into the
+        # category — the authoritative "nothing new staged" signal for the
+        # dup-aware status below (self-presence rewrites re-claim existing
+        # rows and return False).
+        new_presence_claims = 0
         for rec in pending_records:
-            state_db.claim_category_occurrence(_content_sha256(rec["full_code"]), category, ds_id)
+            if state_db.claim_category_occurrence(_content_sha256(rec["full_code"]), category, ds_id):
+                new_presence_claims += 1
 
-        # R-3 (C-3): an accepted dataset with a non-empty preview that yields
-        # zero records must NOT be recorded as HARVESTED — needs_harvest
-        # would skip it forever. HARVESTED_EMPTY stays re-eligible (capped
-        # via the attempts counter in HarvesterStateDB.record_result).
-        harvest_status = "HARVESTED" if saved_count > 0 else "HARVESTED_EMPTY"
+        # R-3 (C-3) + R-5 (carried R-4): an accepted dataset with a non-empty
+        # preview that stages zero corpus records must NOT be recorded as
+        # HARVESTED — needs_harvest would skip it forever. Zero-yield stays
+        # count-capped re-eligible (HARVESTED_EMPTY); a dataset whose ONLY
+        # outcome was duplicate skips is healthy (its content is already in
+        # the corpus via the first owner) and gets the terminal
+        # HARVESTED_DUP_ONLY status instead of wearing the zero-yield cap.
+        if saved_count > 0:
+            harvest_status = "HARVESTED"
+        elif dup_skip_count > 0 and quar_count == 0 and new_presence_claims == 0:
+            harvest_status = "HARVESTED_DUP_ONLY"
+        else:
+            harvest_status = "HARVESTED_EMPTY"
         state_db.record_result(
             ds_id,
             category,

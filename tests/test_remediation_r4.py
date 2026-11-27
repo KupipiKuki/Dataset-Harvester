@@ -166,11 +166,13 @@ def test_cross_dataset_exact_duplicate_skipped_and_counted(tmp_path, monkeypatch
     assert records[0]["source_dataset"] == "org/first"
 
     # the first dataset owns the content; the all-duplicate dataset yields zero
-    # new records -> HARVESTED_EMPTY (re-eligible, capped per R-3)
+    # new records. R-5 (carried R-4, flagged adaptation): healthy all-duplicate
+    # datasets now record the terminal HARVESTED_DUP_ONLY status instead of
+    # wearing HARVESTED_EMPTY -> YIELD_EXHAUSTED.
     rows = db.conn.execute(
         "SELECT dataset_id, status, records_saved FROM harvested_datasets ORDER BY dataset_id"
     ).fetchall()
-    assert rows == [("org/first", "HARVESTED", 1), ("org/second", "HARVESTED_EMPTY", 0)]
+    assert rows == [("org/first", "HARVESTED", 1), ("org/second", "HARVESTED_DUP_ONLY", 0)]
     claim = db.lookup_content(_sha(CODE_A))
     assert claim is not None
     assert claim["first_source_dataset"] == "org/first"
