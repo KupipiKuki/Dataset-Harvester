@@ -341,7 +341,13 @@ def test_quarantined_stale_records_never_claim_the_content_index(tmp_path, monke
     assert res2["quarantined"] == 1
     assert res2["duplicates_skipped"] == 0
     quar_path = tmp_path / "out-quar" / "python" / "quarantine.jsonl"
-    assert len(quar_path.read_text(encoding="utf-8").splitlines()) == 2
+    # R-2 deviation (flagged, binding handoff (d)): versioned quarantine
+    # staging + content-deduping compaction means re-quarantines never
+    # duplicate quarantine lines, so the file holds ONE line, not two. The
+    # re-quarantine itself (res2["quarantined"] == 1, the counters above and
+    # the absence of a content_index claim below) still proves the content
+    # was never claimed — the original intent of this test.
+    assert len(quar_path.read_text(encoding="utf-8").splitlines()) == 1
     assert db.lookup_content(_sha(stale)) is None
     db.close()
 
@@ -454,15 +460,43 @@ def test_within_dataset_duplicate_rows_in_foreign_category_written_once(tmp_path
 
 def test_content_category_backfill_for_midflight_dbs(tmp_path, monkeypatch):
     """DBs written by iteration 1 have content_index rows but no presence
-    ledger; reopening must backfill so the owning category's content is
-    deduped (skipped, not re-written) while split ownership is preserved."""
-    db = _db(tmp_path, "backfill")
-    # simulate iteration-1 state: global claim recorded, presence ledger empty
-    db.claim_content(_sha(CODE_A), "train", "org/first", "python")
-    assert db.lookup_category_occurrence(_sha(CODE_A), "python") is None
-    db.close()
+    ledger; opening a pre-R-2 database (user_version < 2) must backfill so
+    the owning category's content is deduped while split ownership is
+    preserved.
 
-    db2 = HarvesterStateDB(str(tmp_path / "state-backfill.db"))  # reopen -> backfill runs
+    R-2 deviations (flagged): (1) the original construction simulated a
+    mid-flight DB via manual claim_content on a FRESH database; fresh
+    databases are user_version-gated at creation now, so the simulation
+    must build a genuine pre-R-2 database instead. (2) R-2 treats
+    content_category as a derived cache rebuilt from the materialized
+    staging set during compaction, so the backfilled (phantom) presence row
+    is REPAIRED — the content is physically written exactly once, on the
+    preserved owner's split — instead of suppressing the write.
+    records_saved keeps the ratified "present in corpus" semantics.
+    """
+    db_path = str(tmp_path / "state-backfill.db")
+    conn = sqlite3.connect(db_path)
+    # pre-R-2 mid-flight state: content_index recorded, content_category
+    # table absent, user_version 0 (a fresh DB gets versioned at creation)
+    conn.execute(
+        """
+        CREATE TABLE content_index (
+            content_sha256 TEXT PRIMARY KEY,
+            split TEXT NOT NULL,
+            first_source_dataset TEXT NOT NULL,
+            first_category TEXT NOT NULL,
+            first_seen_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO content_index VALUES (?, 'train', 'org/first', 'python', '2026-01-01T00:00:00+00:00')",
+        (_sha(CODE_A),),
+    )
+    conn.commit()
+    conn.close()
+
+    db2 = HarvesterStateDB(db_path)  # reopen -> backfill runs (user_version < 2)
     presence = db2.lookup_category_occurrence(_sha(CODE_A), "python")
     assert presence is not None
     assert presence["first_source_dataset"] == "org/first"
@@ -471,15 +505,22 @@ def test_content_category_backfill_for_midflight_dbs(tmp_path, monkeypatch):
     # split ownership survives the backfill untouched
     assert db2.lookup_content(_sha(CODE_A))["split"] == "train"
 
-    # behavioral effect: re-harvesting the owned content skips instead of
-    # re-writing (idempotent for the owning dataset -> still HARVESTED)
+    # behavioral effect (R-2 semantics): the backfilled presence row is
+    # phantom (no staging backs it), so compaction repairs it — the content
+    # is physically written exactly once, on the split owned by the
+    # preserved claim
     monkeypatch.setattr(gh, "ask_gemma_schema_map", lambda **kwargs: dict(QA_MAP))
     res = _run(_cfg(tmp_path, "backfill"), db2, "python", {"org/first": _rows(CODE_A)})
-    assert res["duplicates_skipped"] == 1
-    assert res["train_rows"] == 0 and res["eval_rows"] == 0
-    assert _records(tmp_path / "out-backfill" / "python") == []
+    assert res["datasets_harvested"] == 1
+    records = _records(tmp_path / "out-backfill" / "python")
+    assert len(records) == 1  # physically present exactly once
+    assert records[0]["source_dataset"] == "org/first"
+    assert records[0]["sha"]  # R-2: every record carries a non-empty sha
+    assert _split_side(tmp_path / "out-backfill" / "python") == "train"  # owner split preserved
     status, saved = db2.conn.execute("SELECT status, records_saved FROM harvested_datasets").fetchone()
     assert (status, saved) == ("HARVESTED", 1)
+    # presence now matches the physical corpus (derived cache reconciled)
+    assert db2.lookup_category_occurrence(_sha(CODE_A), "python") is not None
     db2.close()
 
 

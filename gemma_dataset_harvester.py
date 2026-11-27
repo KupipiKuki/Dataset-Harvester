@@ -3,16 +3,22 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
 - Fetches top-K downloaded, liked, and trending datasets per category from HuggingFace Hub.
 - Tracks seen datasets & upstream SHA/last_modified in SQLite to skip repeats and catch updates.
 - Uses a local Gemma model (OpenAI-compatible endpoint) to verify relevance and infer column mappings.
-- Normalizes records into unified NCM schema: {domain, header, full_code, unit_tests, source_dataset}.
+- Normalizes records into unified NCM schema: {domain, header, full_code, unit_tests, source_dataset, sha, harvested_at}.
 - Hooks into dataset_freshness_auditor (if installed on PYTHONPATH) and writes leak-free train/eval splits.
 - Split ownership is global per content (R-4): sha256(full_code) deterministically owns its
   train/eval split via a SQLite content index; exact duplicate content is skipped per category.
+- Outputs are versioned (R-2): records stage per (dataset, sha) under
+  <out>/<category>/staging/ and train/eval/quarantine.jsonl are compacted
+  materializations of that staging set; re-harvesting at a new upstream sha
+  purges superseded staging so stale-version rows cannot persist.
 """
 
 import argparse
 import ast
 import hashlib
 import json
+import os
+import re
 import sqlite3
 import urllib.request
 from datetime import datetime, timezone
@@ -260,6 +266,11 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) 
 ZERO_YIELD_STATUSES = ("HARVESTED_EMPTY", "SCHEMA_INVALID")
 MAX_ZERO_YIELD_ATTEMPTS = 3
 
+# R-2: state-DB schema version, mirrored into PRAGMA user_version at open.
+# 0/1 = pre-R-2 (append-era outputs, ungated every-open presence backfill);
+# 2 = versioned staging + compaction + user_version-gated one-shot migrations.
+SCHEMA_VERSION = 2
+
 
 class HarvesterStateDB:
     def __init__(self, db_path: str):
@@ -312,18 +323,39 @@ class HarvesterStateDB:
             )
             """
         )
+        # R-2: flags for filesystem<->DB reconciliation (legacy-tree
+        # migration markers). Plain key/value store; CREATE TABLE IF NOT
+        # EXISTS doubles as the migration for pre-R-2 databases.
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS harvest_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
         # Idempotent backfill for DBs upgraded mid-flight from the iteration-1
         # schema: a content_index row means its owning category was written, so
         # mirror it into the presence ledger. INSERT OR IGNORE keeps every
         # repeat open a no-op. (Foreign-category writes made by iteration 1
         # left no row to backfill — such content is re-written at most once
         # more, then deduped normally.)
-        self.conn.execute(
-            "INSERT OR IGNORE INTO content_category"
-            " (content_sha256, category, first_source_dataset, first_seen_at)"
-            " SELECT content_sha256, first_category, first_source_dataset, first_seen_at"
-            " FROM content_index"
-        )
+        #
+        # R-2 (binding handoff (c)): the backfill is now gated on
+        # PRAGMA user_version — it runs exactly once, when a database at
+        # schema < SCHEMA_VERSION is first opened by this code. From schema 2
+        # on, the presence ledger is a derived cache rebuilt from the
+        # materialized staging set during compaction, so an every-open
+        # backfill could only re-create phantom rows.
+        schema_version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        if schema_version < SCHEMA_VERSION:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO content_category"
+                " (content_sha256, category, first_source_dataset, first_seen_at)"
+                " SELECT content_sha256, first_category, first_source_dataset, first_seen_at"
+                " FROM content_index"
+            )
+            self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
         self._ensure_attempts_column()
 
@@ -487,6 +519,65 @@ class HarvesterStateDB:
         )
         self.conn.commit()
         return cur.rowcount == 1
+
+    # ----------------------------------------- R-2 (C-2) staging/migration state
+
+    def get_meta(self, key: str) -> Optional[str]:
+        """Returns a harvest_meta flag value, or None when unset."""
+        row = self.conn.execute("SELECT value FROM harvest_meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        """Sets a harvest_meta flag (idempotent)."""
+        self.conn.execute(
+            "INSERT OR REPLACE INTO harvest_meta (key, value) VALUES (?, ?)",
+            (key, value),
+        )
+        self.conn.commit()
+
+    def dataset_row(self, dataset_id: str, category: str) -> Optional[Dict[str, Any]]:
+        """The harvested_datasets row for (dataset_id, category), or None."""
+        cur = self.conn.execute(
+            "SELECT dataset_id, category, rank_source, sha, last_modified, status,"
+            " records_saved, quarantined, schema_json, attempts, updated_at"
+            " FROM harvested_datasets WHERE dataset_id=? AND category=?",
+            (dataset_id, category),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        return {
+            "dataset_id": row[0],
+            "category": row[1],
+            "rank_source": row[2],
+            "sha": row[3],
+            "last_modified": row[4],
+            "status": row[5],
+            "records_saved": row[6],
+            "quarantined": row[7],
+            "schema_json": row[8],
+            "attempts": row[9],
+            "updated_at": row[10],
+        }
+
+    def rebuild_category_presence(self, category: str, occurrences: List[Tuple[str, str, str, str]]) -> None:
+        """
+        R-2: rebuild one category's presence ledger from the materialized
+        staging set. content_category is a DERIVED cache, never an authority:
+        a presence row exists exactly when its content is physically staged in
+        that category. Rebuilding also repairs phantom rows (presence claims
+        with no physical backing). content_index (split ownership) is NEVER
+        rebuilt or purged — split stability across corpus churn is the
+        leak-free invariant.
+        """
+        self.conn.execute("DELETE FROM content_category WHERE category=?", (category,))
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO content_category"
+            " (content_sha256, category, first_source_dataset, first_seen_at)"
+            " VALUES (?, ?, ?, ?)",
+            occurrences,
+        )
+        self.conn.commit()
 
     def close(self):
         self.conn.close()
@@ -685,6 +776,398 @@ def is_eval_holdout(record: Dict[str, Any], ratio: float) -> bool:
     return bucket < ratio
 
 
+# ---------------------------------------------------------------------------
+# R-2 (C-2): versioned outputs.
+#
+# Layout under <output_dir>/<category>/:
+#   staging/<staging_stem>@<dataset_sha>.jsonl
+#       saved records — the source of truth; one file per (dataset, upstream
+#       sha) harvest, written atomically (temp + os.replace + fsync). The
+#       stem is INJECTIVE per dataset id (readable sanitized prefix + a
+#       10-hex digest of the raw id, via _staging_stem) — QAQC F-1: the
+#       sanitized prefix alone is not injective ("org_a/model" vs
+#       "org/a_model"), which let one dataset's purge delete a different
+#       dataset's current staging.
+#   staging/quarantine/<staging_stem>@<sha>.jsonl
+#       quarantined records (parallel versioning: re-harvests never duplicate
+#       quarantine lines)
+#   train.jsonl / eval.jsonl / quarantine.jsonl
+#       materialized views of the staging set, rewritten atomically by
+#       _compact_category
+#
+# Every record gains `sha` (the dataset revision it was harvested from; the
+# documented sentinel "unknown" is used ONLY when the Hub genuinely provides
+# no sha) and `harvested_at` (UTC ISO timestamp of the staging write).
+# Re-harvesting a dataset at a new sha purges its superseded staging (corpus
+# and quarantine), so compacted output contains zero stale-version rows — the
+# "revise to the latest version" guarantee the append-era layout broke.
+# ---------------------------------------------------------------------------
+
+# Documented sentinel for a genuinely absent upstream sha (never empty).
+_SHA_SENTINEL = "unknown"
+_STAGING_UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _dataset_sha_key(sha: Optional[str]) -> str:
+    """Staging/record key for a dataset revision; sentinel when absent."""
+    return sha if sha else _SHA_SENTINEL
+
+
+def _sanitize_dataset_id(dataset_id: str) -> str:
+    """
+    Readable staging-filename PREFIX for a dataset id.
+
+    Collapses every run of characters outside [A-Za-z0-9._-] (path
+    separators, Windows-hostile chars like \\:*?"<>|, whitespace, and '@'
+    — reserved as the stem/sha separator) to a single '_'; Windows-unsafe
+    leading/trailing dots/underscores are stripped.
+
+    NOT injective by itself: distinct ids CAN collide on this prefix (e.g.
+    "org_a/model" vs "org/a_model" both sanitize to "org_a_model"). Staging
+    identity is therefore never built from this prefix alone — every
+    staging-filename construction site goes through _staging_stem, whose
+    sha256(dataset_id) suffix makes the stem injective.
+    """
+    sanitized = _STAGING_UNSAFE_CHARS.sub("_", dataset_id).strip("._")
+    return sanitized or "_"
+
+
+def _staging_stem(dataset_id: str) -> str:
+    """
+    Injective staging stem for a dataset id (R-2 iteration 2, QAQC F-1):
+    readable sanitized prefix + '__' + the first 10 hex digits of
+    sha256(dataset_id). Distinct dataset ids never share a stem, so
+    per-(dataset, sha) staging files are truly per-dataset and one
+    dataset's superseded-staging purge can never touch another dataset's
+    files. All stem construction MUST go through this helper (corpus path,
+    quarantine path, purge glob prefix, reconcile's authorized-file probe).
+    """
+    digest = hashlib.sha256(dataset_id.encode("utf-8")).hexdigest()[:10]
+    return f"{_sanitize_dataset_id(dataset_id)}__{digest}"
+
+
+def _corpus_staging_path(out_dir: Path, dataset_id: str, sha: Optional[str]) -> Path:
+    return out_dir / "staging" / f"{_staging_stem(dataset_id)}@{_dataset_sha_key(sha)}.jsonl"
+
+
+def _quarantine_staging_path(out_dir: Path, dataset_id: str, sha: Optional[str]) -> Path:
+    return out_dir / "staging" / "quarantine" / f"{_staging_stem(dataset_id)}@{_dataset_sha_key(sha)}.jsonl"
+
+
+def _corpus_staging_files(out_dir: Path) -> List[Path]:
+    staging = out_dir / "staging"
+    return sorted(staging.glob("*.jsonl")) if staging.exists() else []
+
+
+def _quarantine_staging_files(out_dir: Path) -> List[Path]:
+    staging = out_dir / "staging" / "quarantine"
+    return sorted(staging.glob("*.jsonl")) if staging.exists() else []
+
+
+def _staging_sha_key_from_name(name: str) -> Optional[str]:
+    """The sha component of a staging filename like <stem>@<sha>.jsonl."""
+    if "@" not in name:
+        return None
+    stem = name.rsplit("@", 1)[1]
+    return stem[: -len(".jsonl")] if stem.endswith(".jsonl") else stem
+
+
+def _record_content_sha(record: Dict[str, Any]) -> Optional[str]:
+    """Content identity of a staged record; None when it has no full_code."""
+    code = record.get("full_code")
+    if not isinstance(code, str) or not code:
+        return None
+    return _content_sha256(code)
+
+
+def _read_jsonl(path: Path) -> List[Dict[str, Any]]:
+    """
+    Tolerant JSONL read: blank or malformed lines (crash-torn writes from
+    older runs) and non-object lines are skipped, never fatal.
+    """
+    if not path.exists():
+        return []
+    records: List[Dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(rec, dict):
+            records.append(rec)
+    return records
+
+
+def _first_record(path: Path) -> Optional[Dict[str, Any]]:
+    """First record of a JSONL file, or None (missing/empty/unreadable)."""
+    if not path.exists():
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                return rec if isinstance(rec, dict) else None
+    except (json.JSONDecodeError, OSError):
+        return None
+    return None
+
+
+def _atomic_write_jsonl(path: Path, records: List[Dict[str, Any]]) -> None:
+    """
+    Durable atomic JSONL write: temp file + flush + fsync + os.replace, so a
+    crash mid-write can never leave a torn staging/materialized file and
+    readers only ever observe the old or the new file, never a mix.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        for rec in records:
+            fh.write(json.dumps(rec) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _purge_superseded_staging(out_dir: Path, ds_id: str, sha: Optional[str]) -> None:
+    """
+    R-2: on re-harvest of dataset X, delete X's superseded staging (corpus
+    AND quarantine classes) plus orphan temp files. Runs after this
+    version's staging write and before record_result commits the new
+    version — so a crash anywhere in the sequence leaves the DB pointing at
+    a version whose staging is consistent, and the next needs_harvest pass
+    re-heals. Called for every dataset whose row loop completed, even when
+    nothing was staged (a version bump that drops all content must purge).
+    The injective _staging_stem prefix guarantees the glob can only ever
+    match THIS dataset's files (QAQC F-1: the sanitized prefix alone
+    collides across distinct dataset ids).
+    """
+    prefix = _staging_stem(ds_id) + "@"
+    keep = f"{prefix}{_dataset_sha_key(sha)}"
+    for sub in (out_dir / "staging", out_dir / "staging" / "quarantine"):
+        if not sub.exists():
+            continue
+        for path in list(sub.glob(prefix + "*.jsonl")):
+            if path.name != keep + ".jsonl":
+                path.unlink()
+        for path in list(sub.glob(prefix + "*.jsonl.tmp")):
+            path.unlink()
+
+
+def _reconcile_staging_versions(out_dir: Path, category: str, state_db: HarvesterStateDB) -> None:
+    """
+    R-2 self-healing: drop staging files left behind by a run that crashed
+    between its staging write and the superseded-version purge. A staging
+    file is definitely superseded when the state DB records a COMPLETED
+    harvest (status HARVESTED) of the same dataset at a different revision
+    AND that authorized revision's staging file physically exists (never
+    delete content when the authorized file is missing — externally
+    corrupted states stay conservative).
+
+    ORPHAN POLICY (R-2 iteration 2, QAQC F-1): staging files whose names do
+    not start with their records' dataset injective stem — i.e. files
+    written by iteration-1-era code with the old, non-injective
+    <sanitized-prefix>@<sha> names — are RE-HOMED onto that dataset's
+    injective stem: atomically renamed when the target is free, or merged
+    into it (content-deduped, the target's existing records authoritative)
+    when it already exists. Re-homing preserves the content (no loss
+    vector) while restoring purge/versioning control over the file; a file
+    whose first record cannot be parsed is left untouched (never deleted
+    here — deleting content is reserved for the superseded-version rule
+    above, which requires a live DB-authorized replacement).
+    """
+    staging_dir = out_dir / "staging"
+    if not staging_dir.exists():
+        return
+    for class_dir in (staging_dir, staging_dir / "quarantine"):
+        if not class_dir.exists():
+            continue
+        for path in list(class_dir.glob("*.jsonl")):
+            record = _first_record(path)
+            if record is None:
+                continue  # unattributable: leave it (compaction still reads it)
+            ds_id = str(record.get("source_dataset") or "unknown")
+            stem_prefix = _staging_stem(ds_id) + "@"
+            effective = path
+            if not path.name.startswith(stem_prefix):
+                # Orphan from the pre-injective-stem era: re-home it.
+                file_sha = _staging_sha_key_from_name(path.name) or _dataset_sha_key(None)
+                target = class_dir / f"{stem_prefix}{file_sha}.jsonl"
+                if target != path:
+                    if target.exists():
+                        existing = {_record_content_sha(r): r for r in _read_jsonl(target)}
+                        merged = list(existing.values())
+                        for rec in _read_jsonl(path):
+                            content_sha = _record_content_sha(rec)
+                            if content_sha is not None and content_sha not in existing:
+                                merged.append(rec)
+                        _atomic_write_jsonl(target, merged)
+                        path.unlink()
+                    else:
+                        os.replace(path, target)
+                    effective = target
+            # superseded-version check on the (possibly re-homed) file
+            row = state_db.dataset_row(ds_id, category)
+            if row is None or row.get("status") != "HARVESTED":
+                continue
+            file_sha = _staging_sha_key_from_name(effective.name)
+            authorized_sha = _dataset_sha_key(row.get("sha"))
+            if file_sha is None or file_sha == authorized_sha:
+                continue
+            if (class_dir / f"{stem_prefix}{authorized_sha}.jsonl").exists():
+                effective.unlink()
+
+
+def _ingest_legacy_records(
+    records: List[Dict[str, Any]],
+    known_content: Dict[str, Dict[str, Any]],
+    out_dir: Path,
+    category: str,
+    state_db: HarvesterStateDB,
+    staging_path_fn: Callable[[Path, str, Optional[str]], Path],
+) -> None:
+    """
+    Groups append-era records by source_dataset (content-hash deduped, both
+    within the group and against `known_content` — content already staged)
+    and writes them into per-(dataset, sha) staging, stamped with the
+    dataset revision recorded in the state DB. Idempotent: re-running on a
+    partially migrated tree converges without duplicating lines.
+    """
+    groups: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for rec in records:
+        content_sha = _record_content_sha(rec)
+        if content_sha is None or content_sha in known_content:
+            continue
+        ds_id = str(rec.get("source_dataset") or "unknown")
+        groups.setdefault(ds_id, {})
+        groups[ds_id].setdefault(content_sha, rec)
+
+    for ds_id, recs in groups.items():
+        row = state_db.dataset_row(ds_id, category)
+        sha = (row or {}).get("sha")
+        harvested_at = (row or {}).get("updated_at") or datetime.now(timezone.utc).isoformat()
+        path = staging_path_fn(out_dir, ds_id, sha)
+        existing = {_record_content_sha(r): r for r in _read_jsonl(path)}
+        merged = list(existing.values()) + [r for cs, r in recs.items() if cs not in existing]
+        for rec in merged:
+            rec.setdefault("sha", _dataset_sha_key(sha))
+            rec.setdefault("harvested_at", harvested_at)
+        _atomic_write_jsonl(path, merged)
+
+
+def _migrate_legacy_tree(out_dir: Path, category: str, state_db: HarvesterStateDB) -> None:
+    """
+    R-2 migration (binding handoff (b)): ingest an append-era output tree
+    into the versioned staging layout.
+
+    A legacy line is a materialized record without the R-2 `sha` field.
+    Legacy train/eval lines become corpus staging; legacy quarantine lines
+    become quarantine staging; both are content-hash deduped, collapsing
+    iter-1/backfill duplicate lines. Migration NEVER touches the legacy
+    files themselves — compaction replaces them from staging right after.
+    A harvest_meta flag makes the scan one-shot; a crash mid-migration
+    leaves the flag unset and the legacy lines intact, so re-detection
+    re-ingests idempotently. Phantom presence rows (claims with no physical
+    backing) are then repaired structurally by compaction's presence
+    rebuild.
+    """
+    flag_key = f"legacy_tree_ingested:{category}"
+    if state_db.get_meta(flag_key) is not None:
+        return
+
+    legacy_corpus: List[Dict[str, Any]] = []
+    for name in ("train.jsonl", "eval.jsonl"):
+        legacy_corpus += [r for r in _read_jsonl(out_dir / name) if not r.get("sha")]
+    legacy_quarantine = [r for r in _read_jsonl(out_dir / "quarantine.jsonl") if not r.get("sha")]
+
+    if not legacy_corpus and not legacy_quarantine:
+        state_db.set_meta(flag_key, datetime.now(timezone.utc).isoformat())
+        return
+
+    known_corpus: Dict[str, Dict[str, Any]] = {}
+    for path in _corpus_staging_files(out_dir):
+        for rec in _read_jsonl(path):
+            content_sha = _record_content_sha(rec)
+            if content_sha is not None:
+                known_corpus.setdefault(content_sha, rec)
+    known_quarantine: Dict[str, Dict[str, Any]] = {}
+    for path in _quarantine_staging_files(out_dir):
+        for rec in _read_jsonl(path):
+            content_sha = _record_content_sha(rec)
+            if content_sha is not None:
+                known_quarantine.setdefault(content_sha, rec)
+
+    _ingest_legacy_records(legacy_corpus, known_corpus, out_dir, category, state_db, _corpus_staging_path)
+    _ingest_legacy_records(legacy_quarantine, known_quarantine, out_dir, category, state_db, _quarantine_staging_path)
+    state_db.set_meta(flag_key, datetime.now(timezone.utc).isoformat())
+
+
+def _compact_category(out_dir: Path, category: str, state_db: HarvesterStateDB, holdout_ratio: float) -> None:
+    """
+    R-2 (C-2): materialize train/eval/quarantine.jsonl from the staging set.
+
+    - Staging is the source of truth; the split files are derived views,
+      rewritten atomically (write-temp-then-replace), so a crash mid-
+      compaction can never leave a torn split file — the next run's
+      start-of-category compaction heals it.
+    - Content-level dedup: identical sha256(full_code) is physically
+      impossible to duplicate in the materialized output (compaction is the
+      ultimate dedup authority — it also collapses any staging duplicates).
+    - The split side of every record comes from its content_index ownership
+      claim (stored split wins, R-4 invariant); claimless content (legacy
+      migration) is assigned and claimed here. content_index is NEVER
+      rebuilt or purged.
+    - The content_category presence ledger is rebuilt from this category's
+      materialized corpus — a derived cache — which structurally repairs
+      phantom presence rows (claims with no physical backing).
+    - Called at category start (reconcile a crashed prior run) and at
+      category end (files are current when harvest_category returns).
+    """
+    corpus: Dict[str, Dict[str, Any]] = {}
+    for path in _corpus_staging_files(out_dir):
+        for rec in _read_jsonl(path):
+            content_sha = _record_content_sha(rec)
+            if content_sha is None or content_sha in corpus:
+                continue
+            corpus[content_sha] = rec
+
+    train_records: List[Dict[str, Any]] = []
+    eval_records: List[Dict[str, Any]] = []
+    presence_rows: List[Tuple[str, str, str, str]] = []
+    now = datetime.now(timezone.utc).isoformat()
+    for content_sha, rec in corpus.items():
+        claim = state_db.lookup_content(content_sha)
+        if claim is not None:
+            split = claim["split"]
+        else:
+            split = "eval" if is_eval_holdout(rec, holdout_ratio) else "train"
+            state_db.claim_content(content_sha, split, str(rec.get("source_dataset") or "unknown"), category)
+        (eval_records if split == "eval" else train_records).append(rec)
+        ds_id = str(rec.get("source_dataset") or "unknown")
+        seen_at = str(rec.get("harvested_at") or now)
+        presence_rows.append((content_sha, category, ds_id, seen_at))
+
+    quarantine_records: List[Dict[str, Any]] = []
+    quar_seen: set = set()
+    for path in _quarantine_staging_files(out_dir):
+        for rec in _read_jsonl(path):
+            content_sha = _record_content_sha(rec)
+            if content_sha is None or content_sha in quar_seen:
+                continue
+            quar_seen.add(content_sha)
+            quarantine_records.append(rec)
+
+    _atomic_write_jsonl(out_dir / "train.jsonl", train_records)
+    _atomic_write_jsonl(out_dir / "eval.jsonl", eval_records)
+    _atomic_write_jsonl(out_dir / "quarantine.jsonl", quarantine_records)
+    state_db.rebuild_category_presence(category, presence_rows)
+
+
 def fetch_top_datasets(api: Any, search_query: str, top_k: int) -> List[Tuple[str, Any]]:
     """
     Fetches top_k datasets by downloads, likes, and trending_score in order,
@@ -733,10 +1216,6 @@ def harvest_category(
     out_dir = Path(global_cfg["output_dir"]) / category
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    train_path = out_dir / "train.jsonl"
-    eval_path = out_dir / "eval.jsonl"
-    quarantine_path = out_dir / "quarantine.jsonl"
-
     candidates = fetch_top_datasets(api, cat_cfg["search_query"], top_k=global_cfg["top_k"])
     llm_cfg = global_cfg["local_llm"]
     max_rows = global_cfg["max_samples_per_dataset"]
@@ -755,200 +1234,239 @@ def harvest_category(
         "cross_category_duplicates": 0,
     }
 
-    with (
-        open(train_path, "a", encoding="utf-8") as f_train,
-        open(eval_path, "a", encoding="utf-8") as f_eval,
-        open(quarantine_path, "a", encoding="utf-8") as f_quar,
-    ):
-        for rank_source, ds_info in candidates:
-            summary["datasets_checked"] += 1
-            ds_id = ds_info.id
-            sha = getattr(ds_info, "sha", None)
-            last_mod = str(getattr(ds_info, "last_modified", ""))
+    # R-2 (C-2): versioned outputs. The staging directory
+    # <out>/<category>/staging/ is the source of truth; train/eval/
+    # quarantine.jsonl are materialized views of it. Compaction runs at
+    # category start (self-healing: legacy-tree ingestion, crashed-run
+    # staging reconciliation, torn materializations, phantom presence rows)
+    # and again at category end so the files are current when
+    # harvest_category returns.
+    _migrate_legacy_tree(out_dir, category, state_db)
+    _reconcile_staging_versions(out_dir, category, state_db)
+    _compact_category(out_dir, category, state_db, holdout_ratio)
 
-            if not state_db.needs_harvest(ds_id, category, sha, last_mod):
-                summary["datasets_skipped"] += 1
-                continue
+    for rank_source, ds_info in candidates:
+        summary["datasets_checked"] += 1
+        ds_id = ds_info.id
+        sha = getattr(ds_info, "sha", None)
+        last_mod = str(getattr(ds_info, "last_modified", ""))
 
-            try:
-                stream = loader(ds_id, split="train", streaming=True)
-                preview_rows = []
-                iterator = iter(stream)
-                for _ in range(3):
-                    try:
-                        preview_rows.append(next(iterator))
-                    except StopIteration:
-                        break
-                if not preview_rows:
-                    state_db.record_result(ds_id, category, rank_source, sha, last_mod, "EMPTY_DATASET")
-                    continue
-            except Exception as exc:
-                state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"LOAD_ERROR: {exc}")
-                continue
+        if not state_db.needs_harvest(ds_id, category, sha, last_mod):
+            summary["datasets_skipped"] += 1
+            continue
 
-            try:
-                schema_map = ask_gemma_schema_map(
-                    dataset_id=ds_id,
-                    category=category,
-                    modality=cat_cfg["modality"],
-                    sample_rows=preview_rows,
-                    model=llm_cfg["model"],
-                    base_url=llm_cfg["base_url"],
-                    api_key=llm_cfg["api_key"],
-                )
-            except SchemaMapError as exc:
-                state_db.record_result(
-                    ds_id,
-                    category,
-                    rank_source,
-                    sha,
-                    last_mod,
-                    "SCHEMA_INVALID",
-                    schema_map={"reason": str(exc)[:500]},
-                )
-                continue
-            except Exception as exc:
-                state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"GEMMA_ERROR: {exc}")
-                continue
-
-            if schema_map.get("accept") is not True:
-                state_db.record_result(
-                    ds_id, category, rank_source, sha, last_mod, "REJECTED_BY_GEMMA", schema_map=schema_map
-                )
-                summary["datasets_rejected"] += 1
-                continue
-
-            # R-3 (C-3): re-validate the schema map against the preview-row key
-            # union BEFORE consuming rows, regardless of the map's provenance
-            # (parse_schema_map output or an injected/monkeypatched return). An
-            # accept=true map whose target_col is absent from the rows would
-            # make every normalize_row call yield nothing.
-            target_col = schema_map.get("target_col")
-            preview_keys = {key for row in preview_rows for key in row}
-            if not isinstance(target_col, str) or target_col not in preview_keys:
-                reason = (
-                    f"target_col {repr(target_col)[:120]} not present in dataset rows "
-                    f"(available: {', '.join(sorted(preview_keys))[:200]})"
-                )
-                state_db.record_result(
-                    ds_id,
-                    category,
-                    rank_source,
-                    sha,
-                    last_mod,
-                    "SCHEMA_INVALID",
-                    schema_map={"reason": reason[:500]},
-                )
-                continue
-
-            saved_count = 0
-            quar_count = 0
-            # Content shas already reflected in saved_count during this
-            # dataset's row loop (freshly written or idempotently confirmed).
-            counted_shas = set()
-            all_rows = list(preview_rows)
-            for _ in range(max_rows * 2):
+        try:
+            stream = loader(ds_id, split="train", streaming=True)
+            preview_rows = []
+            iterator = iter(stream)
+            for _ in range(3):
                 try:
-                    all_rows.append(next(iterator))
+                    preview_rows.append(next(iterator))
                 except StopIteration:
                     break
+            if not preview_rows:
+                state_db.record_result(ds_id, category, rank_source, sha, last_mod, "EMPTY_DATASET")
+                continue
+        except Exception as exc:
+            # NOTE (QAQC R-2 iter1, non-blocking): after a pre-row-loop
+            # failure the DB row's sha describes the FAILED version, while
+            # the physical corpus still holds the previous version's
+            # staging. Harmless by construction: reconcile only acts on
+            # status HARVESTED, and needs_harvest re-runs this dataset.
+            state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"LOAD_ERROR: {exc}")
+            continue
 
-            for raw_row in all_rows:
-                if saved_count >= max_rows:
-                    break
-                norm_records = normalize_row(raw_row, category, ds_id, schema_map)
-                for rec in norm_records:
-                    if saved_count >= max_rows:
-                        break
-                    # R-4 (C-4), unified dedup: the exact-duplicate key is
-                    # (sha256(full_code), category) via the presence ledger.
-                    # Consulted BEFORE the freshness check, so quarantined rows
-                    # never claim and already-present content is never
-                    # re-audited. content_index remains ONLY the split owner.
-                    content_sha = _content_sha256(rec["full_code"])
-                    presence = state_db.lookup_category_occurrence(content_sha, category)
-                    if presence is not None:
-                        # Exact duplicate of content already written into THIS
-                        # category (by this or another dataset, whatever the
-                        # global owner): skip the write entirely.
-                        summary["duplicates_skipped"] += 1
-                        if presence["first_source_dataset"] == ds_id and content_sha not in counted_shas:
-                            # Idempotent re-harvest (upstream sha changed, row
-                            # content did not): the record is already in the
-                            # corpus, written in this category by this dataset,
-                            # so it still counts toward records_saved — that
-                            # column means "records of this dataset PRESENT IN
-                            # THE CORPUS", not "rows written this run". Partial
-                            # P7 mitigation — stale-row purging is R-2.
-                            saved_count += 1
-                            counted_shas.add(content_sha)
-                        continue
-
-                    is_fresh, reasons = check_freshness(rec, category)
-                    if not is_fresh:
-                        rec["audit_failures"] = reasons
-                        f_quar.write(json.dumps(rec) + "\n")
-                        quar_count += 1
-                        summary["quarantined"] += 1
-                        continue
-
-                    if not state_db.claim_category_occurrence(content_sha, category, ds_id):
-                        # Defensive: another writer claimed this (content,
-                        # category) between the read above and this insert —
-                        # unreachable single-process, concurrent runs are the
-                        # known L-8 gap. Treat as a duplicate, never write.
-                        summary["duplicates_skipped"] += 1
-                        raced = state_db.lookup_category_occurrence(content_sha, category)
-                        if (
-                            raced is not None
-                            and raced["first_source_dataset"] == ds_id
-                            and content_sha not in counted_shas
-                        ):
-                            saved_count += 1
-                            counted_shas.add(content_sha)
-                        continue
-
-                    claim = state_db.lookup_content(content_sha)
-                    if claim is not None:
-                        # Globally owned: the stored split beats the current
-                        # eval_holdout_ratio forever (R-4 invariant). A foreign
-                        # owner additionally counts as a cross-category
-                        # duplicate — once, on the first occurrence in this
-                        # category (the skip branch above handles the rest).
-                        split = claim["split"]
-                        if claim["first_category"] != category:
-                            summary["cross_category_duplicates"] += 1
-                    else:
-                        split = "eval" if is_eval_holdout(rec, holdout_ratio) else "train"
-                        state_db.claim_content(content_sha, split, ds_id, category)
-                    counted_shas.add(content_sha)
-
-                    if split == "eval":
-                        f_eval.write(json.dumps(rec) + "\n")
-                        summary["eval_rows"] += 1
-                    else:
-                        f_train.write(json.dumps(rec) + "\n")
-                        summary["train_rows"] += 1
-                    saved_count += 1
-
-            # R-3 (C-3): an accepted dataset with a non-empty preview that yields
-            # zero records must NOT be recorded as HARVESTED — needs_harvest
-            # would skip it forever. HARVESTED_EMPTY stays re-eligible (capped
-            # via the attempts counter in HarvesterStateDB.record_result).
-            harvest_status = "HARVESTED" if saved_count > 0 else "HARVESTED_EMPTY"
+        try:
+            schema_map = ask_gemma_schema_map(
+                dataset_id=ds_id,
+                category=category,
+                modality=cat_cfg["modality"],
+                sample_rows=preview_rows,
+                model=llm_cfg["model"],
+                base_url=llm_cfg["base_url"],
+                api_key=llm_cfg["api_key"],
+            )
+        except SchemaMapError as exc:
             state_db.record_result(
                 ds_id,
                 category,
                 rank_source,
                 sha,
                 last_mod,
-                harvest_status,
-                records_saved=saved_count,
-                quarantined=quar_count,
-                schema_map=schema_map,
+                "SCHEMA_INVALID",
+                schema_map={"reason": str(exc)[:500]},
             )
-            if harvest_status == "HARVESTED":
-                summary["datasets_harvested"] += 1
+            continue
+        except Exception as exc:
+            state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"GEMMA_ERROR: {exc}")
+            continue
+
+        if schema_map.get("accept") is not True:
+            state_db.record_result(
+                ds_id, category, rank_source, sha, last_mod, "REJECTED_BY_GEMMA", schema_map=schema_map
+            )
+            summary["datasets_rejected"] += 1
+            continue
+
+        # R-3 (C-3): re-validate the schema map against the preview-row key
+        # union BEFORE consuming rows, regardless of the map's provenance
+        # (parse_schema_map output or an injected/monkeypatched return). An
+        # accept=true map whose target_col is absent from the rows would
+        # make every normalize_row call yield nothing.
+        target_col = schema_map.get("target_col")
+        preview_keys = {key for row in preview_rows for key in row}
+        if not isinstance(target_col, str) or target_col not in preview_keys:
+            reason = (
+                f"target_col {repr(target_col)[:120]} not present in dataset rows "
+                f"(available: {', '.join(sorted(preview_keys))[:200]})"
+            )
+            state_db.record_result(
+                ds_id,
+                category,
+                rank_source,
+                sha,
+                last_mod,
+                "SCHEMA_INVALID",
+                schema_map={"reason": reason[:500]},
+            )
+            continue
+
+        saved_count = 0
+        quar_count = 0
+        # R-2 stage-then-claim buffer (binding handoff (a)): records are
+        # buffered in memory and staged durably AFTER the row loop; presence
+        # claims are only made once the physical staging file is on disk —
+        # a claim without a record (the phantom-presence loss vector) is
+        # impossible by construction now.
+        pending_records: List[Dict[str, Any]] = []
+        pending_quarantine: List[Dict[str, Any]] = []
+        # Content shas handled by this dataset's row loop: the in-loop half
+        # of the (sha256(full_code), category) dedup key (the DB presence
+        # ledger, claimed post-staging, is the cross-dataset/cross-run
+        # half — it already covered the previous, claim-before-write order).
+        handled_shas: set = set()
+        harvest_stamp = datetime.now(timezone.utc).isoformat()
+        all_rows = list(preview_rows)
+        for _ in range(max_rows * 2):
+            try:
+                all_rows.append(next(iterator))
+            except StopIteration:
+                break
+
+        for raw_row in all_rows:
+            if saved_count >= max_rows:
+                break
+            norm_records = normalize_row(raw_row, category, ds_id, schema_map)
+            for rec in norm_records:
+                if saved_count >= max_rows:
+                    break
+                # R-4 (C-4), unified dedup: the exact-duplicate key is
+                # (sha256(full_code), category) via the presence ledger.
+                # Consulted BEFORE the freshness check, so quarantined rows
+                # never claim and already-present content is never
+                # re-audited. content_index remains ONLY the split owner.
+                content_sha = _content_sha256(rec["full_code"])
+                if content_sha in handled_shas:
+                    # Same content twice within this dataset's rows.
+                    summary["duplicates_skipped"] += 1
+                    continue
+                presence = state_db.lookup_category_occurrence(content_sha, category)
+                if presence is not None:
+                    # Exact duplicate of content already written into THIS
+                    # category (by this or another dataset, whatever the
+                    # global owner): skip the write entirely.
+                    summary["duplicates_skipped"] += 1
+                    if presence["first_source_dataset"] == ds_id:
+                        # R-2 self-presence rewrite (the C-2 purge trap):
+                        # this dataset's superseded-version staging is
+                        # purged below, so content that survives the
+                        # version bump must be re-staged into THIS
+                        # version's file — otherwise the presence skip
+                        # would silently delete it from the corpus. The
+                        # rewrite is silent w.r.t. train_rows/eval_rows
+                        # (not a NEW corpus row); saved_count keeps the
+                        # ratified "present in corpus" semantics
+                        # (idempotent, R-4).
+                        rec["sha"] = _dataset_sha_key(sha)
+                        rec["harvested_at"] = harvest_stamp
+                        pending_records.append(rec)
+                        handled_shas.add(content_sha)
+                        saved_count += 1
+                    continue
+
+                is_fresh, reasons = check_freshness(rec, category)
+                if not is_fresh:
+                    rec["audit_failures"] = reasons
+                    rec["sha"] = _dataset_sha_key(sha)
+                    rec["harvested_at"] = harvest_stamp
+                    pending_quarantine.append(rec)
+                    handled_shas.add(content_sha)
+                    quar_count += 1
+                    summary["quarantined"] += 1
+                    continue
+
+                claim = state_db.lookup_content(content_sha)
+                if claim is not None:
+                    # Globally owned: the stored split beats the current
+                    # eval_holdout_ratio forever (R-4 invariant). A foreign
+                    # owner additionally counts as a cross-category
+                    # duplicate — once, on the first occurrence in this
+                    # category (the skip branch above handles the rest).
+                    split = claim["split"]
+                    if claim["first_category"] != category:
+                        summary["cross_category_duplicates"] += 1
+                else:
+                    split = "eval" if is_eval_holdout(rec, holdout_ratio) else "train"
+                    state_db.claim_content(content_sha, split, ds_id, category)
+                rec["sha"] = _dataset_sha_key(sha)
+                rec["harvested_at"] = harvest_stamp
+                pending_records.append(rec)
+                handled_shas.add(content_sha)
+                if split == "eval":
+                    summary["eval_rows"] += 1
+                else:
+                    summary["train_rows"] += 1
+                saved_count += 1
+
+        # Stage-then-claim (R-2, handoff (a)): durable atomic staging
+        # writes FIRST (fsync + os.replace)...
+        if pending_records:
+            _atomic_write_jsonl(_corpus_staging_path(out_dir, ds_id, sha), pending_records)
+        if pending_quarantine:
+            _atomic_write_jsonl(_quarantine_staging_path(out_dir, ds_id, sha), pending_quarantine)
+        # ...then purge this dataset's superseded staging (corpus AND
+        # quarantine classes) so compacted output cannot carry
+        # stale-version rows; the purge precedes record_result, so the
+        # DB only ever commits a version whose staging is consistent...
+        _purge_superseded_staging(out_dir, ds_id, sha)
+        # ...then the presence claims: every claim now has a physical
+        # backing record (or the content was never claimed at all).
+        for rec in pending_records:
+            state_db.claim_category_occurrence(_content_sha256(rec["full_code"]), category, ds_id)
+
+        # R-3 (C-3): an accepted dataset with a non-empty preview that yields
+        # zero records must NOT be recorded as HARVESTED — needs_harvest
+        # would skip it forever. HARVESTED_EMPTY stays re-eligible (capped
+        # via the attempts counter in HarvesterStateDB.record_result).
+        harvest_status = "HARVESTED" if saved_count > 0 else "HARVESTED_EMPTY"
+        state_db.record_result(
+            ds_id,
+            category,
+            rank_source,
+            sha,
+            last_mod,
+            harvest_status,
+            records_saved=saved_count,
+            quarantined=quar_count,
+            schema_map=schema_map,
+        )
+        if harvest_status == "HARVESTED":
+            summary["datasets_harvested"] += 1
+
+    # R-2 (C-2): materialize the split files from the final staging set so
+    # they are current the moment harvest_category returns (probe P7 reads
+    # them immediately after the re-harvest).
+    _compact_category(out_dir, category, state_db, holdout_ratio)
 
     return summary
 
