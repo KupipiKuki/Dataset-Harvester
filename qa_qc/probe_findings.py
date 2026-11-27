@@ -42,17 +42,49 @@ report("P1a is_raw_code_file='false' (string) is truthy -> AST-slice path -> sil
        f"bool schema yields {len(out_bool)} record(s); string 'false' schema yields {len(out_str)}")
 
 # accept as string "false" -> truthy -> dataset accepted despite rejection
+# Re-anchored (R-1): the choke point parse_schema_map must coerce "false" to a
+# literal False so the `accept is not True` gate rejects it.
 schema_reject = {"accept": "false", "target_col": "solution"}
+if hasattr(gh, "parse_schema_map"):
+    try:
+        parsed_reject = gh.parse_schema_map(schema_reject, ["solution"])
+        p1b_bad = parsed_reject.get("accept") is not False
+        p1b_detail = f"parsed accept={parsed_reject.get('accept')!r} (must be literal False to reject)"
+    except Exception as exc:
+        p1b_bad = True
+        p1b_detail = f"parse_schema_map raised on accept='false': {exc}"
+else:
+    p1b_bad = bool(schema_reject.get("accept")) is True
+    p1b_detail = f"bool('false')={bool(schema_reject.get('accept'))} -> rejection ignored (baseline: no parse_schema_map)"
 report("P1b accept='false' (string) passes `if not schema_map.get('accept')` gate",
-       bool(schema_reject.get("accept")) is True,
-       f"bool('false')={bool(schema_reject.get('accept'))} -> rejection ignored")
+       p1b_bad, p1b_detail)
 
 # header_col "null" string treated as a column name
+# Re-anchored (R-1): the choke point must coerce "null" to None, and
+# normalize_row must treat a "null" header_col like None (no row.get("null")).
 schema_null = dict(schema_bool, header_col="null", is_raw_code_file=False)
-out_null = gh.normalize_row(row, "physics", "ds", schema_null)
-report("P1c header_col='null' (string) -> row.get('null') -> empty header record",
-       out_null and out_null[0]["header"] == "",
-       f"header={out_null[0]['header']!r}" if out_null else "no record")
+if hasattr(gh, "parse_schema_map"):
+    try:
+        coerced_null = gh.parse_schema_map(schema_null, list(row.keys()))
+        choke_ok = coerced_null.get("header_col") is None
+    except Exception as exc:
+        choke_ok = False
+        coerced_null = {"error": str(exc)}
+    row_with_null_key = dict(row, null="NOT A HEADER")
+    schema_none = dict(schema_bool, header_col=None, is_raw_code_file=False)
+    out_null2 = gh.normalize_row(row_with_null_key, "physics", "ds", schema_null)
+    out_none2 = gh.normalize_row(row_with_null_key, "physics", "ds", schema_none)
+    lenient_ok = out_null2 == out_none2 and bool(out_null2) and out_null2[0]["header"] == ""
+    p1c_bad = not (choke_ok and lenient_ok)
+    p1c_detail = (f"choke-point header_col={coerced_null.get('header_col')!r} (must be None); "
+                  f"normalize_row treats 'null' like None: {lenient_ok}")
+else:
+    out_null = gh.normalize_row(row, "physics", "ds", schema_null)
+    p1c_bad = out_null and out_null[0]["header"] == ""
+    p1c_detail = f"header={out_null[0]['header']!r}" if out_null else "no record"
+    p1c_detail += " (baseline: no parse_schema_map)"
+report("P1c header_col='null' (string) -> row.get('null') -> empty-header record",
+       p1c_bad, p1c_detail)
 
 # ---------------------------------------------------------------- Probe 2
 # AST slicer drops decorators and misses async functions
@@ -84,16 +116,27 @@ report("P3 substring deprecation check quarantines VALID code that merely MENTIO
 
 # ---------------------------------------------------------------- Probe 4
 # Markdown-fenced JSON from Gemma -> json.loads crash (no fence stripping)
+# Re-anchored (R-1): the harvester's parse_schema_map choke point must
+# successfully parse a fenced ```json payload.
 fenced = '```json\n{"accept": true, "target_col": "content"}\n```'
-try:
-    json.loads(fenced)
-    crash = False
-    err = "parsed"
-except Exception as exc:
-    crash = True
-    err = str(exc)
+if hasattr(gh, "parse_schema_map"):
+    try:
+        parsed_fenced = gh.parse_schema_map(fenced, ["content"])
+        p4_bad = parsed_fenced.get("accept") is not True or parsed_fenced.get("target_col") != "content"
+        p4_detail = f"choke point parsed fenced reply: accept={parsed_fenced.get('accept')!r}, target_col={parsed_fenced.get('target_col')!r}"
+    except Exception as exc:
+        p4_bad = True
+        p4_detail = f"parse_schema_map raised on fenced reply: {exc}"
+else:
+    try:
+        json.loads(fenced)
+        p4_bad = False
+        p4_detail = "parsed"
+    except Exception as exc:
+        p4_bad = True
+        p4_detail = f"{exc} (baseline: no parse_schema_map)"
 report("P4 ask_gemma_schema_map has no ```json fence stripping; raw json.loads crashes on typical LLM output",
-       crash, err)
+       p4_bad, p4_detail)
 
 # ---------------------------------------------------------------- Probe 5
 # Error statuses retried forever (no backoff), incl. permanent failures

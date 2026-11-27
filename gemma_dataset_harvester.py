@@ -64,6 +64,160 @@ Return strictly valid JSON:
 """
 
 
+class SchemaMapError(Exception):
+    """Raised when the LLM's schema-map reply cannot be parsed or fails strict validation."""
+
+
+_NULLISH_COLUMN_STRINGS = ("null", "none", "")
+
+
+def _coerce_llm_bool(value: Any, field: str) -> bool:
+    """Strictly coerce an LLM boolean field; raises SchemaMapError on anything else."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered == "true":
+            return True
+        if lowered == "false":
+            return False
+    raise SchemaMapError(f"field '{field}' must be boolean true/false, got {value!r}")
+
+
+def _coerce_llm_bool_lenient(value: Any, default: bool = False) -> bool:
+    """Defensive (never-raising) boolean coercion for raw untrusted schema dicts."""
+    try:
+        return _coerce_llm_bool(value, "<lenient>")
+    except SchemaMapError:
+        return default
+
+
+def _coerce_llm_column(value: Any, field: str, columns: Optional[set]) -> Optional[str]:
+    """Strictly coerce a column-name field; 'null'/'none'/'' -> None; validates existence."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise SchemaMapError(f"field '{field}' must be a column name string or null, got {value!r}")
+    name = value.strip()
+    if name.lower() in _NULLISH_COLUMN_STRINGS:
+        return None
+    if columns is not None and name not in columns:
+        available = ", ".join(sorted(columns)) or "<none>"
+        raise SchemaMapError(
+            f"field '{field}' references column '{name}' not present in the dataset rows (available: {available})"
+        )
+    return name
+
+
+def _coerce_llm_column_lenient(value: Any) -> Optional[str]:
+    """Defensive (never-raising) column coercion: 'null'/'none'/'' -> None, non-strings -> None."""
+    if isinstance(value, str):
+        name = value.strip()
+        if name.lower() in _NULLISH_COLUMN_STRINGS:
+            return None
+        return name or None
+    return None
+
+
+def _strip_code_fences(text: str) -> str:
+    """Strips a leading ``` / ```json fence and its closing ``` fence, if present."""
+    trimmed = text.strip()
+    if not trimmed.startswith("```"):
+        return text
+    first_newline = trimmed.find("\n")
+    if first_newline == -1:
+        return text
+    body = trimmed[first_newline + 1:]
+    stripped = body.rstrip()
+    if stripped.endswith("```"):
+        body = stripped[: stripped.rfind("```")]
+    return body
+
+
+def _extract_first_json_object(text: str) -> str:
+    """Extracts the first balanced {...} object from text (string/escape aware)."""
+    start = text.find("{")
+    if start == -1:
+        raise SchemaMapError("reply contains no JSON object")
+    depth = 0
+    in_string = False
+    escaped = False
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : idx + 1]
+    raise SchemaMapError("reply contains an unbalanced JSON object")
+
+
+def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+    """
+    Single choke point for parsing/validating a Gemma schema-map reply.
+
+    Handles markdown fences (```json ... ``` and bare ``` ... ```), surrounding
+    prose, stringified booleans ("true"/"false"), "null" column strings, and
+    hallucinated column names (validated against `preview_columns`, the union of
+    keys across the sample rows). Returns a canonical map with literal types;
+    raises SchemaMapError with a concrete bounded message on any violation.
+    """
+    columns = set(preview_columns) if preview_columns is not None else None
+
+    mapping: Any
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    if isinstance(raw, str):
+        payload = _extract_first_json_object(_strip_code_fences(raw))
+        try:
+            mapping = json.loads(payload)
+        except json.JSONDecodeError as exc:
+            raise SchemaMapError(f"reply is not valid JSON: {exc}") from exc
+    else:
+        mapping = raw
+
+    if not isinstance(mapping, dict):
+        raise SchemaMapError(f"reply must be a JSON object, got {type(mapping).__name__}")
+
+    if "accept" not in mapping:
+        raise SchemaMapError("required field 'accept' is missing")
+
+    accept = _coerce_llm_bool(mapping["accept"], "accept")
+    is_raw_code_file = _coerce_llm_bool(mapping.get("is_raw_code_file", False), "is_raw_code_file")
+
+    header_col = _coerce_llm_column(mapping.get("header_col"), "header_col", columns)
+    target_col = _coerce_llm_column(mapping.get("target_col"), "target_col", columns)
+    test_col = _coerce_llm_column(mapping.get("test_col"), "test_col", columns)
+
+    if accept and target_col is None:
+        raise SchemaMapError("field 'target_col' is required when accept is true")
+
+    reason = mapping.get("reason", "")
+    if reason is None:
+        reason = ""
+    elif not isinstance(reason, str):
+        reason = str(reason)
+
+    return {
+        "accept": accept,
+        "reason": reason,
+        "header_col": header_col,
+        "target_col": target_col,
+        "test_col": test_col,
+        "is_raw_code_file": is_raw_code_file,
+    }
+
+
 class HarvesterStateDB:
     def __init__(self, db_path: str):
         self.conn = sqlite3.connect(db_path)
@@ -146,31 +300,13 @@ class HarvesterStateDB:
         self.conn.close()
 
 
-def ask_gemma_schema_map(
-    dataset_id: str,
-    category: str,
-    modality: str,
-    sample_rows: List[Dict[str, Any]],
-    model: str,
-    base_url: str,
-    api_key: str,
-) -> Dict[str, Any]:
-    compact_samples = [{k: str(v)[:350] for k, v in row.items()} for row in sample_rows[:3]]
-    user_msg = (
-        f"Target Category: {category} (modality: {modality})\n"
-        f"Dataset ID: {dataset_id}\n"
-        f"Sample Rows:\n{json.dumps(compact_samples, indent=2)}"
-    )
-
+def _gemma_chat_completion(model: str, base_url: str, api_key: str, messages: List[Dict[str, str]]) -> str:
     body = json.dumps(
         {
             "model": model,
             "temperature": 0.0,
             "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": GEMMA_SCHEMA_PROMPT},
-                {"role": "user", "content": user_msg},
-            ],
+            "messages": messages,
         }
     ).encode("utf-8")
 
@@ -186,7 +322,44 @@ def ask_gemma_schema_map(
 
     with urllib.request.urlopen(req, timeout=60) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-        return json.loads(data["choices"][0]["message"]["content"])
+    return data["choices"][0]["message"]["content"]
+
+
+def ask_gemma_schema_map(
+    dataset_id: str,
+    category: str,
+    modality: str,
+    sample_rows: List[Dict[str, Any]],
+    model: str,
+    base_url: str,
+    api_key: str,
+) -> Dict[str, Any]:
+    compact_samples = [{k: str(v)[:350] for k, v in row.items()} for row in sample_rows[:3]]
+    user_msg = (
+        f"Target Category: {category} (modality: {modality})\n"
+        f"Dataset ID: {dataset_id}\n"
+        f"Sample Rows:\n{json.dumps(compact_samples, indent=2)}"
+    )
+    preview_columns = sorted({key for row in sample_rows[:3] for key in row})
+    system_msg = {"role": "system", "content": GEMMA_SCHEMA_PROMPT}
+
+    content = _gemma_chat_completion(model, base_url, api_key, [system_msg, {"role": "user", "content": user_msg}])
+    try:
+        return parse_schema_map(content, preview_columns)
+    except SchemaMapError as exc:
+        # Single repair re-prompt: retry once with the concrete validation error appended.
+        repair_msg = (
+            f"{user_msg}\n\n"
+            f"Your previous reply was rejected by the schema validator:\n{exc}\n\n"
+            "Reply again with ONLY the corrected JSON object (no prose, no markdown fences), "
+            "using only column names that appear in the sample rows, boolean true/false values, "
+            "and null for absent columns."
+        )
+        repaired = _gemma_chat_completion(model, base_url, api_key, [system_msg, {"role": "user", "content": repair_msg}])
+        try:
+            return parse_schema_map(repaired, preview_columns)
+        except SchemaMapError as exc2:
+            raise SchemaMapError(f"schema map invalid after repair attempt: {exc2}") from exc2
 
 
 def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[str, str]]:
@@ -223,9 +396,12 @@ def normalize_row(
     schema_map: Dict[str, Any],
     max_chars: int = 1200,
 ) -> List[Dict[str, Any]]:
-    target_col = schema_map.get("target_col")
-    header_col = schema_map.get("header_col")
-    test_col = schema_map.get("test_col")
+    # Defensive coercion: normalize_row may be called with raw untrusted schema
+    # dicts (e.g. stringified booleans / "null" column names from the LLM).
+    target_col = _coerce_llm_column_lenient(schema_map.get("target_col"))
+    header_col = _coerce_llm_column_lenient(schema_map.get("header_col"))
+    test_col = _coerce_llm_column_lenient(schema_map.get("test_col"))
+    is_raw_code_file = _coerce_llm_bool_lenient(schema_map.get("is_raw_code_file", False))
 
     if not target_col or target_col not in row:
         return []
@@ -234,7 +410,7 @@ def normalize_row(
     if not raw_target:
         return []
 
-    if category == "python" and schema_map.get("is_raw_code_file"):
+    if category == "python" and is_raw_code_file:
         out = []
         for hdr, full_code in slice_python_functions(raw_target):
             if len(full_code) <= max_chars:
@@ -414,11 +590,22 @@ def harvest_category(
                     base_url=llm_cfg["base_url"],
                     api_key=llm_cfg["api_key"],
                 )
+            except SchemaMapError as exc:
+                state_db.record_result(
+                    ds_id,
+                    category,
+                    rank_source,
+                    sha,
+                    last_mod,
+                    "SCHEMA_INVALID",
+                    schema_map={"reason": str(exc)[:500]},
+                )
+                continue
             except Exception as exc:
                 state_db.record_result(ds_id, category, rank_source, sha, last_mod, f"GEMMA_ERROR: {exc}")
                 continue
 
-            if not schema_map.get("accept"):
+            if schema_map.get("accept") is not True:
                 state_db.record_result(
                     ds_id, category, rank_source, sha, last_mod, "REJECTED_BY_GEMMA", schema_map=schema_map
                 )
