@@ -218,6 +218,47 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) 
     }
 
 
+# ---------------------------------------------------------------------------
+# Status taxonomy for harvested_datasets.status (R-3).
+#
+# Keep status strings short and bounded (<= 64 chars, no raw exception text —
+# M-6 discipline): detail belongs in schema_json / logs, not in status.
+#
+#   HARVESTED          Records saved > 0. Terminal until the upstream
+#                      (sha, last_modified) pair changes.
+#   HARVESTED_EMPTY    Dataset was accepted (non-empty preview, accept gate
+#                      passed) but normalize_row yielded zero records (e.g.
+#                      hallucinated column, oversize/empty rows). Re-eligible;
+#                      capped at MAX_ZERO_YIELD_ATTEMPTS consecutive attempts
+#                      on an unchanged (sha, last_modified) pair.
+#   SCHEMA_INVALID     Schema map unusable: R-1's parse_schema_map rejected the
+#                      LLM reply, or the harvest-site re-validation found
+#                      target_col absent from the preview-row keys. Re-eligible
+#                      under the same cap as HARVESTED_EMPTY.
+#   YIELD_EXHAUSTED    Terminal: MAX_ZERO_YIELD_ATTEMPTS consecutive zero-yield
+#                      attempts on an unchanged (sha, last_modified) pair.
+#                      Skipped by needs_harvest until sha/last_modified change
+#                      (a change also resets the attempts counter).
+#   REJECTED_BY_GEMMA  Gemma rejected the dataset. Terminal until the upstream
+#                      (sha, last_modified) pair changes.
+#   EMPTY_DATASET      Stream produced no preview rows. Re-eligible every run
+#                      (retry/backoff semantics are R-5 territory).
+#   LOAD_ERROR:*       Dataset stream failed to open (suffix carries error
+#                      detail). Re-eligible every run (R-5 territory).
+#   GEMMA_ERROR:*      LLM endpoint/transport failure (suffix carries error
+#                      detail). Re-eligible every run (R-5 territory).
+#
+# The `attempts` column counts consecutive zero-yield recordings against the
+# current (sha, last_modified) pair; any sha/last_modified change or any
+# non-zero-yield status resets it to 0. It is deliberately NOT used to gate
+# GEMMA_ERROR/LOAD_ERROR/EMPTY_DATASET re-eligibility (hard fence: those retry
+# until R-5 lands backoff/next_eligible_at) — it is a foundation R-5 extends.
+# ---------------------------------------------------------------------------
+
+ZERO_YIELD_STATUSES = ("HARVESTED_EMPTY", "SCHEMA_INVALID")
+MAX_ZERO_YIELD_ATTEMPTS = 3
+
+
 class HarvesterStateDB:
     def __init__(self, db_path: str):
         self.conn = sqlite3.connect(db_path)
@@ -233,12 +274,21 @@ class HarvesterStateDB:
                 records_saved INTEGER DEFAULT 0,
                 quarantined INTEGER DEFAULT 0,
                 schema_json TEXT,
+                attempts INTEGER DEFAULT 0,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (dataset_id, category)
             )
             """
         )
         self.conn.commit()
+        self._ensure_attempts_column()
+
+    def _ensure_attempts_column(self) -> None:
+        """Lightweight migration: databases created before R-3 lack `attempts`."""
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(harvested_datasets)")}
+        if "attempts" not in columns:
+            self.conn.execute("ALTER TABLE harvested_datasets ADD COLUMN attempts INTEGER DEFAULT 0")
+            self.conn.commit()
 
     def needs_harvest(self, dataset_id: str, category: str, sha: Optional[str], last_modified: str) -> bool:
         cur = self.conn.execute(
@@ -249,7 +299,11 @@ class HarvesterStateDB:
         if row is None:
             return True
         prev_sha, prev_mod, prev_status = row
-        if prev_status in ("HARVESTED", "REJECTED_BY_GEMMA") and prev_sha == sha and prev_mod == last_modified:
+        if (
+            prev_status in ("HARVESTED", "REJECTED_BY_GEMMA", "YIELD_EXHAUSTED")
+            and prev_sha == sha
+            and prev_mod == last_modified
+        ):
             return False
         return True
 
@@ -265,12 +319,35 @@ class HarvesterStateDB:
         quarantined: int = 0,
         schema_map: Optional[Dict[str, Any]] = None,
     ):
+        # R-3 (C-3): capped re-eligibility bookkeeping. `attempts` counts
+        # consecutive zero-yield recordings against the current
+        # (sha, last_modified) pair; a version change or any non-zero-yield
+        # status resets the streak. Error statuses (GEMMA_ERROR/LOAD_ERROR/
+        # EMPTY_DATASET) never escalate — retry semantics are R-5 territory.
+        cur = self.conn.execute(
+            "SELECT sha, last_modified, attempts FROM harvested_datasets WHERE dataset_id=? AND category=?",
+            (dataset_id, category),
+        )
+        row = cur.fetchone()
+        prev_attempts = 0
+        same_version = False
+        if row is not None:
+            prev_sha, prev_mod, prev_attempts = row
+            prev_attempts = prev_attempts if prev_attempts is not None else 0
+            same_version = prev_sha == sha and prev_mod == last_modified
+
+        attempts = 0
+        if status in ZERO_YIELD_STATUSES:
+            attempts = (prev_attempts if same_version else 0) + 1
+            if attempts >= MAX_ZERO_YIELD_ATTEMPTS:
+                status = "YIELD_EXHAUSTED"
+
         now = datetime.now(timezone.utc).isoformat()
         self.conn.execute(
             """
             INSERT INTO harvested_datasets
-                (dataset_id, category, rank_source, sha, last_modified, status, records_saved, quarantined, schema_json, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (dataset_id, category, rank_source, sha, last_modified, status, records_saved, quarantined, schema_json, attempts, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(dataset_id, category) DO UPDATE SET
                 rank_source=excluded.rank_source,
                 sha=excluded.sha,
@@ -279,6 +356,7 @@ class HarvesterStateDB:
                 records_saved=excluded.records_saved,
                 quarantined=excluded.quarantined,
                 schema_json=excluded.schema_json,
+                attempts=excluded.attempts,
                 updated_at=excluded.updated_at
             """,
             (
@@ -291,6 +369,7 @@ class HarvesterStateDB:
                 records_saved,
                 quarantined,
                 json.dumps(schema_map or {}),
+                attempts,
                 now,
             ),
         )
@@ -612,6 +691,29 @@ def harvest_category(
                 summary["datasets_rejected"] += 1
                 continue
 
+            # R-3 (C-3): re-validate the schema map against the preview-row key
+            # union BEFORE consuming rows, regardless of the map's provenance
+            # (parse_schema_map output or an injected/monkeypatched return). An
+            # accept=true map whose target_col is absent from the rows would
+            # make every normalize_row call yield nothing.
+            target_col = schema_map.get("target_col")
+            preview_keys = {key for row in preview_rows for key in row}
+            if not isinstance(target_col, str) or target_col not in preview_keys:
+                reason = (
+                    f"target_col {repr(target_col)[:120]} not present in dataset rows "
+                    f"(available: {', '.join(sorted(preview_keys))[:200]})"
+                )
+                state_db.record_result(
+                    ds_id,
+                    category,
+                    rank_source,
+                    sha,
+                    last_mod,
+                    "SCHEMA_INVALID",
+                    schema_map={"reason": reason[:500]},
+                )
+                continue
+
             saved_count = 0
             quar_count = 0
             all_rows = list(preview_rows)
@@ -644,18 +746,24 @@ def harvest_category(
                         summary["train_rows"] += 1
                     saved_count += 1
 
+            # R-3 (C-3): an accepted dataset with a non-empty preview that yields
+            # zero records must NOT be recorded as HARVESTED — needs_harvest
+            # would skip it forever. HARVESTED_EMPTY stays re-eligible (capped
+            # via the attempts counter in HarvesterStateDB.record_result).
+            harvest_status = "HARVESTED" if saved_count > 0 else "HARVESTED_EMPTY"
             state_db.record_result(
                 ds_id,
                 category,
                 rank_source,
                 sha,
                 last_mod,
-                "HARVESTED",
+                harvest_status,
                 records_saved=saved_count,
                 quarantined=quar_count,
                 schema_map=schema_map,
             )
-            summary["datasets_harvested"] += 1
+            if harvest_status == "HARVESTED":
+                summary["datasets_harvested"] += 1
 
     return summary
 

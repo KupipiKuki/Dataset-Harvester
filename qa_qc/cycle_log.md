@@ -24,3 +24,15 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
   - R-3: prefer defense in `harvest_category` (zero-yield guard and/or re-validation against preview keys) so the guarantee holds regardless of schema-map provenance.
   - R-15: pin two missing strict-path negatives as unit tests (numeric/garbage `is_raw_code_file`, non-string `header_col`).
   - R-9: `SCHEMA_INVALID` is invisible in summary counters — add a failure counter so schema failures surface in the manifest.
+
+## R-3 — zero-yield guard + capped re-eligibility — DONE 2026-11-27
+- iterations: 1 (qaqc fails: 0, auditor rejects: 0)
+- files: `gemma_dataset_harvester.py` (+113/−5: pre-row-loop target_col re-validation → SCHEMA_INVALID, zero-yield guard at sole HARVESTED site → HARVESTED_EMPTY, `attempts` column + PRAGMA/ALTER migration, 3-strike YIELD_EXHAUSTED cap, status taxonomy doc-block), `tests/test_remediation_r3.py` (new, 13 tests)
+- probes retired: P6 (8/13 remained at approval: P2a, P2b, P3, P5×3, P7, P8)
+- evidence: `qa_qc/reports/R-3_iter1_qa.md` (+ `_verify.py`, `_observe.py`); QAQC PASS incl. falsification (all 13 tests fail against pre-fix module), P5 fence verified 15× alternating, legacy-DB migration built firsthand; auditor APPROVE (9 observations, 0 material) — R-1 auditor's "defense regardless of provenance" suggestion honored
+- auditor suggestions carried forward:
+  - R-5: decide zero-yield attempts counting vs interleaved error statuses (per-status counters vs global streak — make it explicit in R-5 acceptance); fold YIELD_EXHAUSTED/HARVESTED_EMPTY/SCHEMA_INVALID into the backoff probe/status matrix; extend attempts increment to error statuses; enforce M-6 ≤64-char status bound (LOAD_ERROR:/GEMMA_ERROR: still embed unbounded text); note `attempts` is currently write-only state (gating double-encoded in status) — consolidate or comment.
+  - R-2/R-5: add acceptance for quarantine idempotency/dedup (content-hash or (dataset,sha) staging) so the bounded ≤3× duplication per version cannot silently recur.
+  - R-9: explicit `schema_invalid`/`harvested_empty`/`yield_exhausted` summary counters (flagged by all three roles now).
+  - R-16/R-5: document or CLI-ify YIELD_EXHAUSTED operator recovery (manual row removal).
+  - cheap follow-up (R-5 or R-15): pin last_modified-only reset and interleaved-error streak reset as unit tests in the r3 file.
