@@ -1,7 +1,7 @@
 ---
 description: Implements one remediation task from AUDIT_REPORT.md with regression tests. Used by the remediation cycle; do not invoke for general coding.
 mode: subagent
-model: alibaba-token-plan/glm-5.3#high
+model: opencode-go/glm-5.3
 color: "#4a9e6b"
 permissions:
   - action: edit

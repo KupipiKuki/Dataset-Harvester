@@ -1,7 +1,7 @@
 ---
 description: Read-only architect/auditor review of a QAQC-passed remediation task. Returns APPROVE or REJECT with architectural findings. Used by the remediation cycle.
 mode: subagent
-model: alibaba-token-plan/deepseek-v4-pro-0813#max
+model: opencode-go/deepseek-v4.1-flash
 color: "#b0552e"
 permissions:
   - action: edit

@@ -1,7 +1,7 @@
 ---
 description: Verifies one remediation task by running tests, lint, and defect probes, checking every acceptance criterion. Returns PASS/FAIL with evidence. Used by the remediation cycle.
 mode: subagent
-model: alibaba-token-plan/deepseek-v4.1-flash-1017#high
+model: opencode-go/minimax-m3.1-flash
 color: "#3b7dd8"
 permissions:
   - action: edit

@@ -12,12 +12,19 @@ never edits code itself.
 
 ## Roster
 
+Current assignment lives in the agent frontmatter (`.opencode/agents/*.md`) — that
+is the source of truth; edit one line there to swap a model. Current roster
+(user-updated 2026-11-27, provider `opencode-go`):
+
 | Role | Agent ID | Model | Why |
 |---|---|---|---|
-| Coder | `coder` | `alibaba-token-plan/glm-5.3#high` | GLM-5.x is built for agentic coding; `high` balances depth/cost per iteration. Escalate to `#max` by editing `.opencode/agents/coder.md` if a task stalls on reasoning depth. |
-| QAQC | `qaqc` | `alibaba-token-plan/deepseek-v4.1-flash-1017#high` | Verification is a high-frequency run-tests/check-criteria loop — flash tier keeps it fast; different family from coder for independent review. |
-| Auditor | `auditor` | `alibaba-token-plan/deepseek-v4-pro-0813#max` | Strongest reasoning tier + max variant for low-frequency, high-stakes architectural sign-off. |
-| Orchestrator | (session agent) | inherits session model | Keeps a third model family in the loop. |
+| Coder | `coder` | `opencode-go/glm-5.3` | GLM family, agentic-coding strength. |
+| QAQC | `qaqc` | `opencode-go/minimax-m3.1-flash` | MiniMax family — independent of the coder (never grading its own homework); flash tier fits the high-frequency verify loop. |
+| Auditor | `auditor` | `opencode-go/deepseek-v4.1-flash` | DeepSeek family — third distinct family for the judgment gate. (Original P0-band roster used `alibaba-token-plan` with `glm-5.3#high` / `deepseek-v4.1-flash-1017#high` / `deepseek-v4-pro-0813#max`; escalate auditor tier there if judgment depth ever degrades.) |
+| Orchestrator | (session agent) | inherits session model | Keeps a further family out of the loop. |
+
+Cross-family independence coder↔qaqc↔auditor is the invariant worth preserving
+when swapping; variant/tier is a cost-depth dial.
 
 ## Preflight (once per cycle session)
 
