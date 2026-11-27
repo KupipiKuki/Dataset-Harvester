@@ -5,6 +5,8 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
 - Uses a local Gemma model (OpenAI-compatible endpoint) to verify relevance and infer column mappings.
 - Normalizes records into unified NCM schema: {domain, header, full_code, unit_tests, source_dataset}.
 - Hooks into dataset_freshness_auditor (if installed on PYTHONPATH) and writes leak-free train/eval splits.
+- Split ownership is global per content (R-4): sha256(full_code) deterministically owns its
+  train/eval split via a SQLite content index; exact duplicate content is skipped per category.
 """
 
 import argparse
@@ -280,6 +282,48 @@ class HarvesterStateDB:
             )
             """
         )
+        # R-4 (C-4): content split-ownership index. The first writer of a
+        # given sha256(full_code) permanently owns that content's split;
+        # CREATE TABLE IF NOT EXISTS doubles as the migration for pre-R-4 DBs.
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS content_index (
+                content_sha256 TEXT PRIMARY KEY,
+                split TEXT NOT NULL,
+                first_source_dataset TEXT NOT NULL,
+                first_category TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL
+            )
+            """
+        )
+        # R-4 iteration 2 (QAQC F-1): per-category presence ledger. One row per
+        # (content_sha256, category) actually WRITTEN into that category — this
+        # is the exact-duplicate dedup key; content_index above remains the
+        # global split owner. Exact duplicates are skipped per category, no
+        # matter which dataset (or which foreign category) owns the content.
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS content_category (
+                content_sha256 TEXT NOT NULL,
+                category TEXT NOT NULL,
+                first_source_dataset TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                PRIMARY KEY (content_sha256, category)
+            )
+            """
+        )
+        # Idempotent backfill for DBs upgraded mid-flight from the iteration-1
+        # schema: a content_index row means its owning category was written, so
+        # mirror it into the presence ledger. INSERT OR IGNORE keeps every
+        # repeat open a no-op. (Foreign-category writes made by iteration 1
+        # left no row to backfill — such content is re-written at most once
+        # more, then deduped normally.)
+        self.conn.execute(
+            "INSERT OR IGNORE INTO content_category"
+            " (content_sha256, category, first_source_dataset, first_seen_at)"
+            " SELECT content_sha256, first_category, first_source_dataset, first_seen_at"
+            " FROM content_index"
+        )
         self.conn.commit()
         self._ensure_attempts_column()
 
@@ -374,6 +418,75 @@ class HarvesterStateDB:
             ),
         )
         self.conn.commit()
+
+    # -------------------------------------------- R-4 (C-4) content-ownership index
+
+    def lookup_content(self, content_sha256: str) -> Optional[Dict[str, str]]:
+        """Returns the split-ownership claim for a sha256(full_code), or None."""
+        row = self.conn.execute(
+            "SELECT split, first_source_dataset, first_category, first_seen_at"
+            " FROM content_index WHERE content_sha256=?",
+            (content_sha256,),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "split": row[0],
+            "first_source_dataset": row[1],
+            "first_category": row[2],
+            "first_seen_at": row[3],
+        }
+
+    def claim_content(self, content_sha256: str, split: str, dataset_id: str, category: str) -> None:
+        """
+        Records the first (owning) claim for a content hash. INSERT OR IGNORE:
+        once claimed, the stored split wins over the current eval_holdout_ratio
+        forever — a ratio change between runs must never reshuffle claimed
+        content, and a later claimant never overwrites the original owner.
+        """
+        self.conn.execute(
+            "INSERT OR IGNORE INTO content_index"
+            " (content_sha256, split, first_source_dataset, first_category, first_seen_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                content_sha256,
+                split,
+                dataset_id,
+                category,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        self.conn.commit()
+
+    # NOTE (QAQC iter-1, non-blocking): both content methods commit per record
+    # (fsync per row) — fine at current volumes; concurrent-run races are the
+    # known single-process L-8 scope, not addressed here.
+
+    def lookup_category_occurrence(self, content_sha256: str, category: str) -> Optional[Dict[str, str]]:
+        """Returns the first-write record for (sha256(full_code), category), or None."""
+        row = self.conn.execute(
+            "SELECT first_source_dataset, first_seen_at FROM content_category"
+            " WHERE content_sha256=? AND category=?",
+            (content_sha256, category),
+        ).fetchone()
+        if row is None:
+            return None
+        return {"first_source_dataset": row[0], "first_seen_at": row[1]}
+
+    def claim_category_occurrence(self, content_sha256: str, category: str, dataset_id: str) -> bool:
+        """
+        Records that (content_sha256, category) has been written; returns True
+        only for the FIRST occurrence in that category (INSERT OR IGNORE,
+        cursor.rowcount == 1). Split ownership stays in content_index.
+        """
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO content_category"
+            " (content_sha256, category, first_source_dataset, first_seen_at)"
+            " VALUES (?, ?, ?, ?)",
+            (content_sha256, category, dataset_id, datetime.now(timezone.utc).isoformat()),
+        )
+        self.conn.commit()
+        return cur.rowcount == 1
 
     def close(self):
         self.conn.close()
@@ -553,9 +666,21 @@ def check_freshness(record: Dict[str, Any], category: str) -> Tuple[bool, List[s
     return True, []
 
 
+def _content_sha256(full_code: str) -> str:
+    """Content identity for the R-4 split-ownership index: sha256(full_code)."""
+    return hashlib.sha256(full_code.encode("utf-8")).hexdigest()
+
+
 def is_eval_holdout(record: Dict[str, Any], ratio: float) -> bool:
-    """Deterministic hash split so train/eval never leak across re-runs."""
-    digest = hashlib.sha256((record["header"] + "\n" + record["full_code"]).encode("utf-8")).hexdigest()
+    """
+    Deterministic hash split so train/eval never leak across re-runs.
+
+    R-4 (C-4): the bucket is derived from sha256(full_code) ONLY — identical
+    code always lands in the same split regardless of header, source dataset,
+    or category. Global split ownership across re-runs and eval_holdout_ratio
+    changes is enforced by the content_index in HarvesterStateDB.
+    """
+    digest = _content_sha256(record["full_code"])
     bucket = int(digest[:8], 16) / 0xFFFFFFFF
     return bucket < ratio
 
@@ -626,6 +751,8 @@ def harvest_category(
         "train_rows": 0,
         "eval_rows": 0,
         "quarantined": 0,
+        "duplicates_skipped": 0,
+        "cross_category_duplicates": 0,
     }
 
     with (
@@ -716,6 +843,9 @@ def harvest_category(
 
             saved_count = 0
             quar_count = 0
+            # Content shas already reflected in saved_count during this
+            # dataset's row loop (freshly written or idempotently confirmed).
+            counted_shas = set()
             all_rows = list(preview_rows)
             for _ in range(max_rows * 2):
                 try:
@@ -730,6 +860,30 @@ def harvest_category(
                 for rec in norm_records:
                     if saved_count >= max_rows:
                         break
+                    # R-4 (C-4), unified dedup: the exact-duplicate key is
+                    # (sha256(full_code), category) via the presence ledger.
+                    # Consulted BEFORE the freshness check, so quarantined rows
+                    # never claim and already-present content is never
+                    # re-audited. content_index remains ONLY the split owner.
+                    content_sha = _content_sha256(rec["full_code"])
+                    presence = state_db.lookup_category_occurrence(content_sha, category)
+                    if presence is not None:
+                        # Exact duplicate of content already written into THIS
+                        # category (by this or another dataset, whatever the
+                        # global owner): skip the write entirely.
+                        summary["duplicates_skipped"] += 1
+                        if presence["first_source_dataset"] == ds_id and content_sha not in counted_shas:
+                            # Idempotent re-harvest (upstream sha changed, row
+                            # content did not): the record is already in the
+                            # corpus, written in this category by this dataset,
+                            # so it still counts toward records_saved — that
+                            # column means "records of this dataset PRESENT IN
+                            # THE CORPUS", not "rows written this run". Partial
+                            # P7 mitigation — stale-row purging is R-2.
+                            saved_count += 1
+                            counted_shas.add(content_sha)
+                        continue
+
                     is_fresh, reasons = check_freshness(rec, category)
                     if not is_fresh:
                         rec["audit_failures"] = reasons
@@ -738,7 +892,38 @@ def harvest_category(
                         summary["quarantined"] += 1
                         continue
 
-                    if is_eval_holdout(rec, holdout_ratio):
+                    if not state_db.claim_category_occurrence(content_sha, category, ds_id):
+                        # Defensive: another writer claimed this (content,
+                        # category) between the read above and this insert —
+                        # unreachable single-process, concurrent runs are the
+                        # known L-8 gap. Treat as a duplicate, never write.
+                        summary["duplicates_skipped"] += 1
+                        raced = state_db.lookup_category_occurrence(content_sha, category)
+                        if (
+                            raced is not None
+                            and raced["first_source_dataset"] == ds_id
+                            and content_sha not in counted_shas
+                        ):
+                            saved_count += 1
+                            counted_shas.add(content_sha)
+                        continue
+
+                    claim = state_db.lookup_content(content_sha)
+                    if claim is not None:
+                        # Globally owned: the stored split beats the current
+                        # eval_holdout_ratio forever (R-4 invariant). A foreign
+                        # owner additionally counts as a cross-category
+                        # duplicate — once, on the first occurrence in this
+                        # category (the skip branch above handles the rest).
+                        split = claim["split"]
+                        if claim["first_category"] != category:
+                            summary["cross_category_duplicates"] += 1
+                    else:
+                        split = "eval" if is_eval_holdout(rec, holdout_ratio) else "train"
+                        state_db.claim_content(content_sha, split, ds_id, category)
+                    counted_shas.add(content_sha)
+
+                    if split == "eval":
                         f_eval.write(json.dumps(rec) + "\n")
                         summary["eval_rows"] += 1
                     else:

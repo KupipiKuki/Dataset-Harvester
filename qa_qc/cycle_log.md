@@ -36,3 +36,18 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
   - R-9: explicit `schema_invalid`/`harvested_empty`/`yield_exhausted` summary counters (flagged by all three roles now).
   - R-16/R-5: document or CLI-ify YIELD_EXHAUSTED operator recovery (manual row removal).
   - cheap follow-up (R-5 or R-15): pin last_modified-only reset and interleaved-error streak reset as unit tests in the r3 file.
+
+## R-4 — content-hash split ownership + dedup — DONE 2026-11-27
+- iterations: 2 (qaqc fails: 1 — F-1 cross-category dedup gap; auditor rejects: 0)
+- files: `gemma_dataset_harvester.py` (+188/−3: content-only split key in is_eval_holdout; `content_index` table = global split owner, INSERT OR IGNORE, ratio-change-stable; `content_category` presence ledger PK(sha,category) with lookup/claim; unified row-loop dedup before freshness — quarantine never claims; counters `duplicates_skipped`/`cross_category_duplicates`; idempotent backfill at DB open), `tests/test_remediation_r4.py` (new, 18 tests incl. h2/h3/h4 F-1 regressions + backfill), `tests/test_remediation_r3.py` (one assertion split-agnostic — ratified: real bucket migration 0.398→0.134 across ratio 0.25, worktree-replayed green on both modules, falsified)
+- probes retired: P8 (7/13 remained at approval: P2a, P2b, P3, P5×3, P7)
+- evidence: `qa_qc/reports/R-4_iter1_qa.md` (FAIL, F-1 + Item-D ratification), `R-4_iter2_qa.md` (PASS; `R-4_iter2_verify.py` 17 adversarial checks incl. drift bound, race sim, backfill idempotence); auditor APPROVE (10 observations, 0 material)
+- rulings: cross-category policy = write-with-owner-split (correct product call); records_saved = "present in corpus" RATIFIED; all-dup dataset → YIELD_EXHAUSTED path acceptable interim (dup-aware status routed to R-5/R-9); defensive race branch accepted as L-8 scope but should be pinned (R-15); MinHash near-dup deferral sound (C-4 remainder on record)
+- auditor suggestions carried forward:
+  - **R-2 (BINDING):** claim↔write atomicity (stage-then-claim or single transaction) + migration reconciliation: purge iter-1/backfill duplicate lines from existing jsonl trees AND detect/repair phantom presence rows (claim without physical record) — else today's I/O-failure scar propagates permanently into compacted outputs. Fallback if R-2 slips: ~6-line presence-rollback on write exception.
+  - R-2/R-5: fold `PRAGMA user_version` gating onto the every-open backfill as part of R-2's migration bump.
+  - R-5: dup-aware status (HARVESTED_DUP_ONLY or `duplicates_skipped>0 && records_saved==0` distinct path); interleaved-error streak decision (R-3 handoff still open); consolidate write-only `attempts` double-encoding; update taxonomy doc-block (HARVESTED "records saved > 0" wording + dup-only cause of HARVESTED_EMPTY).
+  - R-15: regression test for the defensive claim-race branch; pin cross_category_duplicates==1 across sha bumps.
+  - R-9: per-dataset/per-status counters (dup-only + schema-invalid invisible per dataset today); includes HARVESTED_DUP_ONLY naming.
+  - final addendum: record ratified records_saved semantic + C-4 closure statement (exact-dup + straddle closed; MinHash deferred as optional).
+  - craft (opportunistic): production NOTE comment at ~:517 references "QAQC iter-1" — de-process the prose; per-record double-commit is an R-5+ batch-transaction candidate.

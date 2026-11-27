@@ -265,7 +265,14 @@ def test_successful_harvest_records_harvested_and_resets_streak(tmp_path, monkey
     assert res["datasets_harvested"] == 1
     assert db.needs_harvest("org/ds", "physics", "shaA", "2026-01-01") is False
 
-    out = (tmp_path / "out-success" / "physics" / "train.jsonl").read_text(encoding="utf-8")
+    # R-4 note: the split key is now sha256(full_code) only, which can move a
+    # record's split side versus the old header+code hash — read whichever
+    # split file holds the record. Assertion intent is unchanged: the record
+    # is written and carries no attempts bookkeeping.
+    out = "".join(
+        (tmp_path / "out-success" / "physics" / f"{side}.jsonl").read_text(encoding="utf-8")
+        for side in ("train", "eval")
+    )
     assert "short text" in out  # attempts bookkeeping is invisible to record output
     record = [json.loads(line) for line in out.splitlines() if line][0]
     assert "attempts" not in record
