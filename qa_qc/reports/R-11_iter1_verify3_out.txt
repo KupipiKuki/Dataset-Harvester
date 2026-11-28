@@ -1,0 +1,16 @@
+﻿
+==============================================================================
+R-9 crash-class surfaces after the R-11 strict validator
+==============================================================================
+[PASS] missing PyYAML -> RuntimeError :: `PyYAML` package is required to read the configuration file; install it with `pip install PyYAML` (see requirements.txt)
+[PASS] unknown --category -> ValueError before any work :: Unknown category 'nope' in C:\Users\jmc53\AppData\Local\Temp\r11_r9_pvl5sf2w\cat.yaml (available: py hfapi_calls=0
+[FAIL] run() with a non-string top-level key -> ConfigError (not a raw crash) :: RAW CRASH out of run(): TypeError: sequence item 0: expected str instance, int found
+[FAIL] run() with a non-string category key -> ConfigError (not a raw crash) :: RAW CRASH out of run(): TypeError: sequence item 0: expected str instance, int found
+[FAIL] run() with a non-string harvester key -> ConfigError (not a raw crash) :: RAW CRASH out of run(): TypeError: sequence item 0: expected str instance, int found
+
+==============================================================================
+SUMMARY: 2/5 checks passed
+  FAIL: run() with a non-string top-level key -> ConfigError (not a raw crash) :: RAW CRASH out of run(): TypeError: sequence item 0: expected str instance, int found
+  FAIL: run() with a non-string category key -> ConfigError (not a raw crash) :: RAW CRASH out of run(): TypeError: sequence item 0: expected str instance, int found
+  FAIL: run() with a non-string harvester key -> ConfigError (not a raw crash) :: RAW CRASH out of run(): TypeError: sequence item 0: expected str instance, int found
+==============================================================================

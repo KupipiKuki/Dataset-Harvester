@@ -1,0 +1,14 @@
+﻿
+==============================================================================
+R-9 crash-class surfaces after the R-11 strict validator
+==============================================================================
+[PASS] missing PyYAML -> RuntimeError :: `PyYAML` package is required to read the configuration file; install it with `pip install PyYAML` (see requirements.txt)
+[PASS] unknown --category -> ValueError before any work :: Unknown category 'nope' in C:\Users\jmc53\AppData\Local\Temp\r11_r9_6uhfoval\cat.yaml (available: py hfapi_calls=0
+[PASS] run() with a non-string top-level key -> ConfigError (not a raw crash) :: invalid categories.yaml structure:
+  - unknown top-level key(s): 1 (allowed: categories, harvester)
+[PASS] run() with a non-string category key -> ConfigError (not a raw crash)
+[PASS] run() with a non-string harvester key -> ConfigError (not a raw crash)
+
+==============================================================================
+SUMMARY: 5/5 checks passed
+==============================================================================

@@ -1,0 +1,65 @@
+﻿
+==============================================================================
+(iv-2) STRATEGY TABLE HYGIENE ù corrected baseline + removed-category leak
+==============================================================================
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 1, 'datasets_rejected': 0, 'train_rows': 1, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_hyg2_gjod15s4\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_hyg2_gjod15s4\out\harvest_manifest.json
+[PASS] verifier-less run restores the import-time table (same category set) :: after_wired={'python': 'passthrough', 'power_systems': 'python_ast', 'java': 'java_external'} now={'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'} default={'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'}
+Completed 'physics': {'category': 'physics', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 1, 'datasets_rejected': 0, 'train_rows': 1, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 1, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_hyg2_gjod15s4\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_hyg2_gjod15s4\out\harvest_manifest.json
+[FAIL] removed-from-config category does NOT keep a stale strategy entry :: after run3={'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'} after run4={'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'}
+[FAIL] table byte-equal to the import-time default after a verifier-less run :: {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'} vs {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'}
+[PASS] fresh-import table == in-process table after the runs :: {"java": "java_external", "power_systems": "python_ast", "python": "python_ast"}
+[PASS] wiring mutates a MODULE global (R-14 threading exposure) ù documented only :: module-global dict mutated by run()/_apply_verifier_strategies
+
+==============================================================================
+(ix-2) rows_scanned / truncated under the tightened budget
+==============================================================================
+[PASS] rows_scanned recorded on the state row even when every row is dropped :: {"summary_keys_with_scan": [], "db_row": {"dataset_id": "org/a", "category": "python", "rank_source": "downloads", "sha": "sha1", "last_modified": "2026-01-01", "license": "mit", "status": "HARVESTED_EMPTY", "records_saved": 0, "quarantined": 0, "schema_json": "{\"accept\": true, \"reason\": \"code column\", \"header_col\": null, \"target_col\": \"content\", \"test_col\": null, \"is_raw_code_file\": false, \"duplicates_skipped\": 0, \"rows_scanned\": 1}", "attempts": 1, "next_eligible_at": null, "updated_at": "2026-11-28T04:04:57.685755+00:00"}}
+
+==============================================================================
+(v-2) EXOTIC CONFIG KEYS ù new crash classes introduced by the strict validator
+==============================================================================
+[FAIL] int key at TOP level -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, int found
+[FAIL] int key in 'harvester' -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, int found
+[FAIL] int key in 'local_llm' -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, int found
+[FAIL] int key in a CATEGORY -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, int found
+[FAIL] bool key at TOP level -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, bool found
+[FAIL] None key at TOP level -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, NoneType found
+[PASS] list key (unhashable) -> never crashes :: ConfigError
+[PASS] 300-char unknown key -> ConfigError (message bounded) :: len=212
+[PASS] many unknown keys -> the offending names are still identifiable :: invalid categories.yaml structure:   - unknown top-level key(s): k0, k1, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k2, k20, k21, k22, k23, k24, k25, k26
+
+==============================================================================
+(ii-2) THE 1024-CHAR CORPUS-SHAPE CHANGE (shipped seq_len=256)
+==============================================================================
+[PASS] shipped seq_len=256 -> 1024-char row KEPT
+[PASS] shipped seq_len=256 -> 1025-char row DROPPED (pre-R-11 it was KEPT at 1200)
+[PASS] shipped seq_len=256 -> 1200-char row DROPPED (pre-R-11 it was KEPT)
+[PASS] absent seq_len -> 1200-char row still KEPT (pre-R-11 parity)
+
+==============================================================================
+(x) FENCE SUITES ù r7 / r8 / r9 / r12 / r13 green + untouched
+==============================================================================
+[PASS] fence suite test_remediation_r7.py green :: 40 passed in 0.50s
+[PASS] fence suite test_remediation_r8.py green :: 78 passed in 1.41s
+[PASS] fence suite test_remediation_r9.py green :: 22 passed in 0.95s
+[PASS] fence suite test_remediation_r12.py green :: 23 passed in 1.38s
+[PASS] fence suite test_remediation_r13.py green :: 24 passed in 2.13s
+[PASS] fence suite test_harvester.py green :: 3 passed in 0.99s
+
+==============================================================================
+SUMMARY: 17/25 checks passed
+  FAIL: removed-from-config category does NOT keep a stale strategy entry :: after run3={'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'} after run4={'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'}
+  FAIL: table byte-equal to the import-time default after a verifier-less run :: {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'} vs {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'}
+  FAIL: int key at TOP level -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, int found
+  FAIL: int key in 'harvester' -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, int found
+  FAIL: int key in 'local_llm' -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, int found
+  FAIL: int key in a CATEGORY -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, int found
+  FAIL: bool key at TOP level -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, bool found
+  FAIL: None key at TOP level -> ConfigError (not TypeError) :: CRASH TypeError: sequence item 0: expected str instance, NoneType found
+==============================================================================

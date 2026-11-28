@@ -1,0 +1,109 @@
+﻿
+==============================================================================
+(i) FORMULA MATRIX ΓÇö derive_max_chars edges + validator shapes
+==============================================================================
+
+==============================================================================
+(ii) LIVE BUDGET ΓÇö derived value reaches the real row loop
+==============================================================================
+
+==============================================================================
+(iii) VERIFIER DISPATCH TRUTHFULNESS
+==============================================================================
+
+==============================================================================
+(iv) STRATEGY TABLE HYGIENE
+==============================================================================
+
+==============================================================================
+(v) VALIDATOR STRICTNESS SURFACES
+==============================================================================
+
+==============================================================================
+(vi) LICENSE ΓÇö config-wins vs module default
+==============================================================================
+
+==============================================================================
+(viii) DEPRECATED_SYMBOLS identity through the wiring
+==============================================================================
+
+==============================================================================
+(ix) TRUNCATION / INTERACTION REGRESSIONS
+==============================================================================
+[PASS] derive_max_chars clamp matrix
+[PASS] derive_max_chars rejects non-positive-int shapes loudly (ValueError)
+[PASS] validator accepts well-formed seq_len values
+[PASS] validator rejects malformed seq_len with ConfigError
+[PASS] seq_len=50 -> budget 200 (150-char row kept) :: got 1
+[PASS] seq_len=50 -> budget 200 (201-char row dropped) :: got 0
+[PASS] absent seq_len -> 1200 budget (1200-char row KEPT) :: got 1
+[PASS] absent seq_len -> 1200 budget (1201-char row DROPPED) :: got 0
+[PASS] two categories with different seq_len get different budgets :: python=1 physics=1
+[PASS] normalize_row receives the derived budget at the call site (77*4=308) :: seen=[308]
+[PASS] python_ast_exec quarantines np.bool body :: fresh=False reasons=['Deprecated API pattern: np.bool at line 2']
+[PASS] java_static routes to java_external strategy
+[PASS] java_external (auditor absent) -> (True, []) [documented R-7 gap]
+[PASS] java_external (auditor present) dispatches to audit_java_record :: got=(False, ['java stale']) calls=1
+[PASS] sympy_symbolic -> passthrough: nothing quarantined even with np.bool
+[PASS] sympy_symbolic -> passthrough: nothing quarantined even with iteritems
+[PASS] factual_qa -> passthrough: nothing quarantined even with np.bool
+[PASS] factual_qa -> passthrough: nothing quarantined even with iteritems
+[PASS] unknown verifier 'python_ast' rejected listing the 4 accepted spellings :: invalid categories.yaml structure:   - 'categories.python.verifier' must be one of (factual_qa, java_static, python_ast_exec, sympy_symbolic), got 'python_ast'
+[PASS] unknown verifier 'java_external' rejected listing the 4 accepted spellings :: invalid categories.yaml structure:   - 'categories.python.verifier' must be one of (factual_qa, java_static, python_ast_exec, sympy_symbolic), got 'java_externa
+[PASS] unknown verifier 'passthrough' rejected listing the 4 accepted spellings :: invalid categories.yaml structure:   - 'categories.python.verifier' must be one of (factual_qa, java_static, python_ast_exec, sympy_symbolic), got 'passthrough'
+[PASS] unknown verifier 'nope' rejected listing the 4 accepted spellings :: invalid categories.yaml structure:   - 'categories.python.verifier' must be one of (factual_qa, java_static, python_ast_exec, sympy_symbolic), got 'nope'
+[PASS] unknown verifier '' rejected listing the 4 accepted spellings :: invalid categories.yaml structure:   - 'categories.python.verifier' must be one of (factual_qa, java_static, python_ast_exec, sympy_symbolic), got ''
+[PASS] unknown verifier 42 rejected listing the 4 accepted spellings :: invalid categories.yaml structure:   - 'categories.python.verifier' must be one of (factual_qa, java_static, python_ast_exec, sympy_symbolic), got 42
+[PASS] unknown verifier None rejected listing the 4 accepted spellings :: invalid categories.yaml structure:   - 'categories.python.verifier' must be one of (factual_qa, java_static, python_ast_exec, sympy_symbolic), got None
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 1, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_revise_opme_7fh\out\harvest_manifest.json
+Revised 'python': {'category': 'python', 'revised_records': 1, 'revision_failed': 0, 'quarantine_remaining': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'staging_warnings': []}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_revise_opme_7fh\out\harvest_manifest.json
+[PASS] --revise under passthrough reintegrates the unparseable revised record :: {"revised_records": 1, "revision_failed": 0, "quarantine_remaining": 0}
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 1, 'datasets_rejected': 0, 'train_rows': 1, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_hyg_9f5my2ar\out\harvest_manifest.json
+[PASS] wired run mutates the module table (visible during the run) :: {"python": "passthrough", "power_systems": "python_ast", "java": "java_external"}
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_hyg_9f5my2ar\out\harvest_manifest.json
+[FAIL] verifier-less run leaves the table byte-equal to the import-time default :: {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'} vs {'python': 'passthrough', 'power_systems': 'python_ast', 'java': 'java_external'}
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_hyg_9f5my2ar\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_hyg_9f5my2ar\out\harvest_manifest.json
+[FAIL] no cross-run strategy leakage :: {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'}
+[PASS] non-default category entry removed on re-wire without verifier :: {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'}
+[FAIL] fresh-import table equals the post-run table (byte-equal) :: {"python": "python_ast", "power_systems": "python_ast", "java": "java_external"}
+[PASS] unknown key rejected at top level (names key+scope+allowed set) :: invalid categories.yaml structure:   - unknown top-level key(s): 'notes' (allowed: categories, harvester)
+[PASS] unknown key rejected at harvester (names key+scope+allowed set) :: invalid categories.yaml structure:   - unknown 'harvester' key(s): 'topk' (allowed: eval_holdout_ratio, license_allowlist, license_missing_policy, local_llm, max_samples_per_dataset, output_dir, state
+[PASS] unknown key rejected at local_llm (names key+scope+allowed set) :: invalid categories.yaml structure:   - unknown 'harvester.local_llm' key(s): 'modell' (allowed: api_key, base_url, model)
+[PASS] unknown key rejected at category (names key+scope+allowed set) :: invalid categories.yaml structure:   - unknown 'categories.python' key(s): 'seq_lent' (allowed: modality, search_query, seq_len, verifier)
+[PASS] 5000-char yaml value bounded to a 100-char repr + truncation marker :: len=213
+[PASS] 80-violation config caps at 30 listed + suppression count :: lines=31 len=3713 tail=  - (+50 more violations suppressed; fix the listed ones and re-run)
+[PASS] missing yaml file -> FileNotFoundError (pre-existing class)
+[PASS] yaml with null top-level -> ConfigError
+[PASS] categories not-a-dict -> ConfigError
+[PASS] non-string top-level key -> ConfigError (no crash class)
+[PASS] non-string category key -> ConfigError (no crash class)
+[PASS] shipped yaml license_allowlist == DEFAULT_LICENSE_ALLOWLIST (ordered)
+[PASS] shipped yaml license_missing_policy == DEFAULT_LICENSE_MISSING_POLICY
+[PASS] config allowlist wins over the module default
+[PASS] missing allowlist falls back to the module default
+[PASS] missing policy falls back to the module default
+[PASS] explicitly-empty license_allowlist is a hard ConfigError
+[PASS] DEFAULT-BOTH: missing license_missing_policy is valid
+[PASS] DEFAULT-BOTH: missing license_allowlist is valid
+[PASS] external auditor receives THE frozenset object (identity) through the wiring :: frozenset({'np.int', 'np.bool', 'iteritems'})
+[PASS] mutating external auditor fails LOUDLY (frozenset)
+[PASS] r7 identity pin present in the (untouched) r7 suite
+[FAIL] rows_scanned still counted under the tightened budget :: {"rows_scanned": null, "truncated": null}
+[PASS] dropped oversize row is reported, not silently lost :: {"records_saved": null, "train_rows": 0, "eval_rows": 0}
+[PASS] schema-cache fingerprint does not embed seq_len/budget
+[PASS] manifest error_text is still capped at 500 chars
+
+==============================================================================
+SUMMARY: 53/57 checks passed
+  FAIL: verifier-less run leaves the table byte-equal to the import-time default :: {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'} vs {'python': 'passthrough', 'power_systems': 'python_ast', 'java': 'java_external'}
+  FAIL: no cross-run strategy leakage :: {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'}
+  FAIL: fresh-import table equals the post-run table (byte-equal) :: {"python": "python_ast", "power_systems": "python_ast", "java": "java_external"}
+  FAIL: rows_scanned still counted under the tightened budget :: {"rows_scanned": null, "truncated": null}
+==============================================================================

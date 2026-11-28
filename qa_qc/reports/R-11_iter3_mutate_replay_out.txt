@@ -1,0 +1,38 @@
+==============================================================================
+MUTATION MATRIX — which property does each test group actually pin?
+==============================================================================
+
+MU1: join the RAW keys (the iteration-1 defect) -> the repr format is NOT pinned
+   target tests: 4 ; FAILED cases: 4 ; tests that REACTED: 4 ; GREEN: 0
+   failing cases: test_unknown_category_key_rejected, test_unknown_harvester_key_rejected, test_unknown_local_llm_key_rejected, test_unknown_top_level_key_rejected
+   => every target test reacted (property IS pinned by all of them)
+
+MU2: omit the offending key from the message -> the key is NOT pinned
+   target tests: 9 ; FAILED cases: 17 ; tests that REACTED: 9 ; GREEN: 0
+   failing cases: test_non_string_category_key_is_a_config_error_not_a_crash[42], test_non_string_category_key_is_a_config_error_not_a_crash[False], test_non_string_category_key_is_a_config_error_not_a_crash[None], test_non_string_harvester_key_is_a_config_error_not_a_crash[42], test_non_string_harvester_key_is_a_config_error_not_a_crash[False], test_non_string_harvester_key_is_a_config_error_not_a_crash[None], test_non_string_local_llm_key_is_a_config_error_not_a_crash[42], test_non_string_local_llm_key_is_a_config_error_not_a_crash[False], test_non_string_local_llm_key_is_a_config_error_not_a_crash[None], test_non_string_top_level_key_is_a_config_error_not_a_crash[42], test_non_string_top_level_key_is_a_config_error_not_a_crash[False], test_non_string_top_level_key_is_a_config_error_not_a_crash[None], test_run_with_a_non_string_key_raises_config_error_not_a_crash, test_unknown_category_key_rejected, test_unknown_harvester_key_rejected, test_unknown_local_llm_key_rejected, test_unknown_top_level_key_rejected
+   => every target test reacted (property IS pinned by all of them)
+
+MU3: omit the ALLOWED SET from the message -> the allowed set is NOT pinned
+   target tests: 9 ; FAILED cases: 7 ; tests that REACTED: 3 ; GREEN: 6
+   failing cases: test_non_string_harvester_key_is_a_config_error_not_a_crash[42], test_non_string_harvester_key_is_a_config_error_not_a_crash[False], test_non_string_harvester_key_is_a_config_error_not_a_crash[None], test_non_string_top_level_key_is_a_config_error_not_a_crash[42], test_non_string_top_level_key_is_a_config_error_not_a_crash[False], test_non_string_top_level_key_is_a_config_error_not_a_crash[None], test_unknown_harvester_key_rejected
+   GREEN despite the mutation (property NOT pinned by these): test_unknown_category_key_rejected, test_unknown_top_level_key_rejected, test_unknown_local_llm_key_rejected, test_non_string_local_llm_key_is_a_config_error_not_a_crash, test_non_string_category_key_is_a_config_error_not_a_crash, test_run_with_a_non_string_key_raises_config_error_not_a_crash
+
+MU4: stringify with str() instead of repr() -> the repr form is NOT pinned
+   target tests: 9 ; FAILED cases: 4 ; tests that REACTED: 4 ; GREEN: 5
+   failing cases: test_unknown_category_key_rejected, test_unknown_harvester_key_rejected, test_unknown_local_llm_key_rejected, test_unknown_top_level_key_rejected
+   GREEN despite the mutation (property NOT pinned by these): test_non_string_top_level_key_is_a_config_error_not_a_crash, test_non_string_harvester_key_is_a_config_error_not_a_crash, test_non_string_local_llm_key_is_a_config_error_not_a_crash, test_non_string_category_key_is_a_config_error_not_a_crash, test_run_with_a_non_string_key_raises_config_error_not_a_crash
+
+MU5: raise a plain Exception instead of ConfigError -> the error TYPE is NOT pinned
+   target tests: 9 ; FAILED cases: 17 ; tests that REACTED: 9 ; GREEN: 0
+   failing cases: test_non_string_category_key_is_a_config_error_not_a_crash[42], test_non_string_category_key_is_a_config_error_not_a_crash[False], test_non_string_category_key_is_a_config_error_not_a_crash[None], test_non_string_harvester_key_is_a_config_error_not_a_crash[42], test_non_string_harvester_key_is_a_config_error_not_a_crash[False], test_non_string_harvester_key_is_a_config_error_not_a_crash[None], test_non_string_local_llm_key_is_a_config_error_not_a_crash[42], test_non_string_local_llm_key_is_a_config_error_not_a_crash[False], test_non_string_local_llm_key_is_a_config_error_not_a_crash[None], test_non_string_top_level_key_is_a_config_error_not_a_crash[42], test_non_string_top_level_key_is_a_config_error_not_a_crash[False], test_non_string_top_level_key_is_a_config_error_not_a_crash[None], test_run_with_a_non_string_key_raises_config_error_not_a_crash, test_unknown_category_key_rejected, test_unknown_harvester_key_rejected, test_unknown_local_llm_key_rejected, test_unknown_top_level_key_rejected
+   => every target test reacted (property IS pinned by all of them)
+
+MU6: drop the table reset (iteration-1 pop/restore) -> the F2 invariant is NOT pinned
+   target tests: 3 ; FAILED cases: 3 ; tests that REACTED: 3 ; GREEN: 0
+   failing cases: test_apply_drops_stale_entries_for_categories_removed_from_the_config, test_run_with_category_removed_from_config_drops_its_stale_strategy, test_verifierless_apply_restores_the_exact_import_time_snapshot
+   => every target test reacted (property IS pinned by all of them)
+
+MU7: reset without clearing (stale removed-category entries survive) -> NOT pinned
+   target tests: 3 ; FAILED cases: 3 ; tests that REACTED: 3 ; GREEN: 0
+   failing cases: test_apply_drops_stale_entries_for_categories_removed_from_the_config, test_run_with_category_removed_from_config_drops_its_stale_strategy, test_verifierless_apply_restores_the_exact_import_time_snapshot
+   => every target test reacted (property IS pinned by all of them)

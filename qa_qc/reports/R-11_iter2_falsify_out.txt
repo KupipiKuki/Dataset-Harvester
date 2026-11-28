@@ -1,0 +1,83 @@
+............................FF...F......................FFFFFFFFFFFFFFFF [ 72%]
+F...........................                                             [100%]
+================================== FAILURES ===================================
+E   AssertionError: assert 'physics' not in {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'passthrough', 'physics': 'python_ast'}
+     +  where {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'passthrough', 'physics': 'python_ast'} = gh.FRESHNESS_STRATEGIES
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\tests\test_remediation_r11.py:401: AssertionError: assert 'physics' not in {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'passthrough', 'physics': 'python_ast'}
+E   AssertionError: assert [('python', '...va_external')] == [('python', '...va_external')]
+      
+      Left contains one more item: ('physics', 'java_external')
+      Use -v to get more diff
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\tests\test_remediation_r11.py:432: AssertionError: assert [('python', '...va_external')] == [('python', '...va_external')]
+E   AssertionError: assert 'physics' not in {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'}
+     +  where {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'} = gh.FRESHNESS_STRATEGIES
+---------------------------- Captured stdout call -----------------------------
+Completed 'physics': {'category': 'physics', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 1, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-290\test_run_with_category_removed0\f2-run\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 1, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-290\test_run_with_category_removed0\f2-run\out\harvest_manifest.json
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\tests\test_remediation_r11.py:546: AssertionError: assert 'physics' not in {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external', 'physics': 'python_ast'}
+E   AssertionError: Regex pattern did not match.
+      Expected regex: "unknown 'categories\\.python' key\\(s\\): 'seq_lent'"
+      Actual message: "invalid categories.yaml structure:\n  - unknown 'categories.python' key(s): seq_lent (allowed: modality, search_query, seq_len, verifier)"
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\tests\test_remediation_r11.py:673: AssertionError: Regex pattern did not match.
+E   AssertionError: Regex pattern did not match.
+      Expected regex: "unknown 'harvester' key\\(s\\): 'topk'"
+      Actual message: "invalid categories.yaml structure:\n  - unknown 'harvester' key(s): topk (allowed: eval_holdout_ratio, license_allowlist, license_missing_policy, local_llm, max_samples_per_dataset, output_dir, state_db, top_k)"
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\tests\test_remediation_r11.py:687: AssertionError: Regex pattern did not match.
+E   AssertionError: Regex pattern did not match.
+      Expected regex: "unknown top-level key\\(s\\): 'notes'"
+      Actual message: 'invalid categories.yaml structure:\n  - unknown top-level key(s): notes (allowed: categories, harvester)'
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\tests\test_remediation_r11.py:694: AssertionError: Regex pattern did not match.
+E   AssertionError: Regex pattern did not match.
+      Expected regex: "unknown 'harvester.local_llm' key\\(s\\): 'modell'"
+      Actual message: "invalid categories.yaml structure:\n  - unknown 'harvester.local_llm' key(s): modell (allowed: api_key, base_url, model)"
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\tests\test_remediation_r11.py:704: AssertionError: Regex pattern did not match.
+E   TypeError: sequence item 0: expected str instance, int found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, int found
+E   TypeError: sequence item 0: expected str instance, bool found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, bool found
+E   TypeError: sequence item 0: expected str instance, NoneType found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, NoneType found
+E   TypeError: sequence item 0: expected str instance, int found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, int found
+E   TypeError: sequence item 0: expected str instance, bool found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, bool found
+E   TypeError: sequence item 0: expected str instance, NoneType found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, NoneType found
+E   TypeError: sequence item 0: expected str instance, int found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, int found
+E   TypeError: sequence item 0: expected str instance, bool found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, bool found
+E   TypeError: sequence item 0: expected str instance, NoneType found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, NoneType found
+E   TypeError: sequence item 0: expected str instance, int found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, int found
+E   TypeError: sequence item 0: expected str instance, bool found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, bool found
+E   TypeError: sequence item 0: expected str instance, NoneType found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, NoneType found
+E   TypeError: sequence item 0: expected str instance, bool found
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_falsify\gemma_dataset_harvester.py:3907: TypeError: sequence item 0: expected str instance, bool found
+=========================== short test summary info ===========================
+FAILED tests/test_remediation_r11.py::test_apply_drops_stale_entries_for_categories_removed_from_the_config
+FAILED tests/test_remediation_r11.py::test_verifierless_apply_restores_the_exact_import_time_snapshot
+FAILED tests/test_remediation_r11.py::test_run_with_category_removed_from_config_drops_its_stale_strategy
+FAILED tests/test_remediation_r11.py::test_unknown_category_key_rejected - As...
+FAILED tests/test_remediation_r11.py::test_unknown_harvester_key_rejected - A...
+FAILED tests/test_remediation_r11.py::test_unknown_top_level_key_rejected - A...
+FAILED tests/test_remediation_r11.py::test_unknown_local_llm_key_rejected - A...
+FAILED tests/test_remediation_r11.py::test_non_string_top_level_key_is_a_config_error_not_a_crash[42]
+FAILED tests/test_remediation_r11.py::test_non_string_top_level_key_is_a_config_error_not_a_crash[False]
+FAILED tests/test_remediation_r11.py::test_non_string_top_level_key_is_a_config_error_not_a_crash[None]
+FAILED tests/test_remediation_r11.py::test_non_string_harvester_key_is_a_config_error_not_a_crash[42]
+FAILED tests/test_remediation_r11.py::test_non_string_harvester_key_is_a_config_error_not_a_crash[False]
+FAILED tests/test_remediation_r11.py::test_non_string_harvester_key_is_a_config_error_not_a_crash[None]
+FAILED tests/test_remediation_r11.py::test_non_string_local_llm_key_is_a_config_error_not_a_crash[42]
+FAILED tests/test_remediation_r11.py::test_non_string_local_llm_key_is_a_config_error_not_a_crash[False]
+FAILED tests/test_remediation_r11.py::test_non_string_local_llm_key_is_a_config_error_not_a_crash[None]
+FAILED tests/test_remediation_r11.py::test_non_string_category_key_is_a_config_error_not_a_crash[42]
+FAILED tests/test_remediation_r11.py::test_non_string_category_key_is_a_config_error_not_a_crash[False]
+FAILED tests/test_remediation_r11.py::test_non_string_category_key_is_a_config_error_not_a_crash[None]
+FAILED tests/test_remediation_r11.py::test_run_with_a_non_string_key_raises_config_error_not_a_crash
+20 failed, 80 passed in 3.31s

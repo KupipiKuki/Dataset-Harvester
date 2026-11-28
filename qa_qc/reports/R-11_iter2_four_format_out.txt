@@ -1,0 +1,66 @@
+﻿FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_____________________ test_unknown_category_key_rejected ______________________
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-252/test_unknown_category_key_reje0')
+
+    def test_unknown_category_key_rejected(tmp_path):
+        """The M-2 recurrence guard: a typo'd key fails loudly naming the
+        key, the category, and the allowed set (pre-R-11 it sat inert)."""
+        # iter-2 format note: unknown keys are listed in repr form (the F1
+        # fix stringifies keys so a YAML-1.1 non-string key cannot crash
+        # the message builder), so the string key appears quoted.
+>       with pytest.raises(gh.ConfigError, match=r"unknown 'categories\.python' key\(s\): 'seq_lent'"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: "unknown 'categories\\.python' key\\(s\\): 'seq_lent'"
+E         Actual message: "invalid categories.yaml structure:\n  - unknown 'categories.python' key(s): seq_lent (allowed: modality, search_query, seq_len, verifier)"
+
+tests\test_remediation_r11.py:673: AssertionError
+_____________________ test_unknown_harvester_key_rejected _____________________
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-252/test_unknown_harvester_key_rej0')
+
+    def test_unknown_harvester_key_rejected(tmp_path):
+        base = _base_cfg(tmp_path)
+        base["topk"] = 5  # typo of top_k
+        # iter-2 format note: keys are listed in repr form (F1 fix).
+>       with pytest.raises(gh.ConfigError, match="unknown 'harvester' key\\(s\\): 'topk'") as excinfo:
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: "unknown 'harvester' key\\(s\\): 'topk'"
+E         Actual message: "invalid categories.yaml structure:\n  - unknown 'harvester' key(s): topk (allowed: eval_holdout_ratio, license_allowlist, license_missing_policy, local_llm, max_samples_per_dataset, output_dir, state_db, top_k)"
+
+tests\test_remediation_r11.py:687: AssertionError
+_____________________ test_unknown_top_level_key_rejected _____________________
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-252/test_unknown_top_level_key_rej0')
+
+    def test_unknown_top_level_key_rejected(tmp_path):
+        # iter-2 format note: keys are listed in repr form (F1 fix).
+>       with pytest.raises(gh.ConfigError, match="unknown top-level key\\(s\\): 'notes'"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: "unknown top-level key\\(s\\): 'notes'"
+E         Actual message: 'invalid categories.yaml structure:\n  - unknown top-level key(s): notes (allowed: categories, harvester)'
+
+tests\test_remediation_r11.py:694: AssertionError
+_____________________ test_unknown_local_llm_key_rejected _____________________
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-252/test_unknown_local_llm_key_rej0')
+
+    def test_unknown_local_llm_key_rejected(tmp_path):
+        base = _base_cfg(tmp_path)
+        base["local_llm"] = {**base["local_llm"], "modell": "typo"}
+        # iter-2 format note: keys are listed in repr form (F1 fix).
+>       with pytest.raises(gh.ConfigError, match="unknown 'harvester.local_llm' key\\(s\\): 'modell'"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE ConfigError
+
+tests\test_remediation_r11.py:704: Failed
+=========================== short test summary info ===========================
+FAILED tests/test_remediation_r11.py::test_unknown_category_key_rejected - As...
+FAILED tests/test_remediation_r11.py::test_unknown_harvester_key_rejected - A...
+FAILED tests/test_remediation_r11.py::test_unknown_top_level_key_rejected - A...
+FAILED tests/test_remediation_r11.py::test_unknown_local_llm_key_rejected - F...
+4 failed in 0.80s

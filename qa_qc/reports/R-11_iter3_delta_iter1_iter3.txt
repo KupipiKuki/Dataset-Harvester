@@ -1,0 +1,127 @@
+--- iter1
++++ iter3
+@@ -95,2 +95,11 @@
+-  (derive_max_chars); a missing key keeps the pre-R-11 universal 1200
+-  (DEFAULT_SEQ_LEN = 300), so pre-R-11 configs harvest identically.
++  (derive_max_chars). Operator impact, per case: (i) a config
++  OMITTING the key defaults to DEFAULT_SEQ_LEN = 300 -> budget 1200,
++  the pre-R-11 universal value — that parity holds for KEYLESS
++  configs only. (ii) The SHIPPED categories.yaml sets `seq_len: 256`
++  on all seven categories -> effective budget 1024, so targets of
++  1025-1200 chars (and header+target above 1024 * 1.5 = 1536,
++  normalize_row's secondary threshold) that the old 1200 budget kept
++  are now DROPPED — a deliberate corpus-shape tightening to the
++  256-token training length, not a compatibility no-op. (iii)
++  Per-category values between the documented floor (seq_len 50 ->
++  200 chars) and cap (seq_len 2000 -> 8000 chars) are taken verbatim.
+@@ -1319,6 +1328,11 @@
+-# - DEFAULT_SEQ_LEN = 300: configs written before R-11 carry no
+-#   seq_len; the default reproduces the pre-R-11 universal budget
+-#   EXACTLY (300 * 4 = 1200 = the old hardcoded max_chars), so an
+-#   unchanged config harvests byte-identically before and after this
+-#   change. (This backward compatibility is also why seq_len/verifier
+-#   are optional-with-defaults rather than required — see
++# - DEFAULT_SEQ_LEN = 300: a config OMITTING the key derives
++#   300 * 4 = 1200 = the old hardcoded max_chars, so KEYLESS configs
++#   keep the pre-R-11 budget EXACTLY. That parity is keyless-ONLY:
++#   the SHIPPED categories.yaml sets seq_len: 256 on all seven
++#   categories, so every category's effective budget is 1024, and
++#   targets of 1025-1200 chars (or header+target above
++#   1024 * 1.5 = 1536, normalize_row's secondary threshold) that the
++#   old 1200 budget kept are now DROPPED — a deliberate corpus-shape
++#   tightening to the 256-token training length, not a compatibility
++#   no-op. (Keyless parity is also why seq_len/verifier are
++#   optional-with-defaults rather than required — see
+@@ -1579,3 +1593,7 @@
+-# strategies restores these entries for default-table categories whose
+-# config carries no verifier (and REMOVES entries for non-default
+-# categories — see there).
++# strategies RESETS the live table to this snapshot on every run
++# BEFORE applying the config's verifier overrides — the iter-2/F2
++# design choice: the iter-1 per-entry pop/restore visited only the
++# CURRENT config's categories, so a category REMOVED from the config
++# kept the previous run's entry and the "verifier-less run leaves the
++# table at its import-time contents" guarantee did not hold; the
++# wholesale reset makes it hold for the WHOLE table.
+@@ -1620,0 +1639,3 @@
++    The table is first RESET to the import-time snapshot
++    (_FRESHNESS_STRATEGY_DEFAULTS), then each config category is
++    (re)wired:
+@@ -1623,9 +1644,15 @@
+-    - verifier ABSENT   -> the import-time default is restored: the
+-      entry is reset for default-table categories and REMOVED for all
+-      others (check_freshness's .get(cat, "passthrough") is the
+-      documented default for unmapped categories). Removing the
+-      entry — not writing an explicit "passthrough" — keeps the table
+-      exactly at its import-time contents after a verifier-less run,
+-      so a stale override from a PREVIOUS run's config can never leak
+-      into this one and the table never grows entries the defaults
+-      did not have.
++    - verifier ABSENT   -> no write is needed: the reset has already
++      left the category at its import-time default, or with no entry
++      at all (check_freshness's .get(cat, "passthrough") is the
++      documented default for unmapped categories).
++
++    The reset covers the WHOLE table, not only the current config's
++    categories (iter-2, F2: the iter-1 per-entry pop/restore visited
++    only current categories, so a category REMOVED from the config
++    kept the previous run's entry and the "verifier-less run leaves
++    the table exactly at its import-time contents" guarantee was
++    false). After a verifier-less run the table is byte-equal to the
++    import-time snapshot — same keys, values and order — so a stale
++    override from a PREVIOUS run's config can never survive into
++    this one and the table never grows entries the defaults did not
++    have.
+@@ -1638,0 +1666,5 @@
++    # Reset BEFORE the config's overrides (iter-2, F2): the invariant
++    # is about the whole table, so categories absent from this config
++    # cannot keep entries a previous run's config wrote.
++    FRESHNESS_STRATEGIES.clear()
++    FRESHNESS_STRATEGIES.update(_FRESHNESS_STRATEGY_DEFAULTS)
+@@ -1642,4 +1673,0 @@
+-        elif cat in _FRESHNESS_STRATEGY_DEFAULTS:
+-            FRESHNESS_STRATEGIES[cat] = _FRESHNESS_STRATEGY_DEFAULTS[cat]
+-        else:
+-            FRESHNESS_STRATEGIES.pop(cat, None)
+@@ -3901 +3929 @@
+-def _unknown_keys_message(where: str, extra: Iterable[str], allowed: Iterable[str]) -> str:
++def _unknown_keys_message(where: str, extra: Iterable[Any], allowed: Iterable[str]) -> str:
+@@ -3904,4 +3932,11 @@
+-    (`where`), the offending key(s), and the allowed set. sorted(...,
+-    key=repr) keeps the sort total for pathological non-string keys.
+-    """
+-    listed = ", ".join(sorted(extra, key=repr))
++    (`where`), the offending key(s), and the allowed set. Every key
++    is stringified with repr BEFORE the sort and the join (iter-2,
++    F1): PyYAML (YAML 1.1) turns plain operator typos into non-string
++    keys (`no:` -> False, `1:` -> 1, `~:` -> None), and joining RAW
++    keys crashed this very error path with a bare TypeError instead
++    of the promised ConfigError. repr'd keys keep the sort total for
++    any key type and the join str-only, and the quoting/escaping
++    keeps the line a single bounded line even for a key with embedded
++    newlines or a string key indistinguishable from a non-string one.
++    """
++    listed = ", ".join(sorted((repr(k) for k in extra), key=repr))
+@@ -3939,4 +3974,7 @@
+-      required: pre-R-11 configs carry neither key, and the defaults
+-      keep them byte-compatible — DEFAULT_SEQ_LEN reproduces the
+-      pre-R-11 record budget exactly (see derive_max_chars); an absent
+-      verifier keeps the category's FRESHNESS_STRATEGIES default.
++      required: an ABSENT seq_len defaults to DEFAULT_SEQ_LEN = 300 ->
++      budget 1200, the pre-R-11 record budget (see derive_max_chars) —
++      parity for KEYLESS configs only; the SHIPPED categories.yaml
++      carries `seq_len: 256` on all seven categories -> budget 1024,
++      which DROPS targets of 1025-1200 chars the old 1200 budget kept
++      (a deliberate corpus-shape tightening); an absent verifier keeps
++      the category's FRESHNESS_STRATEGIES default.
+@@ -4291,4 +4329,6 @@
+-    # check_freshness. Every config category is (re)wired on every run:
+-    # a present verifier selects its strategy; an absent one restores
+-    # the default, so one process running two configs can never
+-    # inherit a stale strategy from the previous run's config (see
++    # check_freshness. The seam table is first RESET to its
++    # import-time snapshot, then every config category is (re)wired: a
++    # present verifier selects its strategy and everything else sits
++    # at its import-time default — so one process running two configs
++    # can never inherit a stale strategy from the previous run's
++    # config, not even for a category the new config removed (see

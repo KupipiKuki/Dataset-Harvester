@@ -1,0 +1,100 @@
+﻿total difflib blocks: 9 ; pure moves cancelled: 0 ; SEMANTIC blocks: 9
+========================================================================
+SEMANTIC BLOCK 1  [replace]
+   - # strategies restores these entries for default-table categories whose
+   - # config carries no verifier (and REMOVES entries for non-default
+   - # categories ΓÇö see there).
+   + # strategies RESETS the live table to this snapshot on every run
+   + # BEFORE applying the config's verifier overrides ΓÇö the iter-2/F2
+   + # design choice: the iter-1 per-entry pop/restore visited only the
+   + # CURRENT config's categories, so a category REMOVED from the config
+   + # kept the previous run's entry and the "verifier-less run leaves the
+   + # table at its import-time contents" guarantee did not hold; the
+   + # wholesale reset makes it hold for the WHOLE table.
+------------------------------------------------------------------------
+SEMANTIC BLOCK 2  [insert]
+   +     The table is first RESET to the import-time snapshot
+   +     (_FRESHNESS_STRATEGY_DEFAULTS), then each config category is
+   +     (re)wired:
+------------------------------------------------------------------------
+SEMANTIC BLOCK 3  [replace]
+   -     - verifier ABSENT   -> the import-time default is restored: the
+   -       entry is reset for default-table categories and REMOVED for all
+   -       others (check_freshness's .get(cat, "passthrough") is the
+   -       documented default for unmapped categories). Removing the
+   -       entry ΓÇö not writing an explicit "passthrough" ΓÇö keeps the table
+   -       exactly at its import-time contents after a verifier-less run,
+   -       so a stale override from a PREVIOUS run's config can never leak
+   -       into this one and the table never grows entries the defaults
+   -       did not have.
+   +     - verifier ABSENT   -> no write is needed: the reset has already
+   +       left the category at its import-time default, or with no entry
+   +       at all (check_freshness's .get(cat, "passthrough") is the
+   +       documented default for unmapped categories).
+   + 
+   +     The reset covers the WHOLE table, not only the current config's
+   +     categories (iter-2, F2: the iter-1 per-entry pop/restore visited
+   +     only current categories, so a category REMOVED from the config
+   +     kept the previous run's entry and the "verifier-less run leaves
+   +     the table exactly at its import-time contents" guarantee was
+   +     false). After a verifier-less run the table is byte-equal to the
+   +     import-time snapshot ΓÇö same keys, values and order ΓÇö so a stale
+   +     override from a PREVIOUS run's config can never survive into
+   +     this one and the table never grows entries the defaults did not
+   +     have.
+------------------------------------------------------------------------
+SEMANTIC BLOCK 4  [insert]
+   +     # Reset BEFORE the config's overrides (iter-2, F2): the invariant
+   +     # is about the whole table, so categories absent from this config
+   +     # cannot keep entries a previous run's config wrote.
+   +     FRESHNESS_STRATEGIES.clear()
+   +     FRESHNESS_STRATEGIES.update(_FRESHNESS_STRATEGY_DEFAULTS)
+------------------------------------------------------------------------
+SEMANTIC BLOCK 5  [delete]
+   -         elif cat in _FRESHNESS_STRATEGY_DEFAULTS:
+   -             FRESHNESS_STRATEGIES[cat] = _FRESHNESS_STRATEGY_DEFAULTS[cat]
+   -         else:
+   -             FRESHNESS_STRATEGIES.pop(cat, None)
+------------------------------------------------------------------------
+SEMANTIC BLOCK 6  [replace]
+   - def _unknown_keys_message(where: str, extra: Iterable[str], allowed: Iterable[str]) -> str:
+   + def _unknown_keys_message(where: str, extra: Iterable[Any], allowed: Iterable[str]) -> str:
+------------------------------------------------------------------------
+SEMANTIC BLOCK 7  [replace]
+   -     (`where`), the offending key(s), and the allowed set. sorted(...,
+   -     key=repr) keeps the sort total for pathological non-string keys.
+   +     (`where`), the offending key(s), and the allowed set. Every key
+   +     is stringified with repr BEFORE the sort and the join (iter-2,
+   +     F1): PyYAML (YAML 1.1) turns plain operator typos into non-string
+   +     keys (`no:` -> False, `1:` -> 1, `~:` -> None), and joining RAW
+   +     keys crashed this very error path with a bare TypeError instead
+   +     of the promised ConfigError. repr'd keys keep the sort total for
+   +     any key type and the join str-only, and the quoting/escaping
+   +     keeps the line a single bounded line even for a key with embedded
+   +     newlines or a string key indistinguishable from a non-string one.
+------------------------------------------------------------------------
+SEMANTIC BLOCK 8  [replace]
+   -     listed = ", ".join(sorted(extra, key=repr))
+   +     listed = ", ".join(sorted((repr(k) for k in extra), key=repr))
+------------------------------------------------------------------------
+SEMANTIC BLOCK 9  [replace]
+   -     # check_freshness. Every config category is (re)wired on every run:
+   -     # a present verifier selects its strategy; an absent one restores
+   -     # the default, so one process running two configs can never
+   -     # inherit a stale strategy from the previous run's config (see
+   +     # check_freshness. The seam table is first RESET to its
+   +     # import-time snapshot, then every config category is (re)wired: a
+   +     # present verifier selects its strategy and everything else sits
+   +     # at its import-time default ΓÇö so one process running two configs
+   +     # can never inherit a stale strategy from the previous run's
+   +     # config, not even for a category the new config removed (see
+------------------------------------------------------------------------
+CLAIM SURFACE COVERAGE
+  [OK] S1 signature Iterable[Any]
+  [OK] S3 join fix (repr'd keys)
+  [OK] S6 reset code
+  [OK] S7 dead branches removed
+  [OK] S4/S5/S8 comment+docstring rewrites
+  [OK] S2 docstring states the stringify step
+========================================================================
+total changed/added/removed lines (semantic only): 71

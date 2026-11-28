@@ -1,0 +1,46 @@
+FFFFFFFFFFFFF                                                            [100%]
+================================== FAILURES ===================================
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:724: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:724: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:724: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:735: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:735: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:735: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:746: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:746: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:746: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:754: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:754: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:754: Failed: DID NOT RAISE ConfigError
+E   Failed: DID NOT RAISE ConfigError
+---------------------------- Captured stdout call -----------------------------
+Completed 'python': {'category': 'python', 'datasets_checked': 0, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-287\test_run_with_a_non_string_key0\out\harvest_manifest.json
+C:\Users\jmc53\AppData\Local\Temp\opencode\R11_iter2_basef1\tests\test_remediation_r11.py:776: Failed: DID NOT RAISE ConfigError
+=========================== short test summary info ===========================
+FAILED tests/test_remediation_r11.py::test_non_string_top_level_key_is_a_config_error_not_a_crash[42]
+FAILED tests/test_remediation_r11.py::test_non_string_top_level_key_is_a_config_error_not_a_crash[False]
+FAILED tests/test_remediation_r11.py::test_non_string_top_level_key_is_a_config_error_not_a_crash[None]
+FAILED tests/test_remediation_r11.py::test_non_string_harvester_key_is_a_config_error_not_a_crash[42]
+FAILED tests/test_remediation_r11.py::test_non_string_harvester_key_is_a_config_error_not_a_crash[False]
+FAILED tests/test_remediation_r11.py::test_non_string_harvester_key_is_a_config_error_not_a_crash[None]
+FAILED tests/test_remediation_r11.py::test_non_string_local_llm_key_is_a_config_error_not_a_crash[42]
+FAILED tests/test_remediation_r11.py::test_non_string_local_llm_key_is_a_config_error_not_a_crash[False]
+FAILED tests/test_remediation_r11.py::test_non_string_local_llm_key_is_a_config_error_not_a_crash[None]
+FAILED tests/test_remediation_r11.py::test_non_string_category_key_is_a_config_error_not_a_crash[42]
+FAILED tests/test_remediation_r11.py::test_non_string_category_key_is_a_config_error_not_a_crash[False]
+FAILED tests/test_remediation_r11.py::test_non_string_category_key_is_a_config_error_not_a_crash[None]
+FAILED tests/test_remediation_r11.py::test_run_with_a_non_string_key_raises_config_error_not_a_crash
+13 failed, 74 deselected in 5.14s

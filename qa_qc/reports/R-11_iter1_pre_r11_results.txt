@@ -1,0 +1,71 @@
+﻿PASSED tests/test_remediation_r11.py::test_missing_seq_len_keeps_the_pre_r11_budget
+PASSED tests/test_remediation_r11.py::test_run_without_verifier_keys_preserves_default_dispatch
+PASSED tests/test_remediation_r11.py::test_seq_len_and_verifier_are_optional_with_defaults
+PASSED tests/test_remediation_r11.py::test_verifier_known_values_pass[python_ast_exec]
+PASSED tests/test_remediation_r11.py::test_verifier_known_values_pass[java_static]
+PASSED tests/test_remediation_r11.py::test_verifier_known_values_pass[sympy_symbolic]
+PASSED tests/test_remediation_r11.py::test_verifier_known_values_pass[factual_qa]
+PASSED tests/test_remediation_r11.py::test_license_policy_invalid_value_still_loud
+PASSED tests/test_remediation_r11.py::test_shipped_categories_yaml_still_validates
+PASSED tests/test_remediation_r11.py::test_shipped_license_values_mirror_module_defaults
+PASSED tests/test_remediation_r11.py::test_config_wins_when_present_module_default_otherwise
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_matrix[256-1024]
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_matrix[300-1200]
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_matrix[64-256] - ...
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_matrix[50-200] - ...
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_matrix[10-200] - ...
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_matrix[1-200] - A...
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_matrix[2000-8000]
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_matrix[2500-8000]
+FAILED tests/test_remediation_r11.py::test_derivation_constants_and_backward_compat_identity
+FAILED tests/test_remediation_r11.py::test_normalize_row_default_is_the_pre_r11_budget
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_rejects_non_positive_int_loudly[True]
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_rejects_non_positive_int_loudly[300]
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_rejects_non_positive_int_loudly[300.0]
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_rejects_non_positive_int_loudly[None]
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_rejects_non_positive_int_loudly[0]
+FAILED tests/test_remediation_r11.py::test_derive_max_chars_rejects_non_positive_int_loudly[-1]
+FAILED tests/test_remediation_r11.py::test_harvest_threads_derived_max_chars_into_the_row_loop
+FAILED tests/test_remediation_r11.py::test_verifier_spellings_map_to_registry_strategies[python_ast_exec-python_ast]
+FAILED tests/test_remediation_r11.py::test_verifier_spellings_map_to_registry_strategies[java_static-java_external]
+FAILED tests/test_remediation_r11.py::test_verifier_spellings_map_to_registry_strategies[sympy_symbolic-passthrough]
+FAILED tests/test_remediation_r11.py::test_verifier_spellings_map_to_registry_strategies[factual_qa-passthrough]
+FAILED tests/test_remediation_r11.py::test_apply_restores_defaults_for_categories_without_verifier
+FAILED tests/test_remediation_r11.py::test_apply_removes_stale_overrides_of_non_default_categories
+FAILED tests/test_remediation_r11.py::test_passthrough_verifiers_never_quarantine_any_content[sympy_symbolic]
+FAILED tests/test_remediation_r11.py::test_passthrough_verifiers_never_quarantine_any_content[factual_qa]
+FAILED tests/test_remediation_r11.py::test_python_family_check_can_be_disabled_via_config_spelling
+FAILED tests/test_remediation_r11.py::test_verifierless_apply_leaves_the_import_time_table_untouched
+FAILED tests/test_remediation_r11.py::test_run_wires_verifier_and_routes_freshness_e2e
+FAILED tests/test_remediation_r11.py::test_run_rewire_does_not_inherit_previous_runs_strategy
+FAILED tests/test_remediation_r11.py::test_run_rejects_unknown_verifier_before_any_work
+FAILED tests/test_remediation_r11.py::test_revise_mode_re_audits_under_config_selected_strategy
+FAILED tests/test_remediation_r11.py::test_seq_len_wrong_values_are_loud[True]
+FAILED tests/test_remediation_r11.py::test_seq_len_wrong_values_are_loud[256]
+FAILED tests/test_remediation_r11.py::test_seq_len_wrong_values_are_loud[25.5]
+FAILED tests/test_remediation_r11.py::test_seq_len_wrong_values_are_loud[0]
+FAILED tests/test_remediation_r11.py::test_seq_len_wrong_values_are_loud[-3]
+FAILED tests/test_remediation_r11.py::test_seq_len_wrong_values_are_loud[None]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[definitely_not]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[  ]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[42]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[None]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[PYTHON_AST_EXEC]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[python_ast]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[java_external]
+FAILED tests/test_remediation_r11.py::test_verifier_unknown_values_are_loud_listing_accepted[passthrough]
+FAILED tests/test_remediation_r11.py::test_unknown_category_key_rejected - Fa...
+FAILED tests/test_remediation_r11.py::test_unknown_harvester_key_rejected - F...
+FAILED tests/test_remediation_r11.py::test_unknown_top_level_key_rejected - F...
+FAILED tests/test_remediation_r11.py::test_unknown_local_llm_key_rejected - F...
+FAILED tests/test_remediation_r11.py::test_license_policy_missing_is_valid_default_both
+FAILED tests/test_remediation_r11.py::test_config_error_lines_bound_untrusted_values
+FAILED tests/test_remediation_r11.py::test_config_error_list_is_capped_with_suppression_count
+FAILED tests/test_remediation_r11.py::test_shipped_yaml_every_key_is_read_by_code
+FAILED tests/test_remediation_r11.py::test_shipped_yaml_uses_every_registry_key
+FAILED tests/test_remediation_r11.py::test_each_category_key_has_a_live_read_in_code[key0]
+FAILED tests/test_remediation_r11.py::test_each_harvester_key_has_a_live_read_in_code[key0]
+FAILED tests/test_remediation_r11.py::test_each_local_llm_key_has_a_live_read_in_code[key0]
+FAILED tests/test_remediation_r11.py::test_each_top_level_key_has_a_live_read_in_code[key0]
+FAILED tests/test_remediation_r11.py::test_auditor_still_receives_deprecated_symbols_by_identity

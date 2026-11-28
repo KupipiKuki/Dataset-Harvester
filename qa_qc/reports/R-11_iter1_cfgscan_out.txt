@@ -1,0 +1,23 @@
+﻿code-read keys per config container (comments/strings excluded):
+  cat_cfg:
+     read in code           : ['modality', 'search_query', 'seq_len', 'verifier']
+     registry               : ['modality', 'search_query', 'seq_len', 'verifier']
+     read but UNREGISTERED  : []
+     registered but UNREAD  : []
+  cfg:
+     read in code           : ['categories', 'harvester']
+     registry               : ['categories', 'harvester']
+     read but UNREGISTERED  : []
+     registered but UNREAD  : []
+  global_cfg:
+     read in code           : ['eval_holdout_ratio', 'license_allowlist', 'license_missing_policy', 'local_llm', 'max_samples_per_dataset', 'output_dir', 'state_db', 'top_k']
+     registry               : ['eval_holdout_ratio', 'license_allowlist', 'license_missing_policy', 'local_llm', 'max_samples_per_dataset', 'output_dir', 'state_db', 'top_k']
+     read but UNREGISTERED  : []
+     registered but UNREAD  : []
+  llm_cfg:
+     read in code           : ['api_key', 'base_url', 'model']
+     registry               : ['api_key', 'base_url', 'model']
+     read but UNREGISTERED  : []
+     registered but UNREAD  : []
+
+MATCH: every code-read key is registered AND every registered key is read in code.

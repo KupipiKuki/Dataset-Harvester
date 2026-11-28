@@ -1,0 +1,586 @@
+﻿diff --git a/gemma_dataset_harvester.py b/gemma_dataset_harvester.py
+index 0913e5e..c758411 100644
+--- a/gemma_dataset_harvester.py
++++ b/gemma_dataset_harvester.py
+@@ -89,6 +89,23 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
+   the (cache-or-LLM) verdict, fresh bulk stream opened after it; the
+   category summary carries bounded schema_cache_hits/misses scalars
+   (the manifest's "0 LLM calls on unchanged columns" evidence).
++- Per-category config wiring (R-11, M-2 closed): every categories.yaml
++  key is read by code. `seq_len` derives each category's record-size
++  budget ΓÇö max_chars = seq_len * 4 clamped to [200, 8000]
++  (derive_max_chars); a missing key keeps the pre-R-11 universal 1200
++  (DEFAULT_SEQ_LEN = 300), so pre-R-11 configs harvest identically.
++  `verifier` selects the freshness strategy through the R-7 seam
++  (python_ast_exec -> the python AST check, java_static -> java,
++  sympy_symbolic / factual_qa -> passthrough = (True, []), never
++  quarantined ΓÇö these modalities have no checker in this pipeline; the
++  passthrough is the explicitly documented no-op); unknown values are
++  loud ConfigErrors listing the accepted spellings. validate_config
++  enforces the FULL schema (the CONFIG_* registries): unknown keys
++  anywhere are rejected ΓÇö a typo'd key can no longer sit silently
++  inert, which was exactly the M-2 failure mode ΓÇö and the license pair
++  is unified DEFAULT-BOTH (missing -> module defaults, which the
++  shipped yaml mirrors; present -> checked; explicitly-empty allowlist
++  stays a hard error).
+ """
+ 
+ import argparse
+@@ -1269,12 +1286,76 @@ def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[
+     return results
+ 
+ 
++# ---------------------------------------------------------------------------
++# R-11 (M-2): per-category `seq_len` -> record-size budget (max_chars).
++#
++# The pre-R-11 `max_chars: int = 1200` was ONE hardcoded budget for every
++# category while categories.yaml carried a per-category `seq_len` that no
++# code read (dead config, M-2: operators tuned a key that did nothing).
++# R-11 wires the key: the budget is now DERIVED from the category's
++# seq_len with the formula below, clamped into a band chosen so a
++# pathological-but-valid value can neither turn the oversize filter into
++# a guaranteed zero-yield gate (the C-3 failure class) nor stage
++# unbounded blobs:
++#
++#   max_chars(seq_len) = clamp(seq_len * CHARS_PER_SEQ_TOKEN,
++#                              MAX_CHARS_FLOOR, MAX_CHARS_CAP)
++#
++# - CHARS_PER_SEQ_TOKEN = 4: the classic tokenization heuristic ΓÇö one
++#   model token averages roughly four characters for English prose and
++#   source code (the two modalities this harvester stages). seq_len is
++#   the TARGET sequence length of the downstream NCM training run, so
++#   the budget that keeps one record inside one training sequence is
++#   approximately seq_len tokens * 4 chars/token.
++# - MAX_CHARS_FLOOR = 200: a record under ~200 chars cannot hold a
++#   meaningful header+code pair; the floor exists so a tiny-but-valid
++#   seq_len (e.g. 1) degrades to "drop most rows" instead of "drop ALL
++#   rows" ΓÇö the oversize filter must never become a silent 100% filter.
++# - MAX_CHARS_CAP = 8000: one record stays under ~2k tokens of JSONL
++#   payload; the cap bounds corpus line size (compaction reads whole
++#   staging files) for configs that set an enormous seq_len. Values
++#   between the floor's seq_len (50) and the cap's (2000) are taken
++#   verbatim ΓÇö the clamps are documented safety rails, not tunables.
++# - DEFAULT_SEQ_LEN = 300: configs written before R-11 carry no
++#   seq_len; the default reproduces the pre-R-11 universal budget
++#   EXACTLY (300 * 4 = 1200 = the old hardcoded max_chars), so an
++#   unchanged config harvests byte-identically before and after this
++#   change. (This backward compatibility is also why seq_len/verifier
++#   are optional-with-defaults rather than required ΓÇö see
++#   validate_config's recorded decisions.)
++# ---------------------------------------------------------------------------
++
++CHARS_PER_SEQ_TOKEN = 4
++MAX_CHARS_FLOOR = 200
++MAX_CHARS_CAP = 8000
++DEFAULT_SEQ_LEN = 300
++
++
++def derive_max_chars(seq_len: Any) -> int:
++    """
++    R-11 (M-2): the per-category record-size budget derived from the
++    category's `seq_len` config key. Formula and clamps: see the block
++    comment above. Raises ValueError naming the offending value on
++    anything but a positive int ΓÇö validate_config is the loud gate on
++    the run() path; direct callers get the same loud failure instead
++    of a silent default.
++    """
++    if isinstance(seq_len, bool) or not isinstance(seq_len, int) or seq_len < 1:
++        raise ValueError(f"seq_len must be a positive integer, got {seq_len!r}")
++    return max(MAX_CHARS_FLOOR, min(MAX_CHARS_CAP, seq_len * CHARS_PER_SEQ_TOKEN))
++
++
+ def normalize_row(
+     row: Dict[str, Any],
+     category: str,
+     dataset_id: str,
+     schema_map: Dict[str, Any],
+-    max_chars: int = 1200,
++    # R-11: the default is derive_max_chars(DEFAULT_SEQ_LEN) = 1200 ΓÇö
++    # the pre-R-11 hardcoded budget, now derived (see the R-11 block
++    # above). The harvest row loop always passes the category's
++    # seq_len-derived value explicitly; the default covers direct
++    # callers and keeps their behavior byte-identical.
++    max_chars: int = derive_max_chars(DEFAULT_SEQ_LEN),
+ ) -> List[Dict[str, Any]]:
+     # Defensive coercion: normalize_row may be called with raw untrusted schema
+     # dicts (e.g. stringified booleans / "null" column names from the LLM).
+@@ -1465,13 +1546,24 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
+     return True, []
+ 
+ 
+-# R-11 SEAM (strategy interface, deliberately NOT wired to config yet):
+-# FRESHNESS_STRATEGIES maps each category to a strategy NAME; the registry
+-# maps names to checkers. A per-category `verifier` config value
+-# (categories.yaml key, dead today under M-2) can later select the strategy
+-# by overriding this mapping before the row loop, e.g.
+-# FRESHNESS_STRATEGIES[category] = cat_cfg["verifier"]. No config key is
+-# read here ΓÇö R-11 owns the wiring; this is only the seam.
++# R-7 seam + R-11 wiring: FRESHNESS_STRATEGIES is the DEFAULT table
++# (category -> strategy NAME); FRESHNESS_STRATEGY_REGISTRY maps names
++# to checkers. run() wires the per-category `verifier` config key into
++# this table via _apply_verifier_strategies below (R-11, M-2: the key
++# was dead pre-R-11 ΓÇö zero config reads); the import-time contents are
++# the defaults for categories whose config carries no verifier, and a
++# verifier-less run leaves the table exactly at those contents.
++#
++# R-11 ruling on the carried R-7 audit suggestion ΓÇö the per-call
++# `set(DEPRECATED_SYMBOLS)` defensive copy: EXPLICITLY REJECTED.
++# DEPRECATED_SYMBOLS is a frozenset passed BY IDENTITY to the external
++# auditor (pinned by r7 test_auditor_path_receives_the_identical_
++# constant). A frozenset cannot be mutated in place, so an auditor
++# that tries fails LOUDLY at the call site ΓÇö the ratified R-7 posture
++# (an external contract violation must surface, not be papered over)
++# ΓÇö whereas a per-call mutable copy would let a misbehaving auditor
++# mutate its private copy silently and let the two paths' notion of
++# "deprecated" drift apart. The content-equality pin stays either way.
+ FRESHNESS_STRATEGIES: Dict[str, str] = {
+     "python": "python_ast",
+     "power_systems": "python_ast",
+@@ -1483,13 +1575,83 @@ FRESHNESS_STRATEGY_REGISTRY: Dict[str, Callable[[Dict[str, Any]], Tuple[bool, Li
+     "passthrough": _freshness_passthrough,
+ }
+ 
++# R-11: import-time snapshot of the default table. _apply_verifier_
++# strategies restores these entries for default-table categories whose
++# config carries no verifier (and REMOVES entries for non-default
++# categories ΓÇö see there).
++_FRESHNESS_STRATEGY_DEFAULTS: Dict[str, str] = dict(FRESHNESS_STRATEGIES)
++
++# R-11 (M-2): accepted `verifier` config spellings -> strategy names.
++# These are the OPERATOR spellings; the registry keys above are
++# internal names and are deliberately NOT accepted in config ΓÇö one
++# spelling per concept, so an internal name in config fails loudly
++# with the accepted list instead of silently aliasing.
++#   python_ast_exec -> python_ast: the R-7 python-family strategy
++#     (external auditor hook when installed; the built-in AST
++#     detector, the pinned path, otherwise).
++#   java_static     -> java_external: the java strategy (external
++#     auditor; no built-in fallback ΓÇö the documented R-7 gap).
++#   sympy_symbolic / factual_qa -> passthrough: check_freshness
++#     returns (True, []) ΓÇö the record is unconditionally FRESH with
++#     no reasons, so nothing ever routes to quarantine. These
++#     spellings declare verifier MODALITIES this pipeline does not
++#     implement (no symbolic-math or factual-consistency checker
++#     exists here); passthrough is the explicit, documented no-op ΓÇö
++#     in contrast to the pre-R-11 state where the whole key silently
++#     did nothing for every value.
++VERIFIER_STRATEGIES: Dict[str, str] = {
++    "python_ast_exec": "python_ast",
++    "java_static": "java_external",
++    "sympy_symbolic": "passthrough",
++    "factual_qa": "passthrough",
++}
++
++
++def _apply_verifier_strategies(categories: Dict[str, Any]) -> None:
++    """
++    R-11 wiring (M-2): per-category `verifier` config values select
++    the freshness strategy through the R-7 seam. Called by run() once
++    per run, over EVERY config category, BEFORE either mode's loop ΓÇö
++    harvest and --revise both re-audit through check_freshness.
++
++    validate_config has already guaranteed the input shape: every
++    category entry is a mapping and every present `verifier` value is
++    a VERIFIER_STRATEGIES spelling.
++
++    - verifier PRESENT -> FRESHNESS_STRATEGIES[cat] = the mapped
++      strategy name.
++    - verifier ABSENT   -> the import-time default is restored: the
++      entry is reset for default-table categories and REMOVED for all
++      others (check_freshness's .get(cat, "passthrough") is the
++      documented default for unmapped categories). Removing the
++      entry ΓÇö not writing an explicit "passthrough" ΓÇö keeps the table
++      exactly at its import-time contents after a verifier-less run,
++      so a stale override from a PREVIOUS run's config can never leak
++      into this one and the table never grows entries the defaults
++      did not have.
++
++    Mutating module state here is the documented seam shape
++    ("FRESHNESS_STRATEGIES[category] = <strategy>", the R-7 note that
++    sketched exactly this wiring). Single-process safe: run() is the
++    only writer and one process runs one config at a time (R-16's
++    lockfile owns multi-process serialization).
++    """
++    for cat, cat_cfg in categories.items():
++        if "verifier" in cat_cfg:
++            FRESHNESS_STRATEGIES[cat] = VERIFIER_STRATEGIES[cat_cfg["verifier"]]
++        elif cat in _FRESHNESS_STRATEGY_DEFAULTS:
++            FRESHNESS_STRATEGIES[cat] = _FRESHNESS_STRATEGY_DEFAULTS[cat]
++        else:
++            FRESHNESS_STRATEGIES.pop(cat, None)
++
+ 
+ def check_freshness(record: Dict[str, Any], category: str) -> Tuple[bool, List[str]]:
+     """
+     Freshness gate for one normalized record, consumed in the harvest row
+     loop BEFORE any staging write. Signature (record, category) ->
+     (is_fresh, reasons) is unchanged from the baseline. Dispatches through
+-    the R-11 strategy seam; unknown categories pass through fresh.
++    the R-7 strategy seam: run()-time R-11 verifier wiring overrides the
++    default table per category; unknown categories pass through fresh.
+     """
+     strategy = FRESHNESS_STRATEGIES.get(category, "passthrough")
+     checker = FRESHNESS_STRATEGY_REGISTRY[strategy]
+@@ -2677,8 +2839,11 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
+ # fnmatchcase avoids the platform-dependent normcase of fnmatch.fnmatch).
+ # A multi-license dataset (card `license: [a, b]`, joined "a | b") passes
+ # only when EVERY listed license matches ΓÇö a dataset partly under a
+-# disallowed license is blocked. Config validation proper is R-9: missing
+-# keys fall back to the permissive defaults below.
++# disallowed license is blocked. Config validation (R-9, full schema
++# since R-11) type/value-checks both license keys when present; the pair
++# is DEFAULT-BOTH (unified by R-11): missing keys fall back to the
++# module defaults below, which are the single default source (the
++# shipped categories.yaml mirrors them ΓÇö pinned equal by tests).
+ # ---------------------------------------------------------------------------
+ 
+ # Default allowlist, narrowed by owner ruling (2026-11-27, recorded in
+@@ -2783,8 +2948,10 @@ def _license_allowlist_from_config(raw: Any) -> List[str]:
+     Coerces the `license_allowlist` config value into a pattern list.
+     A single string is one pattern; missing/non-collection values fall
+     back to DEFAULT_LICENSE_ALLOWLIST, as does an explicitly empty result
+-    (fail-open, consistent with the corrupt-timer policy; R-9 owns real
+-    config validation).
++    (fail-open, consistent with the corrupt-timer policy ΓÇö the R-9
++    validator, full schema since R-11, rejects an explicitly-empty
++    allowlist loudly on the run() path; this fallback covers direct
++    harvest_category callers that skip validation).
+     """
+     if isinstance(raw, str):
+         patterns = [raw]
+@@ -2999,8 +3166,20 @@ def harvest_category(
+     llm_cfg = global_cfg["local_llm"]
+     max_rows = global_cfg["max_samples_per_dataset"]
+     holdout_ratio = global_cfg["eval_holdout_ratio"]
+-    # R-8 (H-4): license gate config. Missing keys fall back to the
+-    # permissive module defaults; schema validation proper is R-9.
++    # R-11 (M-2): the per-category `seq_len` config key (dead pre-R-11)
++    # derives this category's record-size budget:
++    # derive_max_chars(seq_len) = seq_len * 4 clamped to
++    # [MAX_CHARS_FLOOR, MAX_CHARS_CAP]. A missing key keeps the
++    # pre-R-11 universal 1200 via DEFAULT_SEQ_LEN. validate_config
++    # guarantees a positive int when the key is present (run() path);
++    # direct callers with a garbage value get derive_max_chars's loud
++    # ValueError rather than a silent default.
++    max_chars = derive_max_chars(cat_cfg.get("seq_len", DEFAULT_SEQ_LEN))
++    # R-8 (H-4): license gate config. Both license keys are DEFAULT-BOTH
++    # (carried R-9 asymmetry unified by R-11): a missing key falls back
++    # to the module default (single default source:
++    # DEFAULT_LICENSE_ALLOWLIST / DEFAULT_LICENSE_MISSING_POLICY);
++    # validate_config checks present values.
+     license_allowlist = _license_allowlist_from_config(global_cfg.get("license_allowlist"))
+     block_missing_license = (
+         str(global_cfg.get("license_missing_policy") or DEFAULT_LICENSE_MISSING_POLICY)
+@@ -3411,7 +3590,8 @@ def harvest_category(
+             except StopIteration:
+                 break
+             rows_scanned += 1
+-            norm_records = normalize_row(raw_row, category, ds_id, schema_map)
++            # R-11: max_chars is this category's seq_len-derived budget.
++            norm_records = normalize_row(raw_row, category, ds_id, schema_map, max_chars=max_chars)
+             for rec in norm_records:
+                 if saved_count >= max_rows:
+                     break
+@@ -3676,45 +3856,133 @@ def harvest_category(
+ # ---------------------------------------------------------------------------
+ 
+ 
++# ---------------------------------------------------------------------------
++# R-11 (M-2): the machine-readable config schema ΓÇö every key the code
++# READS. One source of truth for validate_config's unknown-key guard AND
++# for the shipped-categories.yaml read-coverage pin in
++# tests/test_remediation_r11.py (the task's grep acceptance, made a
++# permanent regression test). Add a key here ONLY together with the
++# code that reads it: the r11 test fails if a registry key goes
++# unread (dead entry) or a yaml key misses from the registry (dead
++# config ΓÇö the M-2 failure mode this task closes).
++# ---------------------------------------------------------------------------
++CONFIG_TOP_LEVEL_KEYS = frozenset({"harvester", "categories"})
++CONFIG_HARVESTER_KEYS = frozenset(
++    {
++        "top_k",
++        "max_samples_per_dataset",
++        "eval_holdout_ratio",
++        "output_dir",
++        "state_db",
++        "license_allowlist",
++        "license_missing_policy",
++        "local_llm",
++    }
++)
++CONFIG_LOCAL_LLM_KEYS = frozenset({"model", "base_url", "api_key"})
++CONFIG_CATEGORY_KEYS = frozenset({"search_query", "modality", "seq_len", "verifier"})
++
++# Bounded config-error discipline (the M-6 idiom): yaml values are
++# untrusted content, so no error line may embed an unbounded repr, and
++# a pathological config cannot balloon the message ΓÇö the first
++# violations are reported exactly, the rest are counted.
++_CONFIG_ERROR_MAX_ITEMS = 30
++_CONFIG_VALUE_REPR_MAX_CHARS = 100
++
++
++def _bounded_repr(value: Any) -> str:
++    """repr(value) truncated to _CONFIG_VALUE_REPR_MAX_CHARS (bounded error lines)."""
++    text = repr(value)
++    if len(text) > _CONFIG_VALUE_REPR_MAX_CHARS:
++        text = text[:_CONFIG_VALUE_REPR_MAX_CHARS] + "...[truncated]"
++    return text
++
++
++def _unknown_keys_message(where: str, extra: Iterable[str], allowed: Iterable[str]) -> str:
++    """
++    One bounded error line for unknown config keys: names the scope
++    (`where`), the offending key(s), and the allowed set. sorted(...,
++    key=repr) keeps the sort total for pathological non-string keys.
++    """
++    listed = ", ".join(sorted(extra, key=repr))
++    if len(listed) > _CONFIG_VALUE_REPR_MAX_CHARS:
++        listed = listed[:_CONFIG_VALUE_REPR_MAX_CHARS] + "...[truncated]"
++    return f"unknown {where} key(s): {listed} (allowed: {', '.join(sorted(allowed))})"
++
++
++def _verifier_names() -> str:
++    """Stable bounded list of accepted `verifier` spellings for error messages."""
++    return ", ".join(sorted(VERIFIER_STRATEGIES))
++
++
+ class ConfigError(Exception):
+     """Raised when categories.yaml fails R-9 schema validation."""
+ 
+ 
+ def validate_config(cfg: Any) -> Dict[str, Any]:
+     """
+-    R-9 schema validation for categories.yaml: required keys with types,
+-    every error naming the exact key path ('harvester.top_k',
+-    'categories.physics.search_query', ...). All violations are collected
+-    into ONE ConfigError (numbered) so an operator fixes everything in a
+-    single pass. Returns cfg unchanged on success.
+-
+-    Deliberately NOT enforced (fenced decisions):
+-    - Dead per-category keys `seq_len` / `verifier`: R-11 wires or removes
+-      them; rejecting them now would break that task's forward path.
+-    - Unknown/extra keys anywhere: dead-key discipline is R-11's grep
+-      acceptance ("every key read by code, or removed"), not a hard schema
+-      error here. A TYPO'd required key is still caught ΓÇö by the missing
+-      required key it leaves behind.
+-    - `license_allowlist` MISSING: valid (harvest_category falls back to
+-      DEFAULT_LICENSE_ALLOWLIST permissively, R-8 behavior). An explicitly
+-      EMPTY allowlist is a ConfigError ΓÇö the R-8 audit directive: a
+-      present-but-empty value must not silently widen to the permissive
+-      default.
++    R-9 schema validation for categories.yaml, FULL schema since R-11:
++    required keys with types, optional keys with types AND values,
++    unknown keys rejected at every level, and every error naming the
++    exact key path ('harvester.top_k', 'categories.physics.verifier',
++    ...). All violations are collected into ONE bulleted ConfigError ΓÇö
++    capped at _CONFIG_ERROR_MAX_ITEMS lines with a suppression count,
++    and every embedded value repr bounded ΓÇö so an operator fixes
++    everything in a single pass without the message itself becoming
++    untrusted-content bloat. Returns cfg unchanged on success.
++
++    Decisions recorded by R-11 (M-2: every config key is now read by
++    code ΓÇö the CONFIG_* registries above are the machine-readable
++    schema, and the shipped-categories.yaml read-coverage pin lives in
++    tests/test_remediation_r11.py):
++    - `seq_len` / `verifier` are OPTIONAL WITH DOCUMENTED DEFAULTS, not
++      required: pre-R-11 configs carry neither key, and the defaults
++      keep them byte-compatible ΓÇö DEFAULT_SEQ_LEN reproduces the
++      pre-R-11 record budget exactly (see derive_max_chars); an absent
++      verifier keeps the category's FRESHNESS_STRATEGIES default.
++      PRESENT values are strictly checked: seq_len a positive int;
++      verifier exactly one of the VERIFIER_STRATEGIES spellings ΓÇö an
++      unknown value is a loud error listing the accepted set, never a
++      silent fallback (internal strategy names like "python_ast" are
++      deliberately NOT accepted spellings).
++    - Unknown keys are ERRORS (top-level, harvester, local_llm,
++      per-category): the M-2 recurrence guard. Pre-R-11 a typo'd key
++      ('seq_lent') sat silently inert while the operator believed it
++      was tuned; from R-11 the same typo fails loudly naming the key
++      and the allowed set.
++    - The license pair is DEFAULT-BOTH (the carried R-9 asymmetry ΓÇö
++      required license_missing_policy vs optional license_allowlist ΓÇö
++      is unified by this task): a MISSING key of either name is valid
++      and harvest_category falls back to the module defaults, the
++      single default source (DEFAULT_LICENSE_ALLOWLIST /
++      DEFAULT_LICENSE_MISSING_POLICY; the shipped categories.yaml
++      mirrors them, pinned equal by tests). A PRESENT key is checked;
++      an explicitly EMPTY license_allowlist stays a hard ConfigError ΓÇö
++      a present-but-empty value must not silently widen to the
++      permissive default (R-8 audit directive).
+     """
+     errors: List[str] = []
+ 
+     if not isinstance(cfg, dict):
+         raise ConfigError("config root must be a mapping with 'harvester' and 'categories' keys")
+ 
++    extra_top = set(cfg) - CONFIG_TOP_LEVEL_KEYS
++    if extra_top:
++        errors.append(_unknown_keys_message("top-level", extra_top, CONFIG_TOP_LEVEL_KEYS))
++
+     global_cfg = cfg.get("harvester")
+     if not isinstance(global_cfg, dict):
+         raise ConfigError("missing required key 'harvester' (a mapping with top_k, output_dir, state_db, ...)")
+ 
++    extra_harvester = set(global_cfg) - CONFIG_HARVESTER_KEYS
++    if extra_harvester:
++        errors.append(_unknown_keys_message("'harvester'", extra_harvester, CONFIG_HARVESTER_KEYS))
++
+     def _require_str(container: Dict[str, Any], key: str, path: str) -> None:
+         if key not in container:
+             errors.append(f"missing required key '{path}'")
+         elif not isinstance(container[key], str) or not container[key].strip():
+-            errors.append(f"'{path}' must be a non-empty string, got {container[key]!r}")
++            errors.append(f"'{path}' must be a non-empty string, got {_bounded_repr(container[key])}")
+ 
+     def _require_positive_int(container: Dict[str, Any], key: str, path: str) -> None:
+         if key not in container:
+@@ -3723,7 +3991,7 @@ def validate_config(cfg: Any) -> Dict[str, Any]:
+             value = container[key]
+             # bool is an int subclass: True is not a valid count.
+             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+-                errors.append(f"'{path}' must be a positive integer, got {value!r}")
++                errors.append(f"'{path}' must be a positive integer, got {_bounded_repr(value)}")
+ 
+     _require_positive_int(global_cfg, "top_k", "harvester.top_k")
+     _require_positive_int(global_cfg, "max_samples_per_dataset", "harvester.max_samples_per_dataset")
+@@ -3733,7 +4001,9 @@ def validate_config(cfg: Any) -> Dict[str, Any]:
+     else:
+         ratio = global_cfg["eval_holdout_ratio"]
+         if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not (0 <= ratio <= 1):
+-            errors.append(f"'harvester.eval_holdout_ratio' must be a number in [0, 1], got {ratio!r}")
++            errors.append(
++                f"'harvester.eval_holdout_ratio' must be a number in [0, 1], got {_bounded_repr(ratio)}"
++            )
+ 
+     _require_str(global_cfg, "output_dir", "harvester.output_dir")
+     _require_str(global_cfg, "state_db", "harvester.state_db")
+@@ -3741,9 +4011,15 @@ def validate_config(cfg: Any) -> Dict[str, Any]:
+     llm_cfg = global_cfg.get("local_llm")
+     if not isinstance(llm_cfg, dict):
+         errors.append(
+-            "'harvester.local_llm' must be a mapping with model/base_url/api_key, got " + repr(llm_cfg)
++            "'harvester.local_llm' must be a mapping with model/base_url/api_key, got "
++            + _bounded_repr(llm_cfg)
+         )
+     else:
++        extra_llm = set(llm_cfg) - CONFIG_LOCAL_LLM_KEYS
++        if extra_llm:
++            errors.append(
++                _unknown_keys_message("'harvester.local_llm'", extra_llm, CONFIG_LOCAL_LLM_KEYS)
++            )
+         _require_str(llm_cfg, "model", "harvester.local_llm.model")
+         _require_str(llm_cfg, "base_url", "harvester.local_llm.base_url")
+         # api_key may legitimately be an empty string (keyless local
+@@ -3751,15 +4027,20 @@ def validate_config(cfg: Any) -> Dict[str, Any]:
+         if "api_key" not in llm_cfg:
+             errors.append("missing required key 'harvester.local_llm.api_key'")
+         elif not isinstance(llm_cfg["api_key"], str):
+-            errors.append(f"'harvester.local_llm.api_key' must be a string, got {llm_cfg['api_key']!r}")
++            errors.append(
++                f"'harvester.local_llm.api_key' must be a string, got {_bounded_repr(llm_cfg['api_key'])}"
++            )
+ 
+-    if "license_missing_policy" not in global_cfg:
+-        errors.append("missing required key 'harvester.license_missing_policy'")
+-    else:
++    # DEFAULT-BOTH license keys (carried R-9 directive, unified by
++    # R-11 ΓÇö previously license_missing_policy was REQUIRED while
++    # license_allowlist was optional): a MISSING key of either name is
++    # valid; harvest_category falls back to the module default.
++    if "license_missing_policy" in global_cfg:
+         policy = global_cfg["license_missing_policy"]
+         if not isinstance(policy, str) or policy.strip().lower() not in ("allow", "block"):
+             errors.append(
+-                f"'harvester.license_missing_policy' must be \"allow\" or \"block\", got {policy!r}"
++                f"'harvester.license_missing_policy' must be \"allow\" or \"block\","
++                f" got {_bounded_repr(policy)}"
+             )
+ 
+     if "license_allowlist" in global_cfg:
+@@ -3780,7 +4061,7 @@ def validate_config(cfg: Any) -> Dict[str, Any]:
+                     if not isinstance(item, str) or not item.strip():
+                         errors.append(
+                             f"'harvester.license_allowlist[{idx}]' must be a non-empty"
+-                            f" string pattern, got {item!r}"
++                            f" string pattern, got {_bounded_repr(item)}"
+                         )
+         else:
+             errors.append(
+@@ -3798,17 +4079,43 @@ def validate_config(cfg: Any) -> Dict[str, Any]:
+         for cat, entry in categories.items():
+             path = f"categories.{cat}"
+             if not isinstance(entry, dict):
+-                errors.append(f"'{path}' must be a mapping with search_query/modality, got {entry!r}")
++                errors.append(
++                    f"'{path}' must be a mapping with search_query/modality,"
++                    f" got {_bounded_repr(entry)}"
++                )
+                 continue
+             _require_str(entry, "search_query", f"{path}.search_query")
+             _require_str(entry, "modality", f"{path}.modality")
+-            # Dead keys seq_len/verifier (and any other extras) are
+-            # deliberately tolerated ΓÇö see the docstring's fenced list.
++            # R-11 (M-2): the formerly-dead keys are now wired, so the
++            # FULL per-category schema is enforced ΓÇö unknown keys are
++            # rejected (typo'd keys can no longer sit silently inert)
++            # and present seq_len/verifier values are checked.
++            extra_cat = set(entry) - CONFIG_CATEGORY_KEYS
++            if extra_cat:
++                errors.append(_unknown_keys_message(f"'{path}'", extra_cat, CONFIG_CATEGORY_KEYS))
++            if "seq_len" in entry:
++                value = entry["seq_len"]
++                if isinstance(value, bool) or not isinstance(value, int) or value < 1:
++                    errors.append(
++                        f"'{path}.seq_len' must be a positive integer, got {_bounded_repr(value)}"
++                    )
++            if "verifier" in entry:
++                value = entry["verifier"]
++                if not isinstance(value, str) or value not in VERIFIER_STRATEGIES:
++                    errors.append(
++                        f"'{path}.verifier' must be one of ({_verifier_names()}),"
++                        f" got {_bounded_repr(value)}"
++                    )
+ 
+     if errors:
+-        raise ConfigError(
+-            "invalid categories.yaml structure:\n  - " + "\n  - ".join(errors)
+-        )
++        shown = errors[:_CONFIG_ERROR_MAX_ITEMS]
++        message = "invalid categories.yaml structure:\n  - " + "\n  - ".join(shown)
++        if len(errors) > len(shown):
++            message += (
++                f"\n  - (+{len(errors) - len(shown)} more violations suppressed;"
++                " fix the listed ones and re-run)"
++            )
++        raise ConfigError(message)
+     return cfg
+ 
+ 
+@@ -3935,6 +4242,10 @@ def run(argv: Optional[List[str]] = None) -> int:
+     (ConfigError names the exact key paths); --category is resolved
+     against the config BEFORE any state-DB or network work (no DB file
+     is created, no Hub client is constructed for an unknown category).
++    The R-11 config wiring ΓÇö per-category `verifier` values selecting
++    freshness strategies ΓÇö happens after validation and category
++    resolution, before either mode's loop (harvest AND --revise
++    re-audit through check_freshness).
+ 
+     --revise (R-6): drains the quarantine work queue instead of
+     harvesting ΓÇö per --category or all categories, writing the same
+@@ -3974,6 +4285,16 @@ def run(argv: Optional[List[str]] = None) -> int:
+         )
+     target_cats = [args.category] if args.category else list(categories.keys())
+ 
++    # R-11 (M-2): wire the per-category `verifier` values into the
++    # R-7 freshness strategy seam BEFORE either mode's loop ΓÇö the
++    # harvest row loop and the --revise re-audit both dispatch through
++    # check_freshness. Every config category is (re)wired on every run:
++    # a present verifier selects its strategy; an absent one restores
++    # the default, so one process running two configs can never
++    # inherit a stale strategy from the previous run's config (see
++    # _apply_verifier_strategies).
++    _apply_verifier_strategies(categories)
++
+     if args.revise:
+         # R-6: the revision stage ΓÇö a corpus-maintenance mode, strictly
+         # outside the harvest loop. Offline by design: no HfApi guard,

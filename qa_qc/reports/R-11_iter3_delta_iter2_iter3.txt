@@ -1,0 +1,64 @@
+--- iter2
++++ iter3
+@@ -92,8 +92,17 @@
+ - Per-category config wiring (R-11, M-2 closed): every categories.yaml
+   key is read by code. `seq_len` derives each category's record-size
+   budget — max_chars = seq_len * 4 clamped to [200, 8000]
+-  (derive_max_chars); a missing key keeps the pre-R-11 universal 1200
+-  (DEFAULT_SEQ_LEN = 300), so pre-R-11 configs harvest identically.
++  (derive_max_chars). Operator impact, per case: (i) a config
++  OMITTING the key defaults to DEFAULT_SEQ_LEN = 300 -> budget 1200,
++  the pre-R-11 universal value — that parity holds for KEYLESS
++  configs only. (ii) The SHIPPED categories.yaml sets `seq_len: 256`
++  on all seven categories -> effective budget 1024, so targets of
++  1025-1200 chars (and header+target above 1024 * 1.5 = 1536,
++  normalize_row's secondary threshold) that the old 1200 budget kept
++  are now DROPPED — a deliberate corpus-shape tightening to the
++  256-token training length, not a compatibility no-op. (iii)
++  Per-category values between the documented floor (seq_len 50 ->
++  200 chars) and cap (seq_len 2000 -> 8000 chars) are taken verbatim.
+   `verifier` selects the freshness strategy through the R-7 seam
+   (python_ast_exec -> the python AST check, java_static -> java,
+   sympy_symbolic / factual_qa -> passthrough = (True, []), never
+@@ -1316,12 +1325,17 @@
+ #   staging files) for configs that set an enormous seq_len. Values
+ #   between the floor's seq_len (50) and the cap's (2000) are taken
+ #   verbatim — the clamps are documented safety rails, not tunables.
+-# - DEFAULT_SEQ_LEN = 300: configs written before R-11 carry no
+-#   seq_len; the default reproduces the pre-R-11 universal budget
+-#   EXACTLY (300 * 4 = 1200 = the old hardcoded max_chars), so an
+-#   unchanged config harvests byte-identically before and after this
+-#   change. (This backward compatibility is also why seq_len/verifier
+-#   are optional-with-defaults rather than required — see
++# - DEFAULT_SEQ_LEN = 300: a config OMITTING the key derives
++#   300 * 4 = 1200 = the old hardcoded max_chars, so KEYLESS configs
++#   keep the pre-R-11 budget EXACTLY. That parity is keyless-ONLY:
++#   the SHIPPED categories.yaml sets seq_len: 256 on all seven
++#   categories, so every category's effective budget is 1024, and
++#   targets of 1025-1200 chars (or header+target above
++#   1024 * 1.5 = 1536, normalize_row's secondary threshold) that the
++#   old 1200 budget kept are now DROPPED — a deliberate corpus-shape
++#   tightening to the 256-token training length, not a compatibility
++#   no-op. (Keyless parity is also why seq_len/verifier are
++#   optional-with-defaults rather than required — see
+ #   validate_config's recorded decisions.)
+ # ---------------------------------------------------------------------------
+ 
+@@ -3957,10 +3971,13 @@
+     schema, and the shipped-categories.yaml read-coverage pin lives in
+     tests/test_remediation_r11.py):
+     - `seq_len` / `verifier` are OPTIONAL WITH DOCUMENTED DEFAULTS, not
+-      required: pre-R-11 configs carry neither key, and the defaults
+-      keep them byte-compatible — DEFAULT_SEQ_LEN reproduces the
+-      pre-R-11 record budget exactly (see derive_max_chars); an absent
+-      verifier keeps the category's FRESHNESS_STRATEGIES default.
++      required: an ABSENT seq_len defaults to DEFAULT_SEQ_LEN = 300 ->
++      budget 1200, the pre-R-11 record budget (see derive_max_chars) —
++      parity for KEYLESS configs only; the SHIPPED categories.yaml
++      carries `seq_len: 256` on all seven categories -> budget 1024,
++      which DROPS targets of 1025-1200 chars the old 1200 budget kept
++      (a deliberate corpus-shape tightening); an absent verifier keeps
++      the category's FRESHNESS_STRATEGIES default.
+       PRESENT values are strictly checked: seq_len a positive int;
+       verifier exactly one of the VERIFIER_STRATEGIES spellings — an
+       unknown value is a loud error listing the accepted set, never a

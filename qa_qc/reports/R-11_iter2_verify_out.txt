@@ -1,0 +1,128 @@
+﻿
+==============================================================================
+(A) F1 ΓÇö non-string config keys at ALL FOUR validator levels
+==============================================================================
+[PASS] F1: every key shape x 4 levels -> ConfigError naming the key (no TypeError)
+
+==============================================================================
+(A2) F1 ΓÇö the SAME shapes through the REAL YAML loader (PyYAML)
+==============================================================================
+[PASS] F1: YAML-level key shapes -> ConfigError (never TypeError)
+     loader-rejected (unreachable at the validator): ['complex key `? [1,2]`: loader rejects the document (ConstructorError)', 'binary key `!!binary`: loader rejects the document (ParserError)']
+     loader: bool key `no:`               -> [False]
+     loader: int key `1:`                 -> [1]
+     loader: null key `~:`                -> [None]
+     loader: complex key `? [1,2]`        -> parse error ConstructorError: while constructing a mapping
+  in "<unicode string>", line 1, column 1:
+    ? [1, 2]
+    ^
+found unhashable key
+  in "<unicode string>", line 1, column 3:
+    ? [1, 2]
+      ^
+     loader: binary key `!!binary`        -> parse error ParserError: expected '<document start>', but found '<block mapping start>'
+  in "<unicode string>", line 2, column 1:
+    : oops
+    ^
+     loader: multiline key                -> ['a\nb']
+     loader: bool-ish key `on:`           -> [True]
+
+==============================================================================
+(A3) F1 ΓÇö distinct reprs for colliding key shapes
+==============================================================================
+[PASS] F1: colliding key reprs are listed DISTINCTLY (42 vs '42' vs True vs False) :: missing=[] ::   - unknown top-level key(s): '42', 42, False, True (allowed: categories, harvester)
+[PASS] F1: int key 42 and string key '42' are distinguishable in the message ::   - unknown top-level key(s): '42', 42, False, True (allowed: categories, harvester)
+
+==============================================================================
+(A4) F1 ΓÇö bounded-message discipline (key repr vs value repr, 30-item cap)
+==============================================================================
+[PASS] F1: 5000-char VALUE bounded to a 100-char repr + marker :: len=213
+[PASS] F1: 300-char KEY bounded (key repr goes through the same cap) :: len=212
+[PASS] F1: 40 unknown keys at one level -> ONE bounded violation (key list truncated by the 100-char cap) :: len=212 bullets=1
+[PASS] F1: 40 category-level violations -> 30-item cap + suppression count :: len=3163 bullets=31 suppression_line=['  - (+10 more violations suppressed; fix the listed ones and re-run)']
+
+==============================================================================
+(A5) F1 ΓÇö the 'single bounded line' contract (no raw newline injection)
+==============================================================================
+[PASS] F1: embedded-newline-str key stays one bounded line (escaped, not injected) :: bullets=["  - unknown top-level key(s): 'a\\nb' (allowed: categories, harvester)"]
+[PASS] F1: embedded-newline+bullets key stays one bounded line (escaped, not injected) :: bullets=["  - unknown top-level key(s): 'x\\n  - fake violation\\n' (allowed: categories, harvester)"]
+[PASS] F1: embedded-cr key stays one bounded line (escaped, not injected) :: bullets=["  - unknown top-level key(s): 'a\\rb' (allowed: categories, harvester)"]
+[PASS] F1: embedded-tab key stays one bounded line (escaped, not injected) :: bullets=["  - unknown top-level key(s): 'a\\tb' (allowed: categories, harvester)"]
+
+==============================================================================
+(A6) F1 ΓÇö the run()-level escape (real YAML file, hermetic doubles)
+==============================================================================
+[PASS] F1: run() with a YAML-1.1 bool key -> ConfigError (no raw TypeError) :: invalid categories.yaml structure:
+  - unknown top-level key(s): False (allowed: categories, harvester)
+[PASS] F1: run() with a pathological CATEGORY key -> ConfigError :: invalid categories.yaml structure:
+  - unknown 'categories.python' key(s): 'a\nb' (allowed: modality, search_query, seq_len, verifier)
+[PASS] F1: the config failure precedes any state-DB / manifest work :: db_exists=False
+
+==============================================================================
+(B) F2 ΓÇö _apply_verifier_strategies: reset-first table hygiene
+==============================================================================
+     fresh-process import-time snapshot: {"python": "python_ast", "power_systems": "python_ast", "java": "java_external"}
+[PASS] F2: reset-first table hygiene matrix (removed / restored / reordered / snapshot)
+[PASS] F2: the import-time snapshot constant is never mutated by an apply :: {"python": "python_ast", "power_systems": "python_ast", "java": "java_external"}
+
+==============================================================================
+(B2) F2 ΓÇö the same matrix through the REAL run() path
+==============================================================================
+Completed 'physics': {'category': 'physics', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Completed 'java': {'category': 'java', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_f2run_cn2iktq4\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_f2run_cn2iktq4\out\harvest_manifest.json
+Completed 'chem': {'category': 'chem', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_f2run_cn2iktq4\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Completed 'chem': {'category': 'chem', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_f2run_cn2iktq4\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_f2run_cn2iktq4\out\harvest_manifest.json
+[PASS] F2: run()-level sequence matrix (wired / verifier-less / removed / renamed / added)
+
+==============================================================================
+(B3) F2 ΓÇö interleaving two DIFFERENT configs in one process
+==============================================================================
+Completed 'power_systems': {'category': 'power_systems', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_inter_tujr2dbe\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_inter_tujr2dbe\out\harvest_manifest.json
+Completed 'power_systems': {'category': 'power_systems', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_inter_tujr2dbe\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_inter_tujr2dbe\out\harvest_manifest.json
+Completed 'power_systems': {'category': 'power_systems', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_inter_tujr2dbe\out\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 1, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 0}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_inter_tujr2dbe\out\harvest_manifest.json
+[PASS] F2: interleaved A/B configs never leak a strategy into each other
+
+==============================================================================
+(B4) F2 ΓÇö check_freshness lookup for a category that is NOT in the table
+==============================================================================
+[PASS] F2: check_freshness(.get(cat,'passthrough')) is the documented default after a reset
+     lookup path: passthrough
+
+==============================================================================
+(B5) F2 ΓÇö --revise re-audits through the SAME wired table
+==============================================================================
+Revised 'python': {'category': 'python', 'revised_records': 0, 'revision_failed': 0, 'quarantine_remaining': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'staging_warnings': []}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_rev_5s19ch_y\out\harvest_manifest.json
+     revise exit code: 0  table: {'python': 'python_ast', 'power_systems': 'python_ast', 'java': 'java_external'}
+Revised 'python': {'category': 'python', 'revised_records': 0, 'revision_failed': 0, 'quarantine_remaining': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'staging_warnings': []}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\r11_i2_rev_5s19ch_y\out\harvest_manifest.json
+[PASS] F2: --revise uses the same reset+wire table as the harvest path
+
+==============================================================================
+(C) ADJACENT SURFACE ΓÇö a non-string CATEGORY NAME (coder's new observation)
+==============================================================================
+     validator ACCEPTS a non-string category NAME (no type check on the name)
+     run(--category unknown) with a non-string category NAME: TypeError: sequence item 0: expected str instance, int found
+[PASS] ADJACENT: the `', '.join(categories)` line is byte-identical at 053c96b (pre-existing) :: pre-existing at base -> backlog, not an R-11 regression
+
+==============================================================================
+SUMMARY
+==============================================================================
+TOTAL: 22 passed, 0 failed
