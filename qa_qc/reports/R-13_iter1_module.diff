@@ -1,0 +1,338 @@
+diff --git a/gemma_dataset_harvester.py b/gemma_dataset_harvester.py
+index 1cd097b..a553540 100644
+--- a/gemma_dataset_harvester.py
++++ b/gemma_dataset_harvester.py
+@@ -70,6 +70,21 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
+   not the dataset — bound the scan below max_samples_per_dataset.
+   TRUNCATED is INFORMATIONAL: a signal, never a 12th status (taxonomy
+   frozen at 11), and it changes no re-eligibility semantics.
++- Schema-map cache (R-13, Opt-1): validated schema maps persist in the
++  state DB (schema_map_cache table, schema v5) keyed by (category,
++  dataset_id, sorted preview-column union) — deliberately NOT by the
++  upstream sha/last_modified, so a version bump with unchanged column
++  names reuses the cached verdict and makes ZERO LLM calls (the R-5
++  sha-driven eligibility and the R-3 harvest-site re-validation stay
++  authoritative for everything column names do not determine). Every
++  rehydrated entry passes back through the SAME parse_schema_map strict
++  choke point against the live preview keys — a poisoned or torn cache
++  row is a MISS, refreshed via the LLM and overwritten — and BOTH
++  verdicts are cached (rejections are the expensive steady-state waste).
++  The R-12 pipeline shape is untouched: preview stream closed before
++  the (cache-or-LLM) verdict, fresh bulk stream opened after it; the
++  category summary carries bounded schema_cache_hits/misses scalars
++  (the manifest's "0 LLM calls on unchanged columns" evidence).
+ """
+ 
+ import argparse
+@@ -258,7 +273,7 @@ def _extract_first_json_object(text: str) -> str:
+     raise SchemaMapError("reply contains an unbalanced JSON object")
+ 
+ 
+-def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) -> Dict[str, Any]:
++def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]]) -> Dict[str, Any]:
+     """
+     Single choke point for parsing/validating a Gemma schema-map reply.
+ 
+@@ -267,6 +282,14 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None)
+     hallucinated column names (validated against `preview_columns`, the union of
+     keys across the sample rows). Returns a canonical map with literal types;
+     raises SchemaMapError with a concrete bounded message on any violation.
++
++    R-13 (carried R-1 directive): `preview_columns` is a REQUIRED positional
++    argument with NO default — every schema-map source, LLM reply and cache
++    rehydration alike, must hand in the live preview-row key union, so no
++    caller can silently skip hallucinated-column existence validation.
++    Explicit None remains available for direct unit probes of the
++    no-validation branch (qa_qc/reports/R-1_iter1_checks.py); no production
++    caller passes it, and no default exists to fall back to.
+     """
+     columns = set(preview_columns) if preview_columns is not None else None
+ 
+@@ -509,8 +532,11 @@ _KNOWN_STATUS_CODES = frozenset(
+ # 0/1 = pre-R-2 (append-era outputs, ungated every-open presence backfill);
+ # 2 = versioned staging + compaction + user_version-gated one-shot migrations;
+ # 3 = R-5 retry/backoff (`next_eligible_at` column; `attempts` since R-3);
+-# 4 = R-8 license capture (`license` column, populated on every recording).
+-SCHEMA_VERSION = 4
++# 4 = R-8 license capture (`license` column, populated on every recording);
++# 5 = R-13 schema-map cache (`schema_map_cache` table; CREATE TABLE IF NOT
++#     EXISTS in HarvesterStateDB.__init__ doubles as the migration for
++#     pre-R-13 databases).
++SCHEMA_VERSION = 5
+ 
+ # R-9: coarse code-state marker for the run manifest. Bumped per
+ # remediation task that changes observable behavior (R-8 -> "0.9.0-r9"
+@@ -610,6 +636,42 @@ class HarvesterStateDB:
+             )
+             """
+         )
++        # R-13 (Opt-1): schema-map cache — validated (post-parse_schema_map,
++        # all-literal) schema maps keyed by (category, dataset_id, column
++        # fingerprint). The fingerprint is the canonical JSON array of the
++        # sorted preview-column union (_column_fingerprint), deliberately
++        # NOT the upstream sha/last_modified: a version bump with unchanged
++        # column names reuses the cached verdict and makes ZERO LLM calls,
++        # while the R-3 harvest-site re-validation and the R-5 sha-driven
++        # eligibility stay authoritative for everything column names do
++        # not determine. `category` is part of the key because the Gemma
++        # verdict is CATEGORY-RELATIVE (the prompt names the target
++        # category and modality) — serving one category's cached verdict
++        # to another would smuggle a cross-category decision. BOTH
++        # verdicts are cached: rejections are the expensive steady-state
++        # waste (an unchanged-columns re-upload would otherwise re-buy a
++        # full LLM round trip just to be told "no" again). Rows are
++        # size-bounded by construction: one canonical 6-key map (fixed
++        # keys; column names from the dataset; reason a short LLM string —
++        # the same bytes already live in harvested_datasets.schema_json),
++        # a few hundred bytes per (category, dataset, column-set); no
++        # eviction policy — a dataset that keeps changing columns
++        # accumulates rows at a few hundred bytes each. CREATE TABLE IF
++        # NOT EXISTS doubles as the migration for pre-R-13 databases
++        # (schema < 5).
++        self.conn.execute(
++            """
++            CREATE TABLE IF NOT EXISTS schema_map_cache (
++                category TEXT NOT NULL,
++                dataset_id TEXT NOT NULL,
++                col_fingerprint TEXT NOT NULL,
++                schema_json TEXT NOT NULL,
++                created_at TEXT NOT NULL,
++                updated_at TEXT NOT NULL,
++                PRIMARY KEY (category, dataset_id, col_fingerprint)
++            )
++            """
++        )
+         # Backfill for DBs upgraded mid-flight from the iteration-1 schema:
+         # a content_index row means its owning category was written, so
+         # mirror it into the presence ledger. INSERT OR IGNORE keeps
+@@ -909,6 +971,54 @@ class HarvesterStateDB:
+         )
+         self.conn.commit()
+ 
++    # ------------------------------------------- R-13 (Opt-1) schema-map cache
++
++    def lookup_schema_map(self, category: str, dataset_id: str, col_fingerprint: str) -> Optional[str]:
++        """
++        Returns the cached schema-map JSON text for (category, dataset_id,
++        col_fingerprint), or None on a miss. The stored text is UNTRUSTED
++        state-DB content: every caller must rehydrate it through
++        parse_schema_map with the live preview keys (the carried R-1
++        binding) before use. This lookup performs no validation by design
++        — the one strict choke point is parse_schema_map itself, and no
++        third parsing-helper layer may sit between the cache and it.
++        """
++        row = self.conn.execute(
++            "SELECT schema_json FROM schema_map_cache"
++            " WHERE category=? AND dataset_id=? AND col_fingerprint=?",
++            (category, dataset_id, col_fingerprint),
++        ).fetchone()
++        return row[0] if row else None
++
++    def store_schema_map(
++        self, category: str, dataset_id: str, col_fingerprint: str, schema_map: Dict[str, Any]
++    ) -> None:
++        """
++        Upserts one validated schema map — the parse_schema_map output,
++        canonical and all-literal by construction (R-1), hence directly
++        JSON-serializable — under (category, dataset_id, col_fingerprint).
++        Both verdicts are stored (see the table comment in __init__);
++        maps that never validated (the SCHEMA_INVALID / GEMMA_ERROR paths
++        in harvest_category) are never stored, so a flaky endpoint or an
++        unusable reply retries naturally on the next eligible attempt.
++        Upsert preserves created_at (first-capture provenance) and bumps
++        updated_at; a poisoned row is healed by exactly this overwrite
++        when the LLM refresh path stores its fresh validated map.
++        """
++        now = datetime.now(timezone.utc).isoformat()
++        self.conn.execute(
++            """
++            INSERT INTO schema_map_cache
++                (category, dataset_id, col_fingerprint, schema_json, created_at, updated_at)
++            VALUES (?, ?, ?, ?, ?, ?)
++            ON CONFLICT(category, dataset_id, col_fingerprint) DO UPDATE SET
++                schema_json=excluded.schema_json,
++                updated_at=excluded.updated_at
++            """,
++            (category, dataset_id, col_fingerprint, json.dumps(schema_map), now, now),
++        )
++        self.conn.commit()
++
+     def dataset_row(self, dataset_id: str, category: str) -> Optional[Dict[str, Any]]:
+         """The harvested_datasets row for (dataset_id, category), or None."""
+         cur = self.conn.execute(
+@@ -1019,6 +1129,29 @@ def ask_gemma_schema_map(
+             raise SchemaMapError(f"schema map invalid after repair attempt: {exc2}") from exc2
+ 
+ 
++def _column_fingerprint(columns: Iterable[str]) -> str:
++    """
++    R-13 (Opt-1): the schema-map cache key fragment for a dataset's preview
++    columns — the sorted column-name union serialized as a canonical JSON
++    array (the Opt-1 "tuple(sorted(preview_columns))" key, in a form a
++    SQLite TEXT column can hold).
++
++    Encoding choice, documented for the auditor: a JSON array is
++    order-stable (sorted input — column order in the source rows never
++    changes the key) and delimiter-collision-free (a naive ",".join would
++    key the distinct column sets {"a,b", "c"} and {"a", "b,c"} identically
++    as "a,b,c"; the array form cannot collide because JSON string
++    quoting is unambiguous). It is deliberately NOT derived
++    from the upstream dataset revision: the cache's whole point is that
++    an upstream (sha, last_modified) change with UNCHANGED column names
++    reuses the cached verdict — the sha-driven machinery (R-5
++    eligibility, R-2 staging purge, record-level sha stamps) and the R-3
++    harvest-site re-validation stay authoritative for everything the
++    column names do not determine.
++    """
++    return json.dumps(sorted(columns))
++
++
+ def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[str, str]]:
+     """
+     Extracts standalone TOP-LEVEL Python functions as (header, full_code)
+@@ -2912,6 +3045,20 @@ def harvest_category(
+         # category's candidate set may be short because the Hub refused
+         # some rank sources this run. The count is len(list).
+         "discovery_errors": [],
++        # R-13 (Opt-1): schema-map cache counters (bounded scalars — the
++        # brief's counter surface; the summary rides
++        # manifest["categories"] verbatim, so the manifest is the
++        # "second run, unchanged columns -> 0 LLM calls" evidence without
++        # a manifest-structure change). hits = verdicts rehydrated from
++        # the cache through the strict choke point; misses = verdicts
++        # bought from the LLM this run (row absent OR poisoned — a cache
++        # row that fails re-validation counts as a miss and is overwritten
++        # by the fresh validated map). Datasets that never reach the
++        # verdict block (skipped, LICENSE_BLOCKED, EMPTY_DATASET,
++        # LOAD_ERROR) count in neither, so hits+misses is exactly the
++        # datasets that consulted the schema verdict this run.
++        "schema_cache_hits": 0,
++        "schema_cache_misses": 0,
+     }
+ 
+     # R-12 (M-3): capture per-rank-source discovery failures instead of
+@@ -3072,32 +3219,81 @@ def harvest_category(
+             )
+             continue
+ 
+-        try:
+-            schema_map = ask_gemma_schema_map(
+-                dataset_id=ds_id,
+-                category=category,
+-                modality=cat_cfg["modality"],
+-                sample_rows=preview_rows,
+-                model=llm_cfg["model"],
+-                base_url=llm_cfg["base_url"],
+-                api_key=llm_cfg["api_key"],
+-            )
+-        except SchemaMapError as exc:
+-            _record(
+-                "SCHEMA_INVALID",
+-                schema_map={**license_note, "reason": str(exc)[:500]},
+-                license=license_value,
+-            )
+-            continue
+-        except Exception as exc:
+-            # R-5/M-6: short code in status; bounded detail in schema_json
+-            # (the pre-R-5 form embedded str(exc) into the status column).
+-            _record(
+-                "GEMMA_ERROR",
+-                schema_map={**license_note, "error_detail": str(exc)[:500]},
+-                license=license_value,
+-            )
+-            continue
++        # R-13 (Opt-1): the preview-column union — ONE computation shared
++        # by the cache key below and the R-3 harvest-site re-validation
++        # further down (the same expression previously lived there, and
++        # ask_gemma_schema_map derives its own identical union from
++        # sample_rows[:3] == preview_rows: the preview pull is capped at
++        # 3 rows).
++        preview_keys = {key for row in preview_rows for key in row}
++        col_fingerprint = _column_fingerprint(preview_keys)
++
++        # R-13 (Opt-1): cache lookup BEFORE the blocking LLM call. The
++        # [carried R-12, BINDING] pipeline shape is untouched: the preview
++        # stream is already closed/discarded above, and the verdict below
++        # — cache hit OR LLM — is followed by the same FRESH bulk open; a
++        # hit never reuses the preview iterator (the fast lookup makes
++        # that tempting, but it would fork the row model and silently
++        # make rows_scanned/scan_cap/truncation cache-dependent).
++        schema_map = None
++        cache_hit = False
++        cached_raw = state_db.lookup_schema_map(category, ds_id, col_fingerprint)
++        if cached_raw is not None:
++            try:
++                # [carried R-1, BINDING] rehydrate through the ONE strict
++                # choke point with the LIVE preview keys — the stored
++                # bytes are untrusted state-DB content, so fence
++                # stripping, JSON parsing, literal-bool coercion, and
++                # column-existence validation all re-run. A poisoned or
++                # torn row (hallucinated column, non-coercible boolean,
++                # broken JSON) raises SchemaMapError here, falls through
++                # to the LLM path as a MISS, and the fresh validated map
++                # overwrites the poisoned row below. A cached REJECTED
++                # map rehydrates to the identical canonical rejection
++                # and records REJECTED_BY_GEMMA exactly as the LLM path
++                # would — without an LLM call.
++                schema_map = parse_schema_map(cached_raw, preview_keys)
++                cache_hit = True
++            except SchemaMapError:
++                schema_map = None
++        if cache_hit:
++            summary["schema_cache_hits"] += 1
++        else:
++            summary["schema_cache_misses"] += 1
++            try:
++                schema_map = ask_gemma_schema_map(
++                    dataset_id=ds_id,
++                    category=category,
++                    modality=cat_cfg["modality"],
++                    sample_rows=preview_rows,
++                    model=llm_cfg["model"],
++                    base_url=llm_cfg["base_url"],
++                    api_key=llm_cfg["api_key"],
++                )
++            except SchemaMapError as exc:
++                _record(
++                    "SCHEMA_INVALID",
++                    schema_map={**license_note, "reason": str(exc)[:500]},
++                    license=license_value,
++                )
++                continue
++            except Exception as exc:
++                # R-5/M-6: short code in status; bounded detail in schema_json
++                # (the pre-R-5 form embedded str(exc) into the status column).
++                _record(
++                    "GEMMA_ERROR",
++                    schema_map={**license_note, "error_detail": str(exc)[:500]},
++                    license=license_value,
++                )
++                continue
++            # R-13 (Opt-1): cache WRITE — the post-validation canonical
++            # map only (parse_schema_map output, all-literal by
++            # construction, hence JSON-serializable). Both verdicts are
++            # stored (see the schema_map_cache table comment); the
++            # SCHEMA_INVALID / GEMMA_ERROR paths `continue`d above, so an
++            # unusable reply or a flaky endpoint caches nothing and
++            # retries naturally on the next eligible attempt.
++            state_db.store_schema_map(category, ds_id, col_fingerprint, schema_map)
+ 
+         if schema_map.get("accept") is not True:
+             _record(
+@@ -3110,11 +3306,12 @@ def harvest_category(
+ 
+         # R-3 (C-3): re-validate the schema map against the preview-row key
+         # union BEFORE consuming rows, regardless of the map's provenance
+-        # (parse_schema_map output or an injected/monkeypatched return). An
+-        # accept=true map whose target_col is absent from the rows would
+-        # make every normalize_row call yield nothing.
++        # (LLM reply, R-13 cache rehydration, or an injected/monkeypatched
++        # return). An accept=true map whose target_col is absent from the
++        # rows would make every normalize_row call yield nothing.
++        # preview_keys was hoisted above the verdict block (R-13): the
++        # same union, one computation, now shared with the cache key.
+         target_col = schema_map.get("target_col")
+-        preview_keys = {key for row in preview_rows for key in row}
+         if not isinstance(target_col, str) or target_col not in preview_keys:
+             reason = (
+                 f"target_col {repr(target_col)[:120]} not present in dataset rows "

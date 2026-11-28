@@ -763,7 +763,13 @@ def test_migration_v3_to_v4_adds_license_column(tmp_path):
     db_path = str(tmp_path / "v3.db")
     _seed_v3_db(db_path)
 
-    assert gh.SCHEMA_VERSION == 4
+    # R-13 mandated adaptation (Item-D precedent — same class as R-5's
+    # own `>= 3` floor pin above): the R-13 schema_map_cache table raised
+    # the live schema floor to 5, so a point-in-time `== 4` literal would
+    # contradict the new mandate. This test pins the v3 -> v4 STEP (the
+    # license column lands, the version-gated migration fires); the
+    # floor claim is therefore `>= 4`.
+    assert gh.SCHEMA_VERSION >= 4
     db = HarvesterStateDB(db_path)
     columns = [row[1] for row in db.conn.execute("PRAGMA table_info(harvested_datasets)")]
     assert "license" in columns

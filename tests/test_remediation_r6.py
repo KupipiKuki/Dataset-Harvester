@@ -512,7 +512,22 @@ def test_revise_leaves_pre_row_loop_verdicts_untouched(tmp_path, monkeypatch):
     physically — overwriting an LLM rejection would fight the gate."""
     cfg_path = _harvest_run(monkeypatch, tmp_path, "rej", _stale_mix_items(), _stale_mix_streams())
     reject_map = {**QA_MAP, "accept": False, "reason": "not relevant"}
-    _patch_harvest(monkeypatch, _stale_mix_items(), _stale_mix_streams(), reject_map)
+    # R-13 mandated adaptation (Item-D class, minimal + intent-preserving):
+    # a same-(category, dataset, columns) re-attempt now hits the R-13
+    # schema-map cache, so the patched reject LLM would never be consulted
+    # for run 1's cached ACCEPT map (that stickiness is R-13's feature).
+    # Run 2 therefore presents a CHANGED preview column set — a genuine
+    # cache MISS — so the reject verdict is still bought from the (patched)
+    # LLM through the real gate, exactly as pre-R-13. The pin is the
+    # pre-row-loop verdict's retention through --revise, not the
+    # re-attempt mechanics.
+    rej_streams = {
+        "org/stale-mix": [
+            {**row, "extra_col": "changed column set -> schema-cache miss"}
+            for row in _stale_mix_streams()["org/stale-mix"]
+        ]
+    }
+    _patch_harvest(monkeypatch, _stale_mix_items(), rej_streams, reject_map)
     assert gh.run(["--config", cfg_path]) == 0  # same version, re-eligible row loop
     row = _db_row(cfg_path, "org/stale-mix")
     assert row["status"] == "REJECTED_BY_GEMMA"
