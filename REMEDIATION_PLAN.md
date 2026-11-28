@@ -7,7 +7,7 @@ This is the **tactical execution plan** for the remaining backlog. Companion doc
 |---|---|
 | `AUDIT_REPORT.md` §3/§5/§6 | Backlog of record: findings, optimizations, task rows + acceptance criteria |
 | `qa_qc/cycle_log.md` | Ledger of record: per-task entries, verdicts, rulings, ALL carried-forward suggestions (this plan folds them into per-task briefs) |
-| `.opencode/skills/remediation-cycle/SKILL.md` | Canonical cycle protocol (spawn templates, iteration caps, bookkeeping, safety rails) |
+| `handoffs/README.md` | Canonical cycle protocol (external-model handoffs: templates, iteration caps, bookkeeping, safety rails). The former in-harness skill is archived at `archive/2026-11-28_remediation-cycle-rig/`. |
 | `qa_qc/reports/` | QAQC evidence (verify/collision/edge scripts are reusable regression harnesses) |
 
 **How to use:** each coder spawn for task R-n should quote the task row from `AUDIT_REPORT.md` §6 verbatim AND the corresponding brief below (§3). The briefs are binding addenda: items marked **[carried]** come from auditor rulings in the cycle log and are acceptance-level for the task.
@@ -164,12 +164,12 @@ Append an addendum to `AUDIT_REPORT.md` recording **[carried R-2/R-4 auditor]**:
 
 ---
 
-## 4. Cycle protocol (canonical: `.opencode/skills/remediation-cycle/SKILL.md`)
+## 4. Cycle protocol (canonical: `handoffs/README.md`; former skill archived)
 
-- Roster: coder = `glm-5.3#high` · qaqc = `deepseek-v4.1-flash-1017#high` · auditor = `deepseek-v4-pro-0813#max` · orchestrator inherits session model. Swap = one-line frontmatter edit in `.opencode/agents/*.md`.
+- **Transport (2026-11-28):** the in-harness coder→QAQC→auditor subagent rig was archived (`archive/2026-11-28_remediation-cycle-rig/`) and replaced by portable instruction handoffs. The rules below did not change; only the transport did. Issue a handoff from `handoffs/templates/`, record it as `handoffs/R-n_<role>_handoff.md`, and re-run the battery locally on every return.
+- Roster: coder = external model A · qaqc = external model B (different family) · auditor = external model C (third family preferred) · orchestrator = in-harness agent or human. Model changes are workflow config, committed separately from task work.
 - Per task: coder → qaqc → auditor, serial, max 3 iterations; QAQC FAIL or auditor REJECT consumes one; exhaustion → BLOCKED entry + user escalation.
-- Session continuity: iteration ≥2 resumes the SAME coder/qaqc/auditor sessionID (context retention; proven in P0 band).
-- Every spawn prompt is self-contained: task row verbatim + acceptance criteria verbatim + this plan's brief for the task + state (HEAD, dirty-tree protocol) + probe mapping + prior-iteration feedback verbatim.
+- Handoffs are self-contained and immutable: task row verbatim + acceptance criteria verbatim + this plan's brief for the task + state (HEAD, dirty-tree protocol) + probe mapping + prior-iteration feedback verbatim. Iteration ≥2 must quote prior FAIL/REJECT items verbatim and name evidence paths (there is no resumed session to carry context).
 - QAQC battery (standing): pytest full suite · pyflakes (module+tests+qa_qc) · probe run (per-probe lines, never exit code) · byte-identity of untouched suites/probes · **EOL audit (R-10/R-11 harness record: coder-agent writes can silently flip LF repo files to CRLF on Windows — for every modified text file: CR count 0, `git diff --numstat` semantic-scale, `git hash-object` == LF-normalized blob hash; QAQC's own artifact scripts must write UTF-8/LF)** · scope = expected files only · firsthand adversarial scripts in `qa_qc/reports/` · falsification (new tests must fail against pre-fix commit — worktree method, never `git stash` on a dirty tree) · deviation ratification protocol (Item-D / E-1-E-2 precedents: minimal, intent-preserving, mandated-by-handoff, verified against both modules where applicable) · **truthfulness sweep is TASK-SCOPED, not iteration-scoped (R-11 lesson: every claim in the task's diff — including regions written in earlier iterations — must be re-audited when the facts they describe change; G-class flags that contradict shipped config are material, not soft)**.
 - Bookkeeping per approval: commit `R-n: <title> [<findings>] [audited(, N iterations)]` → cycle-log entry (iterations, files, probes retired, evidence paths, rulings, carried suggestions) → ✅ DONE prefix on the §6 row. Orchestrator never edits source/tests/probes.
 - Safety rails: one coder at a time; no test-weakening; dependency additions need auditor approval (R-6/libcst is the known upcoming case); output-layout migrations check for live `harvested_datasets/` data first (currently none).

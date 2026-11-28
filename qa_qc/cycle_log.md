@@ -1,6 +1,6 @@
 # Remediation Cycle Log
 
-Status ledger for the coder→qaqc→auditor cycle (protocol: `.opencode/skills/remediation-cycle/SKILL.md`).
+Status ledger for the coder→qaqc→auditor cycle (protocol: `handoffs/README.md`; the former in-harness skill is archived at `archive/2026-11-28_remediation-cycle-rig/`).
 Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 
 <!-- Entries appended by the remediation lead. Format defined in the skill, Step 4. -->
@@ -214,3 +214,14 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
   - R-16 (BINDING, testable): suite-wide autouse seam snapshot in tests/conftest.py for BOTH RUN_PARALLEL_SETTINGS AND FRESHNESS_STRATEGIES + PERMANENT cross-file witness (direct caller after run(--workers 4) still sees workers==1) — closes r12/r13 dirty-table leak + NEW-F5/F6.
   - R-16 (docs/tidy): r14:182-184 measured-truth reword; hasattr-guard deletion (falsification baseline now post-R-14); fetch_top_datasets workers validation or silent-serial-degrade documentation; shared-HfApi concurrency disclosure or per-thread client option; repo-wide "no order-insensitive DB comparison" grep-acceptance pin; --help pass incl. per-call-timeout phrase; sentinel conversion + version bump + all prior named items unchanged.
   - A-1: R-14 ratification list (guard shim, timeout scope, phase-grouped order + physical pin, HfApi assumption, SIM methodology + live re-measure pending, lockfile/M3d rulings, latent-bug removal).
+
+## HARNESS RECORD — 2026-11-28 — cycle transport migrated to external-model handoffs
+- what changed: the in-harness OpenCode rig (agents `coder`/`qaqc`/`auditor`/`remediation-lead`, command `/remediate`, skill `remediation-cycle`) was moved verbatim to `archive/2026-11-28_remediation-cycle-rig/` with a restore README; `.opencode/` now holds no agents, commands, or skills.
+- why: model availability/tiering inside the harness, the need for genuinely independent model families, context isolation between iterations, tool/permission constraints, and cost/latency of orchestration.
+- replacement: `handoffs/README.md` — portable instruction handoffs. Same rules, new transport: one task in flight; max 3 iterations; orchestrator never edits source/tests/probes; no test-weakening; dependency additions need auditor approval; falsification via `git worktree`; EOL discipline; evidence under `qa_qc/reports/`; ledger here.
+- handoff anatomy (binding): header (task, iteration, HEAD, tree state) · objective (task row + acceptance criteria verbatim) · binding context (plan brief + carried items) · current state (expected files, open items, probe mapping) · mandatory battery · firsthand requirements · output contract (report path + verdict line).
+- issued handoffs are immutable; iteration >= 2 must quote prior FAIL/REJECT items verbatim and name evidence paths (no resumed session carries context any more).
+- mode B (chat-only executor): patch + commands + explicit `ASSERTED (not executed)` list; the orchestrator applies, runs, and records; its local run is authoritative.
+- orchestrator duty on every return (unchanged in substance): scope check, local battery re-run, falsification spot-check, claim audit — then commit / log / mark §6 DONE.
+- protocol references updated in `PROJECT_STATE_HANDOFF.md` §6/§9/§10/§11, `REMEDIATION_PLAN.md` header table + §4, and this header line.
+- no task work was included in the migration; R-16 remains ungated in the working tree and is handed to `handoffs/R-16_qaqc_handoff.md`.
