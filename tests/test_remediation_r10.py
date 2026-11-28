@@ -7,8 +7,11 @@ Covers AUDIT_REPORT finding M-1 (probes P2a/P2b) and the R-10 brief:
 - ast.AsyncFunctionDef is harvested identically to ast.FunctionDef,
   including await / async-with bodies (probe P2b).
 - Documented header decision: the header is the def line through the
-  docstring and EXCLUDES decorator lines (header stays a strict prefix
-  of full_code; undecorated functions are byte-identical to pre-R-10).
+  docstring and EXCLUDES decorator lines (the DECORATORS + HEADER stay
+  a strict prefix of full_code; undecorated functions are byte-identical
+  to pre-R-10 on LF/CRLF sources — the RC2 row-split corrections
+  excepted: sources carrying \f/\v/\x1c-class page terminators now slice
+  per the tokenizer instead of splitlines' over-split).
 - Window bounds (4 <= span <= max_lines) count decorator lines, matching
   full_code semantics: 2 decorator lines + 39 def lines = 41 excluded;
   the 40-line boundary is included.
@@ -129,8 +132,9 @@ def test_stacked_decorators_in_full_code_in_source_order():
 
 def test_decorated_header_excludes_decorators_but_stays_prefix():
     """Documented header decision (flagged for audit): header = def line
-    through docstring; decorators live in full_code only. The header must
-    remain a strict prefix of full_code so the NCM pair stays coherent."""
+    through docstring; decorators live in full_code only. The DECORATORS
+    + HEADER stay a strict prefix of full_code so the NCM pair stays
+    coherent."""
     src = (
         "@deco(a=1)\n"
         "def f(x: int) -> int:\n"
@@ -464,12 +468,16 @@ def test_slice_results_type_is_list_of_pairs() -> None:
     assert all(isinstance(t, tuple) and len(t) == 2 for t in sliced)
 
 
-# -------------------------------- iter-2 (auditor RC2): split("\n") rows
+# --------------------- auditor RC2 + QAQC F1: tokenizer-exact rows
 #
 # str.splitlines() breaks lines on \f / \v / \x1c… terminators the Python
 # tokenizer does NOT treat as line breaks, desynchronizing the row list
-# from ast linenos (silent record loss). The slicer now splits on "\n"
-# only and rstrips "\r" per line — mirroring _apply_token_edits' rule.
+# from ast linenos (silent record loss, auditor RC2). The SHIPPED row
+# model is re.split(r"\r\n|\r|\n") — the C tokenizer behind ast.parse
+# exactly: \f never splits (the ff fix), bare \r splits (the F1
+# regression fixed), and \r\n is consumed as ONE terminator. (The
+# interim iter-2 split("\n") + rstrip("\r") variant was REJECTED by
+# QAQC F1 — it under-split bare-\r sources — and must not return.)
 
 
 def test_form_feed_page_break_between_functions_yields_both_slices():

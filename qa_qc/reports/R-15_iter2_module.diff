@@ -1,0 +1,41 @@
+﻿diff --git a/gemma_dataset_harvester.py b/gemma_dataset_harvester.py
+index 46e8567..1fb3385 100644
+--- a/gemma_dataset_harvester.py
++++ b/gemma_dataset_harvester.py
+@@ -98,7 +98,10 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
+   configs only. (ii) The SHIPPED categories.yaml sets `seq_len: 256`
+   on all seven categories -> effective budget 1024, so targets of
+   1025-1200 chars (and header+target above 1024 * 1.5 = 1536,
+-  normalize_row's secondary threshold) that the old 1200 budget kept
++  normalize_row's secondary threshold ΓÇö the GENERIC paired-Q&A path;
++  the python raw-code path budgets each SLICED function's full_code
++  against max_chars alone, no secondary threshold) that the old
++  1200 budget kept
+   are now DROPPED ΓÇö a deliberate corpus-shape tightening to the
+   256-token training length, not a compatibility no-op. (iii)
+   Per-category values between the documented floor (seq_len 50 ->
+@@ -1222,7 +1225,10 @@ def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[
+       is lost from the corpus. The decorators + header therefore remain
+       a strict prefix of full_code; the header itself anchors at the
+       `def` line and excludes decorator lines by the documented decision,
+-      and undecorated functions are byte-identical to pre-R-10 behavior.
++      and undecorated functions are byte-identical to pre-R-10 behavior
++      on sources free of \\f/\\v/\\x1c-class page terminators (the RC2
++      row-split correction: those are not line breaks to the tokenizer,
++      which pre-R-10's splitlines over-split).
+     - ASYNC: ast.AsyncFunctionDef is handled identically to
+       ast.FunctionDef (await / async-with bodies slice the same way).
+     - WINDOW BOUNDS: the 4 <= span <= max_lines line window counts
+@@ -1331,8 +1337,10 @@ def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[
+ #   the SHIPPED categories.yaml sets seq_len: 256 on all seven
+ #   categories, so every category's effective budget is 1024, and
+ #   targets of 1025-1200 chars (or header+target above
+-#   1024 * 1.5 = 1536, normalize_row's secondary threshold) that the
+-#   old 1200 budget kept are now DROPPED ΓÇö a deliberate corpus-shape
++#   1024 * 1.5 = 1536, normalize_row's secondary threshold ΓÇö the
++#   generic path; the python raw-code path budgets the sliced
++#   full_code, no secondary threshold) that the old 1200 budget kept
++#   are now DROPPED ΓÇö a deliberate corpus-shape
+ #   tightening to the 256-token training length, not a compatibility
+ #   no-op. (Keyless parity is also why seq_len/verifier are
+ #   optional-with-defaults rather than required ΓÇö see

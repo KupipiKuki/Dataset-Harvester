@@ -9,9 +9,11 @@ plan §3 R-9 brief, including the two carried R-8 audit bullets:
 - Unknown --category fails BEFORE any state-DB/network work (spies prove
   neither HfApi() nor HarvesterStateDB(...) runs; no DB file is created).
 - Config schema validation (validate_config): required keys with types,
-  every error naming the exact key path; dead keys seq_len/verifier
-  tolerated (R-11 owns them); an explicitly-EMPTY license_allowlist is
-  rejected loudly while a MISSING one stays permissively defaulted.
+  every error naming the exact key path; seq_len/verifier optional
+  with defaults — WIRED and strictly checked since R-11, whose suite
+  owns the full-schema unknown-key rejection; an explicitly-EMPTY
+  license_allowlist is rejected loudly while a MISSING one stays
+  permissively defaulted.
 - Per-category try/except: one failing category is recorded in the
   manifest ({"category", "error"}) and the run continues; run() returns a
   nonzero code for partial failure.

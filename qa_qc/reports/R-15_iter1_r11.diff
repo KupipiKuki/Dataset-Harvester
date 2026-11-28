@@ -1,0 +1,260 @@
+﻿diff --git a/tests/test_remediation_r11.py b/tests/test_remediation_r11.py
+index dfd53c8..4dad1e8 100644
+--- a/tests/test_remediation_r11.py
++++ b/tests/test_remediation_r11.py
+@@ -28,11 +28,12 @@ brief's acceptance criteria:
+   defaults exactly; config wins when present, module constants are the
+   documented default source.
+ - Full-schema validator enforcement: seq_len/verifier optional with
+-  documented defaults (pre-R-11 configs stay valid), wrong types and
+-  unknown keys are loud errors naming the exact key path and listing
+-  the allowed set, error messages are bounded, and the license
+-  policy/allowlist asymmetry is unified DEFAULT-BOTH (a missing
+-  license_missing_policy is valid; an invalid value still errors).
++  documented defaults (a config carrying neither key stays valid),
++  wrong types and unknown keys are loud errors naming the exact key
++  path and listing the allowed set, error messages are bounded, and
++  the license policy/allowlist asymmetry is unified DEFAULT-BOTH (a
++  missing license_missing_policy is valid; an invalid value still
++  errors).
+ - The carried R-7 ruling, recorded by R-11: DEPRECATED_SYMBOLS is
+   still passed to the external auditor BY IDENTITY (the per-call
+   set() copy was explicitly rejected) ΓÇö unchanged by the wiring.
+@@ -49,6 +50,7 @@ brief's acceptance criteria:
+ No network access; the `datasets` package is never imported.
+ """
+ 
++import ast
+ import inspect
+ import json
+ import sys
+@@ -204,7 +206,10 @@ def test_derive_max_chars_matrix(seq_len, expected):
+ def test_derivation_constants_and_backward_compat_identity():
+     """The recorded formula: chars = seq_len * 4 clamped to [200, 8000];
+     DEFAULT_SEQ_LEN reproduces the pre-R-11 hardcoded 1200 EXACTLY, so
+-    configs without seq_len harvest byte-identically."""
++    KEYLESS configs keep the pre-R-11 record-generation budget (the
++    seq_len axis only ΓÇö freshness/verifier dispatch is a separate
++    axis, and the shipped yaml's seq_len: 256 -> 1024 budget is the
++    disclosed tightening pinned by the disclosure tests below)."""
+     assert gh.CHARS_PER_SEQ_TOKEN == 4
+     assert gh.MAX_CHARS_FLOOR == 200
+     assert gh.MAX_CHARS_CAP == 8000
+@@ -309,8 +314,13 @@ def test_shipped_seq_len_disclosure_budget_is_1024_for_every_category():
+     the numbers 256 -> 1024 and 300 -> 1200 are load-bearing operator
+     facts, not incidental test fixtures."""
+     for cat, entry in _shipped_cfg()["categories"].items():
+-        assert gh.derive_max_chars(entry["seq_len"]) == 1024, (
+-            f"category {cat!r}: shipped seq_len {entry['seq_len']!r} no "
++        # R-15 (carried R-11 doc+pin pass): entry.get + an explicit
++        # message ΓÇö a shipped category that ever DROPS its seq_len must
++        # fail with this assertion's disclosure-revisit instruction,
++        # not a bare KeyError from entry["seq_len"].
++        seq_len = entry.get("seq_len")
++        assert seq_len is not None and gh.derive_max_chars(seq_len) == 1024, (
++            f"category {cat!r}: shipped seq_len {seq_len!r} no "
+             "longer derives the disclosed 1024-char budget ΓÇö revisit the "
+             "R-11 operator disclosure (module docstring, derive_max_chars "
+             "block comment, validate_config docstring)"
+@@ -366,6 +376,28 @@ def test_shipped_budget_boundary_through_normalize_row():
+     ) == 1
+ 
+ 
++def test_module_disclosure_prose_names_the_operator_impact_numbers():
++    """R-15 doc pass (carried R-11 audit): the module's operator-impact
++    DISCLOSURE must keep naming the load-bearing numbers ΓÇö 1024 (the
++    shipped budget), 1200 (the keyless parity budget), 1536 (the 1.5
++    secondary threshold), and the shipped seq_len: 256 ΓÇö in the module
++    docstring itself. Prose drift now goes red independently of the
++    numeric pins above: a rewrite that deletes the disclosure while
++    leaving the constants would otherwise pin a contract nobody
++    states. The final assert also pins the R-15 J1 scoping clause
++    (the 1536 threshold is disclosed as the GENERIC path's; the python
++    raw-code path budgets the sliced full_code)."""
++    doc = gh.__doc__
++    for anchor in ("1024", "1200", "1536", "seq_len: 256"):
++        assert anchor in doc, (
++            f"module docstring no longer discloses {anchor!r} ΓÇö the R-11"
++            " operator disclosure was load-bearing prose, not commentary;"
++            " restore it (or re-disclose the new numbers) together with"
++            " any budget change"
++        )
++    assert "raw-code path budgets" in doc  # the J1 scoping clause
++
++
+ # ========================================= verifier -> strategy dispatch
+ 
+ 
+@@ -822,6 +854,8 @@ def test_non_string_harvester_key_is_a_config_error_not_a_crash(tmp_path, key):
+     msg = str(excinfo.value)
+     assert f"unknown 'harvester' key(s): {key!r}" in msg
+     assert "top_k" in msg  # the allowed set is still named
++    # A2 (R-15): the full "(allowed: ...)" set is asserted verbatim.
++    assert f"(allowed: {', '.join(sorted(gh.CONFIG_HARVESTER_KEYS))})" in msg
+ 
+ 
+ @pytest.mark.parametrize("key", _NON_STRING_KEYS)
+@@ -831,6 +865,11 @@ def test_non_string_local_llm_key_is_a_config_error_not_a_crash(tmp_path, key):
+     with pytest.raises(gh.ConfigError) as excinfo:
+         gh.validate_config({"harvester": base, "categories": _cats()})
+     assert f"unknown 'harvester.local_llm' key(s): {key!r}" in str(excinfo.value)
++    # A2 (R-15): the full "(allowed: ...)" set is asserted verbatim.
++    assert (
++        f"(allowed: {', '.join(sorted(gh.CONFIG_LOCAL_LLM_KEYS))})"
++        in str(excinfo.value)
++    )
+ 
+ 
+ @pytest.mark.parametrize("key", _NON_STRING_KEYS)
+@@ -839,6 +878,11 @@ def test_non_string_category_key_is_a_config_error_not_a_crash(tmp_path, key):
+     with pytest.raises(gh.ConfigError) as excinfo:
+         gh.validate_config({"harvester": _base_cfg(tmp_path), "categories": cats})
+     assert f"unknown 'categories.python' key(s): {key!r}" in str(excinfo.value)
++    # A2 (R-15): the full "(allowed: ...)" set is asserted verbatim.
++    assert (
++        f"(allowed: {', '.join(sorted(gh.CONFIG_CATEGORY_KEYS))})"
++        in str(excinfo.value)
++    )
+ 
+ 
+ def test_run_with_a_non_string_key_raises_config_error_not_a_crash(tmp_path, monkeypatch):
+@@ -915,6 +959,100 @@ def test_shipped_categories_yaml_still_validates(tmp_path):
+ # ============================================ grep acceptance (permanent)
+ 
+ 
++# ---- R-15 (carried G3): the live-read half of the grep acceptance is
++# AST-based, not a raw substring scan. A registry key mentioned only in
++# a COMMENT or a DOCSTRING could satisfy the old `pattern in source`
++# check while the harvesting code never reads it ΓÇö exactly the silent
++# dead-key lie M-2 was. The scan below parses the module AST and counts
++# only constant-string KEY reads (container["key"] subscripts and
++# container.get("key") calls); reads made inside validate_config (or
++# its nested helpers) do NOT count ΓÇö the claim under test is that the
++# HARVEST/RUN code reads the key, not that the validator references it.
++
++def _live_key_reads_outside_validator(module_source: str) -> set:
++    """(container_name, key) pairs for constant-string KEY reads in the
++    parsed module AST, excluding every read made inside validate_config.
++    Comments and docstrings never enter the AST, so a mention there is
++    invisible to this scan by construction."""
++    tree = ast.parse(module_source)
++    reads: set = set()
++
++    class _Visitor(ast.NodeVisitor):
++        def __init__(self) -> None:
++            self._validator_depth = 0
++
++        @staticmethod
++        def _receiver(node: ast.AST) -> object:
++            if isinstance(node, ast.Name):
++                return node.id
++            if isinstance(node, ast.Attribute):
++                return node.attr
++            return None
++
++        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
++            if node.name == "validate_config":
++                self._validator_depth += 1
++            self.generic_visit(node)
++            if node.name == "validate_config":
++                self._validator_depth -= 1
++
++        visit_AsyncFunctionDef = visit_FunctionDef
++
++        def visit_Subscript(self, node: ast.Subscript) -> None:
++            if self._validator_depth == 0:
++                sl = node.slice
++                if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
++                    recv = self._receiver(node.value)
++                    if recv is not None:
++                        reads.add((recv, sl.value))
++            self.generic_visit(node)
++
++        def visit_Call(self, node: ast.Call) -> None:
++            if self._validator_depth == 0:
++                func = node.func
++                if (
++                    isinstance(func, ast.Attribute)
++                    and func.attr == "get"
++                    and node.args
++                    and isinstance(node.args[0], ast.Constant)
++                    and isinstance(node.args[0].value, str)
++                ):
++                    recv = self._receiver(func.value)
++                    if recv is not None:
++                        reads.add((recv, node.args[0].value))
++            self.generic_visit(node)
++
++    _Visitor().visit(tree)
++    return reads
++
++
++_LIVE_READS = _live_key_reads_outside_validator(_MODULE_SOURCE)
++
++
++def test_g3_ast_scan_ignores_comments_docstrings_and_validator_reads():
++    """Scan self-test (G3's replacement is discriminating): a key
++    mentioned only in a comment, only in a docstring, or only inside
++    validate_config does NOT count as a live read; a real subscript or
++    .get read outside the validator does."""
++    probe_src = (
++        "# cat_cfg['search_query'] appears in a comment only\n"
++        '"""docstring mentioning top_k and output_dir"""\n'
++        "def validate_config(cfg):\n"
++        "    return cfg['state_db']\n"
++        "def run(cfg):\n"
++        "    return cfg['top_k'], cfg.get('output_dir')\n"
++    )
++    reads = _live_key_reads_outside_validator(probe_src)
++    assert ("cfg", "top_k") in reads            # subscript read: live
++    assert ("cfg", "output_dir") in reads        # .get read: live
++    assert ("cfg", "search_query") not in reads   # comment-only mention
++    assert ("cfg", "state_db") not in reads      # validate_config-only read
++    # sanity: every excluded anchor IS present in the raw text, so the
++    # exclusions come from the AST context, not from missing mentions.
++    for anchor in ("search_query", "state_db"):
++        assert f"'{anchor}'" in probe_src
++
++
+ def test_shipped_yaml_every_key_is_read_by_code():
+     """The task's acceptance criterion as a permanent pin: every key in
+     the shipped categories.yaml is a key the code reads (walked against
+@@ -952,30 +1090,30 @@ def test_shipped_yaml_uses_every_registry_key():
+ 
+ @pytest.mark.parametrize("key", _registry_keys("CONFIG_CATEGORY_KEYS"))
+ def test_each_category_key_has_a_live_read_in_code(key):
+-    """The grep half: the READ exists in the module source ΓÇö a registry
+-    entry without a read would be the same lie M-2 was."""
++    """The grep half, G3-hardened (R-15): the READ exists as a real
++    constant-key subscript/.get OUTSIDE validate_config in the parsed
++    module AST ΓÇö a comment or docstring mention cannot satisfy it, and
++    a key only the validator references does not count."""
+     assert isinstance(key, str), "R-11 registry CONFIG_CATEGORY_KEYS missing"
+-    patterns = (f'cat_cfg["{key}"]', f'cat_cfg.get("{key}"')
+-    assert any(p in _MODULE_SOURCE for p in patterns), key
++    assert ("cat_cfg", key) in _LIVE_READS, key
+ 
+ 
+ @pytest.mark.parametrize("key", _registry_keys("CONFIG_HARVESTER_KEYS"))
+ def test_each_harvester_key_has_a_live_read_in_code(key):
+     assert isinstance(key, str), "R-11 registry CONFIG_HARVESTER_KEYS missing"
+-    patterns = (f'global_cfg["{key}"]', f'global_cfg.get("{key}"')
+-    assert any(p in _MODULE_SOURCE for p in patterns), key
++    assert ("global_cfg", key) in _LIVE_READS, key
+ 
+ 
+ @pytest.mark.parametrize("key", _registry_keys("CONFIG_LOCAL_LLM_KEYS"))
+ def test_each_local_llm_key_has_a_live_read_in_code(key):
+     assert isinstance(key, str), "R-11 registry CONFIG_LOCAL_LLM_KEYS missing"
+-    assert f'llm_cfg["{key}"]' in _MODULE_SOURCE
++    assert ("llm_cfg", key) in _LIVE_READS, key
+ 
+ 
+ @pytest.mark.parametrize("key", _registry_keys("CONFIG_TOP_LEVEL_KEYS"))
+ def test_each_top_level_key_has_a_live_read_in_code(key):
+     assert isinstance(key, str), "R-11 registry CONFIG_TOP_LEVEL_KEYS missing"
+-    assert f'cfg["{key}"]' in _MODULE_SOURCE
++    assert ("cfg", key) in _LIVE_READS, key
+ 
+ 
+ # ================================================ license reconciliation
