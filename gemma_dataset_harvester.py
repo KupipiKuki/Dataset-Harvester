@@ -118,6 +118,48 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   is unified DEFAULT-BOTH (missing -> module defaults, which the
   shipped yaml mirrors; present -> checked; explicitly-empty allowlist
   stays a hard error).
+- Parallel discovery & schema mapping (R-14, Opt-5): the per-candidate
+  work inside harvest_category is PHASED so the two blocking
+  per-dataset steps — the preview stream and, on a schema-cache miss,
+  the Gemma call — run concurrently on a bounded ThreadPoolExecutor
+  (--workers N; 1 = the exactly-serial inline baseline, the default).
+  The thread-safety contract is explicit: pool workers do preview
+  fetch + Gemma HTTP + parse_schema_map ONLY (no state-DB handle —
+  HarvesterStateDB.conn is check_same_thread=True; no
+  FRESHNESS_STRATEGIES read; no summary mutation; no print); the
+  COORDINATOR thread owns every DB call, every staging write/purge/
+  compaction, every counter, and every check_freshness call (the R-11
+  strategy table was wired once at run()-entry before any pool
+  started). Determinism is by construction, not by sorting after the
+  fact: discovery merges rank sources in fixed RANK_SOURCES order
+  regardless of completion order, every phase consumes results in
+  candidate order, row loops (and therefore content-claim attribution
+  and staging order) run in candidate order on the coordinator, and
+  compaction enumerates staging sorted (R-2/R-4). The cross-dataset
+  record_result call order is phase-grouped (all EMPTY_DATASET/LOAD_
+  ERROR recordings precede the first HARVESTED) — observably
+  equivalent: rows are keyed (dataset_id, category), attempt streaks
+  are per-dataset sequences, and the manifest reads rows ORDER BY
+  dataset_id. Per-category harvest/compaction stays SEQUENTIAL (the
+  L-8/R-6 ruling: concurrency there degenerates to wasted work — and
+  compaction already costs O(corpus)x2 per category per run, carried
+  R-2/R-12); revise_category is untouched and single-threaded. The
+  multi-PROCESS concurrent-run guard (two simultaneous run() instances
+  interleaving staging writes) is NOT introduced by threads within one
+  process and remains R-16's lockfile item. --timeout sets the
+  per-call HTTP timeout for every Gemma call (default 60, the
+  pre-R-14 hardcoded value) — applied as urlopen's
+  PER-SOCKET-OPERATION bound (the connect and each individual read),
+  NOT a call-level wall-clock deadline: a stalled endpoint (sends
+  nothing) errors at the bound, while an endpoint that keeps
+  trickling bytes within each bound can hold a single call open past
+  it, so no fixed multiple of the timeout covers one verdict (the
+  repair retry gets its own equal per-operation budget); a timed-out
+  call records a transient GEMMA_ERROR through the untouched R-5
+  backoff matrix. Both flags are CLI-only —
+  categories.yaml is untouched (adding keys there would break the
+  R-11 read-coverage contract) — and both are recorded in the harvest
+  manifest's run header.
 """
 
 import argparse
@@ -131,6 +173,7 @@ import re
 import sqlite3
 import tokenize
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -582,6 +625,68 @@ SCHEMA_VERSION = 5
 # gate, hardened run loop). Deliberately NOT a package version —
 # pyproject/pin packaging is R-16's charter.
 HARVESTER_VERSION = "0.9.0-r10"
+
+# ---------------------------------------------------------------------------
+# R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
+# DELIBERATELY outside categories.yaml (CLI-only surface): adding config
+# keys would break the R-11 read-coverage contract (every CONFIG_* registry
+# key must appear in the shipped yaml and vice versa, pinned by
+# tests/test_remediation_r11.py's grep-acceptance tests), so --workers /
+# --timeout ride on run()'s argparse instead — zero yaml surface, zero
+# registry churn.
+#
+# GEMMA_TIMEOUT_SECONDS: the per-call HTTP timeout for every Gemma
+# chat-completion call. Semantics, stated honestly: the value reaches
+# urlopen(timeout=...), i.e. the socket-level timeout, which bounds
+# EACH individual socket operation (the connect and every read), NOT
+# the call's total wall-clock. A stalled endpoint (nothing sent for
+# the whole budget) raises TimeoutError at the bound — the pre-R-14
+# behaviour this knob preserves (it was previously a hardcoded literal
+# 60 at the urlopen site; hoisting it to a named default is
+# behavior-identical and makes --timeout's default self-describing).
+# An endpoint that keeps trickling bytes (every chunk within the
+# budget) keeps ONE call open past the budget — the worst-case
+# wall-clock is budget x (number of socket operations the endpoint
+# takes), so NO fixed multiple of the timeout bounds a verdict. The
+# repair retry (ask_gemma_schema_map's second call) gets its own
+# EQUAL per-operation budget; no total deadline is imposed (that
+# would require future-level abandonment, deliberately not
+# implemented — see _run_jobs).
+GEMMA_TIMEOUT_SECONDS = 60.0
+
+# DEFAULT_HARVEST_WORKERS = 1: the shipped default is EXACTLY the serial
+# baseline. Parallelism is opt-in (--workers N). Rationale (documented
+# deviation from the task sketch's "default 4?" musing): the library
+# surface lets callers inject their own dataset_loader / HfApi doubles
+# and every existing consumer was written against single-threaded
+# execution; workers=1 executes every job INLINE on the coordinator
+# thread (no pool, no threads — see _run_jobs). STICKY INHERITANCE,
+# stated honestly (auditor R-14 iter-3 RC2): this constant only SEEDS
+# the RUN_PARALLEL_SETTINGS seam below; run() is the seam's sole writer
+# and rewrites it once per run()-entry, so a DIRECT caller of
+# harvest_category / fetch_top_datasets that omits workers/llm_timeout
+# inherits whatever the most recent run() in this process wrote there
+# (--workers 4 in that run means workers=4 here too, until the next
+# run()-entry) — pass the arguments explicitly to be independent of
+# run() history. A fresh process, or one where run() has never been
+# entered, resolves to this serial baseline. The >= 3x wall-clock
+# acceptance is demonstrated with --workers 4 through the real run()
+# machinery (tests/test_remediation_r14.py's simulation harness).
+DEFAULT_HARVEST_WORKERS = 1
+
+# RUN_PARALLEL_SETTINGS: the run()-wired, process-global seam that carries
+# the CLI-resolved settings into harvest_category/fetch_top_datasets
+# WITHOUT changing their call arity (run() must keep calling
+# harvest_category with its exact five-argument shape — r9's
+# manifest-incremental test monkeypatches a five-parameter double).
+# Same ownership pattern as the R-11 FRESHNESS_STRATEGIES seam: run() is
+# the ONLY writer, it writes once per run()-entry on the main thread
+# BEFORE any pool exists, and harvest_category captures the values into
+# locals at entry (workers never read this table mid-flight).
+RUN_PARALLEL_SETTINGS: Dict[str, Any] = {
+    "workers": DEFAULT_HARVEST_WORKERS,
+    "llm_timeout": GEMMA_TIMEOUT_SECONDS,
+}
 
 
 def _dataset_row_dict(row: Tuple[Any, ...]) -> Dict[str, Any]:
@@ -1111,7 +1216,33 @@ class HarvesterStateDB:
         self.conn.close()
 
 
-def _gemma_chat_completion(model: str, base_url: str, api_key: str, messages: List[Dict[str, str]]) -> str:
+def _gemma_chat_completion(
+    model: str,
+    base_url: str,
+    api_key: str,
+    messages: List[Dict[str, str]],
+    timeout: float = GEMMA_TIMEOUT_SECONDS,
+) -> str:
+    # R-14: `timeout` is the per-call HTTP budget (the task row's
+    # "per-call timeout"), applied as urlopen's socket timeout — a
+    # PER-OPERATION bound (the connect and each individual read), not
+    # a call-level wall-clock deadline. A hung or STALLED local Gemma
+    # endpoint (nothing sent for the whole budget) raises (TimeoutError,
+    # a socket-level subclass) instead of hanging the call silently; the
+    # caller classifies that as a transient GEMMA_ERROR and the R-5
+    # backoff matrix applies unchanged. Scope note, honest: an endpoint
+    # that keeps trickling bytes (every chunk within the budget) keeps
+    # the call open past the budget — each individual read succeeds, so
+    # the timeout never fires; the wall-clock cost is then budget x
+    # (number of socket operations the endpoint takes), the same
+    # exposure the pre-R-14 serial code had at this site. Also honest:
+    # the socket timeout covers connection and read; a pathological
+    # DNS-resolution stall is bounded by the OS resolver (not by
+    # Python's socket timeout) — the documented default endpoint is
+    # localhost, where DNS is not in the path. Discovery and preview
+    # streams keep their own transport semantics (hub / datasets stack)
+    # exactly as in the serial baseline — this knob governs the Gemma
+    # HTTP calls only.
     body = json.dumps(
         {
             "model": model,
@@ -1131,7 +1262,7 @@ def _gemma_chat_completion(model: str, base_url: str, api_key: str, messages: Li
         method="POST",
     )
 
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return data["choices"][0]["message"]["content"]
 
@@ -1144,6 +1275,7 @@ def ask_gemma_schema_map(
     model: str,
     base_url: str,
     api_key: str,
+    timeout: float = GEMMA_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     compact_samples = [{k: str(v)[:350] for k, v in row.items()} for row in sample_rows[:3]]
     user_msg = (
@@ -1154,7 +1286,9 @@ def ask_gemma_schema_map(
     preview_columns = sorted({key for row in sample_rows[:3] for key in row})
     system_msg = {"role": "system", "content": GEMMA_SCHEMA_PROMPT}
 
-    content = _gemma_chat_completion(model, base_url, api_key, [system_msg, {"role": "user", "content": user_msg}])
+    content = _gemma_chat_completion(
+        model, base_url, api_key, [system_msg, {"role": "user", "content": user_msg}], timeout=timeout
+    )
     try:
         return parse_schema_map(content, preview_columns)
     except SchemaMapError as exc:
@@ -1166,7 +1300,9 @@ def ask_gemma_schema_map(
             "using only column names that appear in the sample rows, boolean true/false values, "
             "and null for absent columns."
         )
-        repaired = _gemma_chat_completion(model, base_url, api_key, [system_msg, {"role": "user", "content": repair_msg}])
+        repaired = _gemma_chat_completion(
+            model, base_url, api_key, [system_msg, {"role": "user", "content": repair_msg}], timeout=timeout
+        )
         try:
             return parse_schema_map(repaired, preview_columns)
         except SchemaMapError as exc2:
@@ -3083,11 +3219,94 @@ def _describe_exception(
     return f"{type(exc).__name__}: {exc}"[:max_chars]
 
 
+def _run_jobs(jobs: List[Callable[[], Any]], workers: int) -> List[Any]:
+    """
+    R-14 (Opt-5): execute zero-argument callables — INLINE on the calling
+    (coordinator) thread when workers <= 1, else on a bounded
+    ThreadPoolExecutor. Results are returned in SUBMISSION order
+    regardless of completion order, so callers that consume results by
+    position stay deterministic under parallelism.
+
+    Every job must be a self-contained unit that cannot raise (job
+    builders convert their internal exceptions into result values).
+    Boundedness, stated honestly: the LLM jobs carry urlopen's
+    PER-SOCKET-OPERATION timeout (GEMMA_TIMEOUT_SECONDS / --timeout) —
+    every connect and every individual read is bounded by that value,
+    so a STALLED endpoint (sends nothing) errors at the bound instead
+    of hanging the call, exactly the pre-R-14 behaviour. That is NOT a
+    wall-clock deadline on the whole call: an endpoint that keeps
+    trickling bytes (each chunk within the bound) keeps one call — and
+    with it one future — open for up to timeout x (number of socket
+    operations the endpoint takes), unbounded by design against a
+    pathological trickle server; the preview jobs likewise inherit the
+    loader's transport semantics exactly as the serial baseline did.
+    Consequence for the join below: shutdown(wait=True) is NOT
+    guaranteed to return within any fixed multiple of the timeout, but
+    it cannot DEADLOCK — no worker ever waits on a lock or on another
+    worker, each is always inside a socket operation that either
+    completes, errors at its bound, or ends when the endpoint's
+    response ends, so each future completes as soon as its HTTP
+    transaction does and the join then returns; only an adversarial
+    never-ending trickle (an unbounded wait on progressing I/O, not a
+    deadlock — the same exposure the serial baseline had on this same
+    urlopen site) can stall it indefinitely. No future-level
+    abandonment / total deadline is used (deliberately: abandoning an
+    in-flight call would leave a worker thread running past the
+    harvest call — violating the pool-lifetime hygiene carried from
+    R-15 — while discarding work whose transport was still making
+    per-operation progress).
+
+    workers <= 1 deliberately executes inline with NO pool at all: the
+    resolved-to-1 path (what the seam holds before any run() rewrites
+    it, and run()'s CLI default) is the exactly-serial baseline —
+    identical thread behavior for every caller ON it and every test
+    double written against the pre-R-14 world, and no executor object
+    that could outlive a test's teardown. (A caller is on this path
+    because it RESOLVED to 1 — explicit argument or an untouched seam;
+    a direct caller that sticky-inherited a larger run() value is on
+    the pool path above, not here.)
+    """
+    if not jobs:
+        return []
+    if workers <= 1:
+        return [job() for job in jobs]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(job) for job in jobs]
+        return [future.result() for future in futures]
+
+
+def _fetch_rank_source(
+    api: Any, search_query: str, sort_key: str, limit: int
+) -> Tuple[Optional[List[Any]], Optional[BaseException]]:
+    """
+    R-14: ONE rank source's listing as a self-contained job — the unit
+    of parallel discovery. Pure with respect to shared state: touches
+    only its arguments, records nothing, mutates nothing (the caller owns
+    error capture AND the dedup merge, both in RANK_SOURCES order).
+
+    Semantics identical to the pre-R-14 inline loop body, including the
+    trending source's 0.x camelCase retry: when both the snake_case and
+    camelCase attempts fail, the PRIMARY (snake_case) attempt's exception
+    is the returned, diagnostic one (both attempts share one transport);
+    a camelCase success is a success with no error, exactly as before.
+    """
+    try:
+        return list(_list_datasets_enriched(api, search_query, sort_key, limit)), None
+    except Exception as exc:
+        if sort_key == "trending_score":
+            try:
+                return list(_list_datasets_enriched(api, search_query, "trendingScore", limit)), None
+            except Exception:
+                return None, exc
+        return None, exc
+
+
 def fetch_top_datasets(
     api: Any,
     search_query: str,
     top_k: int,
     errors_out: Optional[Dict[str, str]] = None,
+    workers: Optional[int] = None,
 ) -> List[Tuple[str, Any]]:
     """
     Fetches top_k datasets by downloads, likes, and trending_score in order,
@@ -3111,26 +3330,49 @@ def fetch_top_datasets(
     camelCase retry's failure is folded into the same entry: both
     attempts share one transport, so the PRIMARY (snake_case) attempt's
     exception is the recorded, diagnostic one.
+
+    R-14 (Opt-5): the three rank sources may run CONCURRENTLY — a
+    bounded pool when the resolved `workers` > 1, inline one-source-at-
+    a-time otherwise. Two determinism guarantees make the parallel path
+    byte-identical to the serial baseline:
+      - MERGE ORDER IS SOURCE ORDER, never completion order: per-source
+        results are collected by position and the dedup/gated merge
+        below walks RANK_SOURCES in its fixed priority order, so the
+        candidate list — and every downstream order-sensitive consumer
+        (row loops, content-claim attribution, manifest entries) — is
+        identical no matter which source answered first.
+      - ERROR ORDER IS SOURCE ORDER too: errors_out is written by the
+        COORDINATOR after every source answered, in RANK_SOURCES order,
+        so the category summary's discovery_errors list keeps its
+        stable downloads/likes/trending_score ordering under
+        parallelism.
+    The `workers` parameter resolves through RUN_PARALLEL_SETTINGS when
+    omitted (None). STICKY INHERITANCE (auditor R-14 iter-3 RC2): that
+    seam is initialised to the exactly-serial baseline (workers=1) and
+    run() is its only writer, rewriting it once per run()-entry — so a
+    direct caller that omits `workers` inherits the most recent run()'s
+    setting in this process (run(--workers 4) earlier means workers=4
+    here until the next run()-entry); pass workers explicitly to be
+    independent of run() history. A fresh process, or one where run()
+    has not been entered, resolves to the serial baseline.
     """
+    resolved_workers = workers if workers is not None else RUN_PARALLEL_SETTINGS["workers"]
+    limit = top_k * 2
+    per_source = _run_jobs(
+        [
+            (lambda sort_key=sort_key: _fetch_rank_source(api, search_query, sort_key, limit))
+            for sort_key in RANK_SOURCES
+        ],
+        min(resolved_workers, len(RANK_SOURCES)) if resolved_workers > 1 else 1,
+    )
+
     seen_ids = set()
     ordered: List[Tuple[str, Any]] = []
-
-    for sort_key in RANK_SOURCES:
-        try:
-            results = list(_list_datasets_enriched(api, search_query, sort_key, top_k * 2))
-        except Exception as exc:
-            if sort_key == "trending_score":
-                try:
-                    results = list(_list_datasets_enriched(api, search_query, "trendingScore", top_k * 2))
-                except Exception:
-                    if errors_out is not None:
-                        errors_out[sort_key] = _describe_exception(exc)
-                    continue
-            else:
-                if errors_out is not None:
-                    errors_out[sort_key] = _describe_exception(exc)
-                continue
-
+    for sort_key, (results, exc) in zip(RANK_SOURCES, per_source):
+        if exc is not None:
+            if errors_out is not None:
+                errors_out[sort_key] = _describe_exception(exc)
+            continue
         added_for_sort = 0
         for ds_info in results:
             if ds_info.id in seen_ids or getattr(ds_info, "gated", False):
@@ -3184,6 +3426,124 @@ def _close_stream_best_effort(stream: Any) -> None:
             return
 
 
+class _HarvestPlanItem:
+    """
+    R-14: coordinator-owned per-candidate record. One instance per
+    discovered dataset that passed the pre-check phase; the phased
+    harvest fills its fields in order (preview rows -> verdict -> row
+    loop). Pool workers only ever READ a plan item (its ds_id in the
+    preview job, its preview rows in the LLM job); every field WRITE
+    happens on the coordinator thread between phases, so no
+    synchronization beyond the executor's own submit/join happens-before
+    is required.
+    """
+
+    __slots__ = (
+        "ds_id",
+        "rank_source",
+        "sha",
+        "last_mod",
+        "license_value",
+        "license_note",
+        "preview_rows",
+        "preview_keys",
+        "col_fingerprint",
+        "verdict",
+    )
+
+    def __init__(self, ds_id: str, rank_source: str, sha: Optional[str], last_mod: str) -> None:
+        self.ds_id = ds_id
+        self.rank_source = rank_source
+        self.sha = sha
+        self.last_mod = last_mod
+        self.license_value: Optional[str] = None
+        self.license_note: Dict[str, Any] = {}
+        self.preview_rows: Optional[List[Dict[str, Any]]] = None
+        self.preview_keys: set = set()
+        self.col_fingerprint: Optional[str] = None
+        self.verdict: Optional[Dict[str, Any]] = None
+
+
+def _preview_fetch(
+    loader: Callable[..., Iterable[Dict[str, Any]]], item: _HarvestPlanItem
+) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
+    """
+    R-14 phase-1 worker body: open this dataset's PREVIEW stream, pull at
+    most 3 rows, close the stream. Runs inline on the coordinator when
+    workers <= 1, else on a pool thread — pure either way: no DB, no
+    summary mutation, no FRESHNESS_STRATEGIES read, no print (the
+    carried R-13/R-11 constraints).
+
+    The R-12 (M-4) lifecycle is per-dataset and unchanged: the preview
+    stream is closed and discarded BEFORE the (cache-or-LLM) verdict —
+    the pre-R-12 code idled this iterator across the up-to-60s LLM call
+    and then resumed it for bulk consumption, which HTTP-range-backed
+    HF streaming must never do. The preview references die with this
+    frame (the pre-R-14 `del stream, iterator` line's intent); the BULK
+    stream is a separate fresh open in the coordinator's row loop.
+
+    Exceptions are converted here into a bounded error string (M-6
+    discipline) — the COORDINATOR records LOAD_ERROR; a worker never
+    records anything.
+    """
+    try:
+        stream = loader(item.ds_id, split="train", streaming=True)
+        preview_rows: List[Dict[str, Any]] = []
+        iterator = iter(stream)
+        for _ in range(3):
+            try:
+                preview_rows.append(next(iterator))
+            except StopIteration:
+                break
+        # Closing on the EMPTY_DATASET path too: the stream answered, it
+        # is simply finished.
+        _close_stream_best_effort(stream)
+        return preview_rows, None
+    except Exception as exc:
+        return None, str(exc)[:500]
+
+
+def _llm_fetch(
+    item: _HarvestPlanItem,
+    category: str,
+    modality: str,
+    llm_cfg: Dict[str, Any],
+    llm_timeout: float,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str], Optional[str]]:
+    """
+    R-14 phase-2 worker body: the blocking Gemma schema-map call — the
+    50-60s-per-call surface Opt-5 targets. Runs inline on the
+    coordinator when workers <= 1, else on a pool thread. ask_gemma_
+    schema_map is resolved from the module namespace AT CALL TIME (so
+    the established monkeypatch seam keeps working), and every reply
+    already flows through the R-1 parse_schema_map choke point inside
+    it, including the single repair re-prompt.
+
+    Exception classification is done here (workers never touch the DB):
+    a SchemaMapError becomes a ("SCHEMA_INVALID", bounded detail)
+    result; ANY other failure — transport, HTTP, the per-call timeout
+    raising at the urlopen socket layer — becomes ("GEMMA_ERROR",
+    bounded detail). The coordinator records; the R-5 backoff matrix
+    is applied by record_result exactly as in the serial baseline.
+    """
+    try:
+        schema_map = ask_gemma_schema_map(
+            dataset_id=item.ds_id,
+            category=category,
+            modality=modality,
+            sample_rows=item.preview_rows or [],
+            model=llm_cfg["model"],
+            base_url=llm_cfg["base_url"],
+            api_key=llm_cfg["api_key"],
+            timeout=llm_timeout,
+        )
+        return schema_map, None, None
+    except SchemaMapError as exc:
+        return None, "SCHEMA_INVALID", str(exc)[:500]
+    except Exception as exc:
+        return None, "GEMMA_ERROR", str(exc)[:500]
+
+
 def harvest_category(
     category: str,
     cat_cfg: Dict[str, Any],
@@ -3191,7 +3551,37 @@ def harvest_category(
     api: Any,
     state_db: HarvesterStateDB,
     dataset_loader: Optional[Callable[..., Iterable[Dict[str, Any]]]] = None,
+    workers: Optional[int] = None,
+    llm_timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
+    # R-14 (Opt-5): resolve this call's parallelism settings FIRST —
+    # cheap argument validation precedes even the loader dependency
+    # guard, mirroring run()'s pre-work flag validation. Explicit
+    # arguments win; omitted (None) falls back to RUN_PARALLEL_SETTINGS,
+    # the run()-wired seam — initialised to the exactly-serial baseline
+    # and then STICKY (auditor R-14 iter-3 RC2): run() rewrites it once
+    # per entry, so a direct call made AFTER a run() inherits that
+    # run's values; pass workers/llm_timeout explicitly to be
+    # independent of run() history. Loud validation mirrors
+    # derive_max_chars's direct-caller contract: run() already rejected
+    # garbage flags before any work; a direct caller passing an unusable
+    # value gets the same loud ValueError instead of a silent clamped
+    # surprise.
+    resolved_workers = workers if workers is not None else RUN_PARALLEL_SETTINGS["workers"]
+    if isinstance(resolved_workers, bool) or not isinstance(resolved_workers, int) or resolved_workers < 1:
+        raise ValueError(f"workers must be an integer >= 1, got {resolved_workers!r}")
+    resolved_llm_timeout = (
+        llm_timeout if llm_timeout is not None else RUN_PARALLEL_SETTINGS["llm_timeout"]
+    )
+    if (
+        isinstance(resolved_llm_timeout, bool)
+        or not isinstance(resolved_llm_timeout, (int, float))
+        or resolved_llm_timeout <= 0
+    ):
+        raise ValueError(
+            f"llm_timeout must be a positive number of seconds, got {resolved_llm_timeout!r}"
+        )
+
     loader = dataset_loader or hf_load_dataset
     if loader is None:
         raise RuntimeError("`datasets` package is required when no custom dataset_loader is supplied.")
@@ -3293,13 +3683,52 @@ def harvest_category(
         "schema_cache_misses": 0,
     }
 
+    def _record_item(
+        item: _HarvestPlanItem,
+        status: str,
+        records_saved: int = 0,
+        quarantined: int = 0,
+        schema_map: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """
+        record_result wrapper for the pre-row-loop phases (R-9 counter
+        contract, R-14 re-hosted on the plan item): records this
+        dataset's outcome and advances the per-run status counters from
+        the STORED status (post normalization / dead-letter escalation).
+        The item's license_value rides every recording exactly as the
+        pre-R-14 per-iteration wrapper did. COORDINATOR-only by
+        construction: every call site is a main-thread phase.
+        """
+        stored = state_db.record_result(
+            item.ds_id,
+            category,
+            item.rank_source,
+            item.sha,
+            item.last_mod,
+            status,
+            records_saved=records_saved,
+            quarantined=quarantined,
+            schema_map=schema_map,
+            license=item.license_value,
+        )
+        counter = _STATUS_SUMMARY_KEYS.get(stored)
+        if counter is not None:
+            summary[counter] += 1
+        return stored
+
     # R-12 (M-3): capture per-rank-source discovery failures instead of
     # the pre-R-12 silent swallow — an auth failure, rate limit, or
     # network error previously degraded a category to "zero candidates
-    # harvested" with an all-zeros summary and no warning.
+    # harvested" with an all-zeros summary and no warning. R-14: the
+    # three sources run concurrently when resolved_workers > 1 (the
+    # merge stays RANK_SOURCES-ordered; see fetch_top_datasets).
     discovery_errors: Dict[str, str] = {}
     candidates = fetch_top_datasets(
-        api, cat_cfg["search_query"], top_k=global_cfg["top_k"], errors_out=discovery_errors
+        api,
+        cat_cfg["search_query"],
+        top_k=global_cfg["top_k"],
+        errors_out=discovery_errors,
+        workers=resolved_workers,
     )
     if discovery_errors:
         summary["discovery_errors"] = [
@@ -3342,11 +3771,250 @@ def harvest_category(
     summary["staging_warnings"] = _reconcile_staging_versions(out_dir, category, state_db)
     _compact_category(out_dir, category, state_db, holdout_ratio)
 
+    # ------------------------------------------------------------------
+    # R-14 (Opt-5): the per-candidate work is PHASED. The pre-R-14 loop
+    # ran every step per dataset in one pass; the phases below run the
+    # same steps, in the same per-dataset order, for the whole candidate
+    # list — so the two blocking per-dataset steps (preview streams and,
+    # on a cache miss, the Gemma call) execute CONCURRENTLY on a bounded
+    # pool (--workers), while everything that touches the state DB,
+    # staging files, or summary counters stays on the coordinator
+    # thread.
+    #
+    # THREAD-SAFETY MAP (binding constraints carried from R-13/R-11;
+    # every call site's thread is enumerated and pinned by
+    # tests/test_remediation_r14.py):
+    #   COORDINATOR (this thread) — all HarvesterStateDB calls
+    #     (needs_harvest, lookup_schema_map, store_schema_map,
+    #     record_result, dataset_row, presence/content claims), all
+    #     staging writes/purges/compaction, all summary-counter
+    #     mutation, all print output, and every check_freshness call
+    #     (the row loop; FRESHNESS_STRATEGIES was wired once, at
+    #     run()-entry, before any pool existed).
+    #   POOL WORKERS (only when workers > 1; otherwise the same code
+    #     runs inline on the coordinator) — _preview_fetch and
+    #     _llm_fetch ONLY: stream open/pull/close and the Gemma HTTP
+    #     call + parse_schema_map. Pure with respect to shared state: no
+    #     DB handle (HarvesterStateDB.conn is check_same_thread=True —
+    #     a worker-side DB call would raise ProgrammingError), no
+    #     FRESHNESS_STRATEGIES read, no summary mutation, no print.
+    #
+    # OUTPUT-EQUIVALENCE argument (serial vs parallel, pinned by the
+    # byte-comparison tests in tests/test_remediation_r14.py): the
+    # candidate order is fixed by fetch_top_datasets' source-order
+    # merge; every phase consumes results in candidate order; the row
+    # loops — and therefore content-claim/presence attribution and
+    # staging-write order — run in candidate order on the coordinator;
+    # compaction enumerates staging in sorted order (R-2/R-4 —
+    # _corpus_staging_files/_quarantine_staging_files sort, verified,
+    # no change needed). The one order that differs from the pre-R-14
+    # single-pass loop is the per-STATUS grouping of record_result
+    # calls ACROSS datasets (e.g. a later dataset's EMPTY_DATASET now
+    # precedes an earlier dataset's HARVESTED). No observable output
+    # depends on that grouping: state rows are keyed
+    # (dataset_id, category) and independent, per-dataset attempt
+    # streaks are sequences within one dataset only, summary counters
+    # count the same multiset, and the manifest reads rows ORDER BY
+    # dataset_id (R-9, category_rows).
+    #
+    # Memory note (bounded by construction): preview rows — at most 3
+    # per candidate — stay in memory from the preview phase until the
+    # row loop that consumes their count; that is top_k x 3 small dicts
+    # per category, released when harvest_category returns. The
+    # alternative (re-fetching previews per row loop) would double the
+    # transport cost; holding them is the documented trade-off.
+    # ------------------------------------------------------------------
+
+    plans: List[_HarvestPlanItem] = []
     for rank_source, ds_info in candidates:
         summary["datasets_checked"] += 1
         ds_id = ds_info.id
         sha = getattr(ds_info, "sha", None)
         last_mod = str(getattr(ds_info, "last_modified", ""))
+        item = _HarvestPlanItem(ds_id, rank_source, sha, last_mod)
+
+        if not state_db.needs_harvest(ds_id, category, sha, last_mod):
+            summary["datasets_skipped"] += 1
+            continue
+
+        # R-8 (H-4): license gate — the earliest skip point where a state-DB
+        # recording is possible (post needs_harvest, pre stream-open/LLM, so
+        # a blocked license spends neither; under R-14 that also means no
+        # worker job is ever dispatched for a blocked dataset). The license
+        # rides on the discovery object (cardData enrichment; None when
+        # discovery could not supply one — legacy hubs / test doubles).
+        # LICENSE_BLOCKED is terminal-for-this-version (R-5 taxonomy):
+        # re-enabled only by an upstream version change, never by a timer
+        # or attempt cap.
+        license_value = _extract_dataset_license(ds_info)
+        item.license_value = license_value
+        if license_value is None:
+            if block_missing_license:
+                _record_item(
+                    item,
+                    "LICENSE_BLOCKED",
+                    schema_map={"reason": "license information unavailable; blocked by license_missing_policy=block"},
+                )
+                continue
+            # Permissive missing-license policy: proceed, but mark every
+            # recording for this dataset with a visible warning.
+            item.license_note["license_warning"] = (
+                "license information unavailable; proceeded under license_missing_policy=allow"
+            )
+        elif not _license_allowed(license_value, license_allowlist):
+            _record_item(
+                item,
+                "LICENSE_BLOCKED",
+                schema_map={"reason": f"license {license_value!r} not matched by license_allowlist"[:500]},
+            )
+            continue
+        plans.append(item)
+
+    # ---- phase 1: preview streams (blocking; pool when workers > 1).
+    # The per-dataset R-12 lifecycle is unchanged — open, pull at most
+    # 3 rows, CLOSE before the verdict; the fresh bulk stream is opened
+    # by the row loop below. Results come back in candidate order
+    # regardless of completion order.
+    preview_results = _run_jobs(
+        [(lambda item=item: _preview_fetch(loader, item)) for item in plans],
+        resolved_workers,
+    )
+    verdict_pending: List[_HarvestPlanItem] = []
+    for item, (preview_rows, preview_error) in zip(plans, preview_results):
+        if preview_error is not None:
+            # NOTE (QAQC R-2 iter1, non-blocking): after a pre-row-loop
+            # failure the DB row's sha describes the FAILED version, while
+            # the physical corpus still holds the previous version's
+            # staging. Harmless by construction: reconcile only acts on
+            # status HARVESTED, and needs_harvest re-runs this dataset.
+            # R-5/M-6: short code in status; bounded detail in schema_json
+            # (the error string was bounded inside the worker).
+            _record_item(
+                item,
+                "LOAD_ERROR",
+                schema_map={**item.license_note, "error_detail": preview_error},
+            )
+            continue
+        if not preview_rows:
+            # The stream answered, it is simply finished (R-12: the
+            # preview stream was still closed on this path; EMPTY_DATASET
+            # is version-stable, R-5).
+            _record_item(
+                item,
+                "EMPTY_DATASET",
+                schema_map=item.license_note or None,
+            )
+            continue
+        item.preview_rows = preview_rows
+        verdict_pending.append(item)
+
+    # ---- phase 1.5: cache verdicts (coordinator — the DB lookup is
+    # main-thread-only per the R-13 binding). The [carried R-12, BINDING]
+    # pipeline shape is untouched per dataset: preview stream closed
+    # before the (cache-or-LLM) verdict, fresh bulk stream opened after
+    # it; a hit never reuses the preview iterator.
+    llm_pending: List[_HarvestPlanItem] = []
+    for item in verdict_pending:
+        # R-13 (Opt-1): the preview-column union — ONE computation shared
+        # by the cache key and the R-3 harvest-site re-validation below
+        # (ask_gemma_schema_map derives its own identical union from
+        # sample_rows[:3] == preview_rows: the preview pull is capped at
+        # 3 rows).
+        preview_keys = {key for row in item.preview_rows for key in row}
+        item.preview_keys = preview_keys
+        item.col_fingerprint = _column_fingerprint(preview_keys)
+        cached_raw = state_db.lookup_schema_map(category, item.ds_id, item.col_fingerprint)
+        if cached_raw is not None:
+            try:
+                # [carried R-1, BINDING] rehydrate through the ONE strict
+                # choke point with the LIVE preview keys — the stored
+                # bytes are untrusted state-DB content, so fence
+                # stripping, JSON parsing, literal-bool coercion, and
+                # column-existence validation all re-run. A poisoned or
+                # torn row (hallucinated column, non-coercible boolean,
+                # broken JSON) raises SchemaMapError here, falls through
+                # to the LLM path as a MISS, and the fresh validated map
+                # overwrites the poisoned row below. A cached REJECTED
+                # map rehydrates to the identical canonical rejection
+                # and records REJECTED_BY_GEMMA exactly as the LLM path
+                # would — without an LLM call.
+                item.verdict = parse_schema_map(cached_raw, preview_keys)
+                summary["schema_cache_hits"] += 1
+                continue
+            except SchemaMapError:
+                item.verdict = None
+        summary["schema_cache_misses"] += 1
+        llm_pending.append(item)
+
+    # ---- phase 2: Gemma verdicts for the misses (blocking; pool when
+    # workers > 1). This is the 50-60s-per-call surface the task row
+    # targets. Cache hits above were resolved WITHOUT dispatching a
+    # worker, so a steady-state re-run spends zero LLM calls (R-13
+    # interplay preserved: the cache must never be bypassed by
+    # speculative dispatch).
+    llm_results = _run_jobs(
+        [
+            (
+                lambda item=item: _llm_fetch(
+                    item, category, cat_cfg["modality"], llm_cfg, resolved_llm_timeout
+                )
+            )
+            for item in llm_pending
+        ],
+        resolved_workers,
+    )
+
+    # ---- phase 3: verdict intake (coordinator, candidate order): record
+    # failures, store successes into the cache.
+    for item, (schema_map, error_kind, error_detail) in zip(llm_pending, llm_results):
+        if error_kind == "SCHEMA_INVALID":
+            _record_item(
+                item,
+                "SCHEMA_INVALID",
+                schema_map={**item.license_note, "reason": error_detail},
+            )
+            continue
+        if error_kind == "GEMMA_ERROR":
+            # R-5/M-6: short code in status; bounded detail in schema_json
+            # (the pre-R-5 form embedded str(exc) into the status column).
+            # The per-call timeout surfaces here too: a timed-out Gemma
+            # call is a transient GEMMA_ERROR — backoff matrix untouched.
+            _record_item(
+                item,
+                "GEMMA_ERROR",
+                schema_map={**item.license_note, "error_detail": error_detail},
+            )
+            continue
+        # R-13 (Opt-1): cache WRITE — the post-validation canonical
+        # map only (parse_schema_map output, all-literal by
+        # construction, hence JSON-serializable). Both verdicts are
+        # stored (see the schema_map_cache table comment); the
+        # SCHEMA_INVALID / GEMMA_ERROR paths `continue`d above, so an
+        # unusable reply or a flaky endpoint caches nothing and
+        # retries naturally on the next eligible attempt.
+        state_db.store_schema_map(category, item.ds_id, item.col_fingerprint, schema_map)
+        item.verdict = schema_map
+
+    # ---- phase 4: sequential per-dataset row loops (coordinator only —
+    # the carried R-6/L-8 scope ruling: staging writers, content claims
+    # and compaction stay strictly single-threaded; parallelism is
+    # confined to the blocking fetch/LLM phases above). Candidate order
+    # is preserved, so content-claim attribution is byte-identical to
+    # the serial baseline.
+    for item in plans:
+        schema_map = item.verdict
+        if schema_map is None:
+            # Recorded in an earlier phase (skipped / LICENSE_BLOCKED /
+            # EMPTY_DATASET / LOAD_ERROR / SCHEMA_INVALID / GEMMA_ERROR).
+            continue
+        ds_id = item.ds_id
+        rank_source = item.rank_source
+        sha = item.sha
+        last_mod = item.last_mod
+        license_value = item.license_value
+        license_note = item.license_note
+        preview_rows = item.preview_rows
+        preview_keys = item.preview_keys
 
         def _record(
             status: str,
@@ -3378,155 +4046,6 @@ def harvest_category(
                 summary[counter] += 1
             return stored
 
-        if not state_db.needs_harvest(ds_id, category, sha, last_mod):
-            summary["datasets_skipped"] += 1
-            continue
-
-        # R-8 (H-4): license gate — the earliest skip point where a state-DB
-        # recording is possible (post needs_harvest, pre stream-open/LLM, so
-        # a blocked license spends neither). The license rides on the
-        # discovery object (cardData enrichment; None when discovery could
-        # not supply one — legacy hubs / test doubles). LICENSE_BLOCKED is
-        # terminal-for-this-version (R-5 taxonomy): re-enabled only by an
-        # upstream version change, never by a timer or attempt cap.
-        license_value = _extract_dataset_license(ds_info)
-        license_note: Dict[str, Any] = {}
-        if license_value is None:
-            if block_missing_license:
-                _record(
-                    "LICENSE_BLOCKED",
-                    schema_map={"reason": "license information unavailable; blocked by license_missing_policy=block"},
-                    license=None,
-                )
-                continue
-            # Permissive missing-license policy: proceed, but mark every
-            # recording for this dataset with a visible warning.
-            license_note["license_warning"] = (
-                "license information unavailable; proceeded under license_missing_policy=allow"
-            )
-        elif not _license_allowed(license_value, license_allowlist):
-            _record(
-                "LICENSE_BLOCKED",
-                schema_map={"reason": f"license {license_value!r} not matched by license_allowlist"[:500]},
-                license=license_value,
-            )
-            continue
-
-        try:
-            stream = loader(ds_id, split="train", streaming=True)
-            preview_rows = []
-            iterator = iter(stream)
-            for _ in range(3):
-                try:
-                    preview_rows.append(next(iterator))
-                except StopIteration:
-                    break
-            # R-12 (M-4): close and discard the preview stream BEFORE the
-            # blocking Gemma call. The pre-R-12 code idled this same
-            # iterator across the up-to-60s LLM call and then RESUMED it
-            # for bulk consumption — HF streaming is HTTP-range-backed,
-            # so the idle could surface as a confusing mid-harvest stall
-            # or failure. Closing on the EMPTY_DATASET path too: the
-            # stream answered, it is simply finished.
-            _close_stream_best_effort(stream)
-            del stream, iterator  # no accidental resume of the preview stream
-            if not preview_rows:
-                _record(
-                    "EMPTY_DATASET",
-                    schema_map=license_note or None,
-                    license=license_value,
-                )
-                continue
-        except Exception as exc:
-            # NOTE (QAQC R-2 iter1, non-blocking): after a pre-row-loop
-            # failure the DB row's sha describes the FAILED version, while
-            # the physical corpus still holds the previous version's
-            # staging. Harmless by construction: reconcile only acts on
-            # status HARVESTED, and needs_harvest re-runs this dataset.
-            # R-5/M-6: short code in status; bounded detail in schema_json.
-            _record(
-                "LOAD_ERROR",
-                schema_map={**license_note, "error_detail": str(exc)[:500]},
-                license=license_value,
-            )
-            continue
-
-        # R-13 (Opt-1): the preview-column union — ONE computation shared
-        # by the cache key below and the R-3 harvest-site re-validation
-        # further down (the same expression previously lived there, and
-        # ask_gemma_schema_map derives its own identical union from
-        # sample_rows[:3] == preview_rows: the preview pull is capped at
-        # 3 rows).
-        preview_keys = {key for row in preview_rows for key in row}
-        col_fingerprint = _column_fingerprint(preview_keys)
-
-        # R-13 (Opt-1): cache lookup BEFORE the blocking LLM call. The
-        # [carried R-12, BINDING] pipeline shape is untouched: the preview
-        # stream is already closed/discarded above, and the verdict below
-        # — cache hit OR LLM — is followed by the same FRESH bulk open; a
-        # hit never reuses the preview iterator (the fast lookup makes
-        # that tempting, but it would fork the row model and silently
-        # make rows_scanned/scan_cap/truncation cache-dependent).
-        schema_map = None
-        cache_hit = False
-        cached_raw = state_db.lookup_schema_map(category, ds_id, col_fingerprint)
-        if cached_raw is not None:
-            try:
-                # [carried R-1, BINDING] rehydrate through the ONE strict
-                # choke point with the LIVE preview keys — the stored
-                # bytes are untrusted state-DB content, so fence
-                # stripping, JSON parsing, literal-bool coercion, and
-                # column-existence validation all re-run. A poisoned or
-                # torn row (hallucinated column, non-coercible boolean,
-                # broken JSON) raises SchemaMapError here, falls through
-                # to the LLM path as a MISS, and the fresh validated map
-                # overwrites the poisoned row below. A cached REJECTED
-                # map rehydrates to the identical canonical rejection
-                # and records REJECTED_BY_GEMMA exactly as the LLM path
-                # would — without an LLM call.
-                schema_map = parse_schema_map(cached_raw, preview_keys)
-                cache_hit = True
-            except SchemaMapError:
-                schema_map = None
-        if cache_hit:
-            summary["schema_cache_hits"] += 1
-        else:
-            summary["schema_cache_misses"] += 1
-            try:
-                schema_map = ask_gemma_schema_map(
-                    dataset_id=ds_id,
-                    category=category,
-                    modality=cat_cfg["modality"],
-                    sample_rows=preview_rows,
-                    model=llm_cfg["model"],
-                    base_url=llm_cfg["base_url"],
-                    api_key=llm_cfg["api_key"],
-                )
-            except SchemaMapError as exc:
-                _record(
-                    "SCHEMA_INVALID",
-                    schema_map={**license_note, "reason": str(exc)[:500]},
-                    license=license_value,
-                )
-                continue
-            except Exception as exc:
-                # R-5/M-6: short code in status; bounded detail in schema_json
-                # (the pre-R-5 form embedded str(exc) into the status column).
-                _record(
-                    "GEMMA_ERROR",
-                    schema_map={**license_note, "error_detail": str(exc)[:500]},
-                    license=license_value,
-                )
-                continue
-            # R-13 (Opt-1): cache WRITE — the post-validation canonical
-            # map only (parse_schema_map output, all-literal by
-            # construction, hence JSON-serializable). Both verdicts are
-            # stored (see the schema_map_cache table comment); the
-            # SCHEMA_INVALID / GEMMA_ERROR paths `continue`d above, so an
-            # unusable reply or a flaky endpoint caches nothing and
-            # retries naturally on the next eligible attempt.
-            state_db.store_schema_map(category, ds_id, col_fingerprint, schema_map)
-
         if schema_map.get("accept") is not True:
             _record(
                 "REJECTED_BY_GEMMA",
@@ -3541,8 +4060,9 @@ def harvest_category(
         # (LLM reply, R-13 cache rehydration, or an injected/monkeypatched
         # return). An accept=true map whose target_col is absent from the
         # rows would make every normalize_row call yield nothing.
-        # preview_keys was hoisted above the verdict block (R-13): the
-        # same union, one computation, now shared with the cache key.
+        # preview_keys is the same single per-item computation shared
+        # with the cache key (the R-13 hoist, re-hosted on the plan item
+        # by R-14).
         target_col = schema_map.get("target_col")
         if not isinstance(target_col, str) or target_col not in preview_keys:
             reason = (
@@ -3858,7 +4378,11 @@ def harvest_category(
 #                           config (path exactly as passed), category_scope
 #                           (resolved target list), mode ("harvest" |
 #                           "revise", R-6), harvester_version,
-#                           state_schema_version, categories_failed
+#                           state_schema_version, categories_failed,
+#                           workers / llm_timeout (harvest mode only, R-14 —
+#                           the effective parallelism settings of the run;
+#                           --revise is single-threaded by design and
+#                           records neither)
 #   categories              per-category summaries (the harvest_category
 #                           return dicts, new R-9 counters included; in
 #                           revise mode, the revise_category summaries —
@@ -4298,6 +4822,20 @@ def run(argv: Optional[List[str]] = None) -> int:
     atomic incremental manifest (run header mode="revise", per-category
     revise summaries with the drained counters, per-dataset entries
     reflecting reintegration re-recordings).
+
+    R-14 (Opt-5): --workers / --timeout configure the parallel phases.
+    --workers N runs the three discovery rank sources, the per-dataset
+    preview streams, and the (cache-miss) Gemma schema-map calls on a
+    bounded ThreadPoolExecutor of N threads; --workers 1 (the default)
+    executes the same phased pipeline INLINE on the coordinator thread —
+    the exactly-serial baseline. Per-category harvesting, staging
+    writes, compaction, and the state DB stay on the coordinator thread
+    at every worker count (the L-8/R-6 scope ruling: no interleaving of
+    staging writers is possible intra-process, and the multi-PROCESS
+    guard remains R-16's lockfile). --timeout bounds every Gemma HTTP
+    call (urlopen socket timeout); a timed-out call records a transient
+    GEMMA_ERROR and the R-5 backoff applies. Both settings are recorded
+    in the harvest manifest's run header.
     """
     parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
     parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
@@ -4308,7 +4846,33 @@ def run(argv: Optional[List[str]] = None) -> int:
         help="Revision stage: drain the quarantine work queue (deterministic codemods"
         " + re-audit + reintegration) instead of harvesting; offline, no LLM/Hub calls",
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_HARVEST_WORKERS,
+        help="R-14: max worker threads for the parallel phases (discovery rank"
+        " sources, dataset preview streams, Gemma schema-map calls). 1 = exactly"
+        " the serial baseline (default: %(default)s). Harvesting/staging/"
+        "compaction stay sequential on the coordinator thread regardless of"
+        " this value.",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=GEMMA_TIMEOUT_SECONDS,
+        help="R-14: per-call timeout in seconds for every Gemma chat-completion"
+        " HTTP call; the repair retry gets its own equal budget"
+        " (default: %(default)s).",
+    )
     args = parser.parse_args(argv)
+
+    # R-14: loud flag validation before any work — the same pre-work
+    # contract as the unknown --category check below (a garbage flag fails
+    # before a DB file is created or a network client is constructed).
+    if args.workers < 1:
+        raise ValueError(f"--workers must be an integer >= 1, got {args.workers}")
+    if not (args.timeout > 0):
+        raise ValueError(f"--timeout must be a positive number of seconds, got {args.timeout}")
 
     # R-9 (H-5): friendly dependency guards BEFORE any work. A missing
     # PyYAML previously died as AttributeError on the None sentinel.
@@ -4342,6 +4906,19 @@ def run(argv: Optional[List[str]] = None) -> int:
     # config, not even for a category the new config removed (see
     # _apply_verifier_strategies).
     _apply_verifier_strategies(categories)
+
+    # R-14 (Opt-5): publish the CLI-resolved parallelism settings through
+    # the run()-owned seam, right next to the verifier wiring above and
+    # with the same single-writer shape: run() is the ONLY writer, it
+    # writes once per run()-entry on the main thread BEFORE any pool
+    # exists (pools are created inside harvest_category only, and every
+    # worker receives resolved values as call arguments — never this
+    # table — so no thread reads the seam mid-run). Written BEFORE the
+    # mode branch so a second run() in the same process can never
+    # inherit the previous run's flags, in either mode; --revise itself
+    # is single-threaded by design and consults neither setting.
+    RUN_PARALLEL_SETTINGS["workers"] = args.workers
+    RUN_PARALLEL_SETTINGS["llm_timeout"] = args.timeout
 
     if args.revise:
         # R-6: the revision stage — a corpus-maintenance mode, strictly
@@ -4400,6 +4977,12 @@ def run(argv: Optional[List[str]] = None) -> int:
             "harvester_version": HARVESTER_VERSION,
             "state_schema_version": SCHEMA_VERSION,
             "categories_failed": 0,
+            # R-14 (Opt-5): the effective parallelism settings of this
+            # harvest run — self-describing speed/determinism evidence
+            # (which --workers produced this corpus). Harvest mode only:
+            # --revise is single-threaded by design and records neither.
+            "workers": args.workers,
+            "llm_timeout": args.timeout,
         },
         "categories": [],
         "datasets": [],
