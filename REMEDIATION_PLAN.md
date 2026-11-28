@@ -122,6 +122,7 @@ Row: all untested §4 paths; `HAS_FRESHNESS_AUDITOR` injectable; mock API mirror
 - **[carried R-1]** pin strict-path negatives: numeric/garbage `is_raw_code_file`, non-string `header_col` as unit tests.
 - **[carried R-3]** pin last_modified-only reset + interleaved-error streak semantics (post-R-5 decision).
 - **[carried R-4]** pin `cross_category_duplicates==1` across sha bumps; race-branch pin is MOOTED BY DELETION (R-2 removed the branch — record, don't resurrect).
+- **[carried R-6 audit]** pin the 3.12 tokenization floor (or f-string-internal codemod behavior) in the CI matrix; green-with-auditor tests for BOTH external hook contracts — `revise_python_record` (call shapes, no-change authority, exception degradation) and `audit_python_record` (non-mutation of `deprecated_symbols`) — both now load-bearing in two stages.
 - Mock `DatasetInfo` per hub 1.33: `sha`, `gated`, `last_modified: datetime`, sort key `trending_score` (snake_case — the camelCase fallback is 0.x-only; test both if requirements keep the old floor).
 - `main()` paths: config loading, unknown `--category`, incremental manifest, missing-yaml (post-R-9).
 
@@ -129,6 +130,7 @@ Row: all untested §4 paths; `HAS_FRESHNESS_AUDITOR` injectable; mock API mirror
 Row: ThreadPoolExecutor for discovery/schema-mapping, configurable workers + per-call timeout; ≥3× wall-clock on full 7-category run; outputs identical modulo ordering.
 - Parallelize discovery + LLM schema mapping ONLY; keep per-category harvest/compaction sequential (L-8 single-process scope: staging+DB+os.replace degenerate to wasted work under concurrency, not corruption — auditor ruling — but don't extend the surface).
 - **[carried R-2]** record compaction cost O(corpus)×2/category/run + staging rotation/`.tmp` sweep as acceptance notes here and in R-16.
+- **[carried R-6 audit, binding]** parallelism must sit behind R-16's lockfile: `revise_category`'s pass-2 read-merge-write is not concurrency-safe, and harvest+revise share staging + DB. Acceptance must verify no interleaving of staging writers.
 - Byte-diff-modulo-ordering acceptance requires deterministic compaction ordering (sort staging enumeration) — verify or add.
 
 ### R-16 — Repo/CI/ops baseline (P3, ~1.5 dd, LAST)
@@ -138,6 +140,7 @@ Row: pyproject.toml, CI (pytest+pyflakes, py 3.11/3.13), logging migration, `ens
 - `logging` migration (replace `print()`), `ensure_ascii=False` on all `json.dumps` record writes, run lockfile (concurrent instance exits with clear message), staging `.tmp` sweep + rotation policy, `YIELD_EXHAUSTED`/dead-letter operator recovery doc or CLI flag **[carried R-3/R-5]**.
 - **[carried R-8 audit]** CLI-ify the DELETE-row recovery for LICENSE_BLOCKED/YIELD_EXHAUSTED/ERROR_EXHAUSTED (operator widens allowlist or fixes LLM → one command re-qualifies); optional one-off license backfill pass for pre-R-8 NULL rows; operator-doc line for the stale-block recovery path.
 - **[carried R-2 craft]** convert process-prose NOTE comments (harvester ~:493, ~:1271 "QAQC iter-1" phrasing) to plain engineering notes.
+- **[carried R-6 audit]** (a) purge-flag clearance: drop `version_bump_purged_to_zero` on HARVESTED re-record with records_saved>0 (bundle with the R-9 precision item); (b) cross-file corpus-count dedup for the reintegration re-record path (rare +1 over-count edge); (c) sweep `.corrupt.tmp` + manifest `.tmp` alongside staging `.tmp`; (d) MODULE SPLIT PLAN (revision stage / observability / state DB) — module is ~3167 lines; (e) nested-attribute codemod parity guard (skip rewrite when the dotted target is preceded by `.`) + negative test.
 - Verify `datasets` actually installs/works in target env (audit Appendix C anomaly).
 
 ### A-1 — Audit closure addendum (orchestrator-owned, after P3)

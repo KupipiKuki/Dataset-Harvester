@@ -40,16 +40,33 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   frozen 11-status taxonomy, and family-scoped retention semantics — so
   it always reflects completed categories even if a later category (or
   the process itself) dies mid-run.
+- Revision stage (R-6, H-2): quarantine is a WORK QUEUE, not a
+  graveyard. `--revise` — a corpus-maintenance mode that runs AFTER /
+  OUTSIDE the harvest loop, needs no Hub client and makes no LLM calls —
+  drains the per-(dataset, sha) quarantine staging set: deterministic
+  token-level codemods derived from the SAME DEPRECATED_SYMBOLS list as
+  the R-7 detector rewrite each record's full_code (strings/comments/
+  formatting untouched), every candidate is re-audited through
+  check_freshness, and survivors re-enter the corpus as a FRESH WRITE
+  (revised code is new content -> new sha256 -> the normal R-4
+  claim/split-ownership path; revised.jsonl is the materialized view of
+  reintegrated records). Still-stale records keep their queue slot with
+  a bounded revision_attempted marker: one pass per run, no attempt-
+  counter schema. Each touched dataset's state row is re-recorded as
+  HARVESTED (records_saved = present-in-corpus incl. revised), which
+  resets the R-5 shared failure streak.
 """
 
 import argparse
 import ast
 import fnmatch
 import hashlib
+import io
 import json
 import os
 import re
 import sqlite3
+import tokenize
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -77,6 +94,20 @@ try:
     HAS_FRESHNESS_AUDITOR = True
 except ImportError:
     HAS_FRESHNESS_AUDITOR = False
+
+# R-6 (H-2): optional REVISION entry point from the same external
+# package, kept in a SEPARATE try-block from the audit imports above —
+# a package version that lacks revise_python_record must not lose the
+# auditor hook (a combined import would turn a missing symbol into
+# ImportError and silently disable freshness auditing too). The symbol
+# is used IN PREFERENCE to the built-in codemods when both
+# HAS_FRESHNESS_AUDITOR and importability hold; its actual behavior is
+# delegated and unverified here (the package is not installed in this
+# environment; R-15 owns the green-with-auditor test matrix).
+try:
+    from dataset_freshness_auditor.scripts.audit_and_revise import revise_python_record
+except ImportError:
+    revise_python_record = None
 
 
 GEMMA_SCHEMA_PROMPT = """You are a dataset curation engineer preparing training data for a small Next-Concept Modeling (NCM) specialist.
@@ -385,6 +416,26 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) 
 #   consumers; train_rows/eval_rows in the category summaries count only
 #   NEW rows staged this run and are deliberately different counters.
 #
+# Reintegration recording (R-6 revision stage, carried R-5 ruling): a
+#   --revise pass that drains a dataset's quarantine records into the
+#   corpus re-records that dataset via record_result with status
+#   HARVESTED — records_saved = present-in-corpus INCLUDING the revised
+#   records, quarantined = the dataset's remaining queue depth. HARVESTED
+#   is a non-failure outcome, so the shared consecutive-failure streak
+#   resets naturally: datasets sitting at HARVESTED_EMPTY attempts, or
+#   dead-lettered at YIELD_EXHAUSTED by all-quarantine zero yields, are
+#   self-healed by successful reintegration, with NO separate attempt
+#   bookkeeping for revised records (the ruling explicitly forbids a
+#   second bookkeeping layer). Only rows whose status was produced by a
+#   COMPLETED ROW LOOP are re-recorded — HARVESTED / HARVESTED_DUP_ONLY /
+#   HARVESTED_EMPTY / YIELD_EXHAUSTED. Pre-row-loop outcomes
+#   (REJECTED_BY_GEMMA, LICENSE_BLOCKED, EMPTY_DATASET, SCHEMA_INVALID,
+#   GEMMA_ERROR, LOAD_ERROR, ERROR_EXHAUSTED) keep their verdict: their
+#   retained quarantine staging still drains physically (the corpus
+#   gains the revised records), but overwriting e.g. an LLM rejection
+#   with HARVESTED would fight the gate decision that made it — a
+#   documented asymmetry, not an oversight.
+#
 # Deferred operator flag `purge_on_empty_harvest` (R-9 brief: document the
 #   option, do NOT implement; auditor ruling: revisit only if corpus-loss
 #   pain is reported): a config key that would make the zero-yield
@@ -439,7 +490,7 @@ SCHEMA_VERSION = 4
 # reflects the post-R-8/R-9 state surface: 11-status taxonomy, license
 # gate, hardened run loop). Deliberately NOT a package version —
 # pyproject/pin packaging is R-16's charter.
-HARVESTER_VERSION = "0.9.0-r9"
+HARVESTER_VERSION = "0.9.0-r10"
 
 
 def _dataset_row_dict(row: Tuple[Any, ...]) -> Dict[str, Any]:
@@ -1232,6 +1283,12 @@ def is_eval_holdout(record: Dict[str, Any], ratio: float) -> bool:
 #   train.jsonl / eval.jsonl / quarantine.jsonl
 #       materialized views of the staging set, rewritten atomically by
 #       _compact_category
+#   revised.jsonl
+#       R-6 derived view: the corpus-staged records carrying a
+#       revision_log (revised and reintegrated by a --revise pass),
+#       rewritten atomically by every compaction — a version-bump purge
+#       that removes revised content from the corpus removes it from
+#       this view too, so it never goes stale.
 #
 # Every record gains `sha` (the dataset revision it was harvested from; the
 # documented sentinel "unknown" is used ONLY when the Hub genuinely provides
@@ -1582,7 +1639,9 @@ def _migrate_legacy_tree(out_dir: Path, category: str, state_db: HarvesterStateD
 
 def _compact_category(out_dir: Path, category: str, state_db: HarvesterStateDB, holdout_ratio: float) -> None:
     """
-    R-2 (C-2): materialize train/eval/quarantine.jsonl from the staging set.
+    R-2 (C-2): materialize train/eval/quarantine.jsonl (and, since R-6,
+    the revised.jsonl derived view of reintegrated records) from the
+    staging set.
 
     - Staging is the source of truth; the split files are derived views,
       rewritten atomically (write-temp-then-replace), so a crash mid-
@@ -1635,10 +1694,711 @@ def _compact_category(out_dir: Path, category: str, state_db: HarvesterStateDB, 
             quar_seen.add(content_sha)
             quarantine_records.append(rec)
 
+    # R-6: revised.jsonl is the derived view of reintegrated records —
+    # exactly the corpus-staged records carrying a revision_log dict,
+    # in the same first-seen order as the corpus materialization above.
+    revised_records = [rec for rec in corpus.values() if isinstance(rec.get("revision_log"), dict)]
+
     _atomic_write_jsonl(out_dir / "train.jsonl", train_records)
     _atomic_write_jsonl(out_dir / "eval.jsonl", eval_records)
     _atomic_write_jsonl(out_dir / "quarantine.jsonl", quarantine_records)
+    _atomic_write_jsonl(out_dir / "revised.jsonl", revised_records)
     state_db.rebuild_category_presence(category, presence_rows)
+
+
+# ---------------------------------------------------------------------------
+# R-6 (H-2): the revision stage — quarantine as a WORK QUEUE.
+#
+# The harvest loop's job ends at classification: stale records are routed
+# into per-(dataset, sha) quarantine staging and never claimed (R-4
+# invariant). This section is the other half of the product's stated
+# "revise to the latest standard" purpose: a --revise pass drains that
+# staging set. It is a corpus-MAINTENANCE operation, strictly outside
+# harvest_category — no discovery, no LLM, no dataset streams; it needs
+# only the config, the state DB, and the staging tree.
+#
+# Semantics, in pass order:
+#
+#   WORK QUEUE. The unit of work is one quarantine staging file
+#   (<stem>@<sha>.jsonl under staging/quarantine/) — the queue slot for
+#   one (dataset, revision). A record leaves the queue by being
+#   REINTEGRATED (revised + re-audited FRESH + staged into corpus) or by
+#   being resolved as an exact duplicate of content the corpus already
+#   owns (its modern form is already present — drained without a new
+#   corpus row, counted by the existing duplicates_skipped counter).
+#   A record that cannot be fixed keeps its slot, restamped with a
+#   bounded revision_attempted marker ({"at": <UTC ISO>, "rules": [...]}):
+#   one attempt pass per run — the marker is overwritten, never
+#   accumulated, and there is NO attempt-counter schema in the state DB.
+#
+#   CODEMODS are deterministic and DERIVED from DEPRECATED_SYMBOLS — the
+#   same single source of truth the R-7 detector uses — so the rewrite
+#   set and the detection set cannot drift apart (a pinned test walks
+#   every symbol: each detector-flagged snippet must be cleared by the
+#   codemod). The rewrite is token-level (tokenize), splicing only the
+#   matched token spans back into the original text: strings, comments,
+#   and all other formatting survive byte-for-byte, mirroring R-7's
+#   AST-only philosophy (a string containing ".iteritems(" is just text).
+#   libcst was considered and DECLINED for now: it is a new dependency
+#   (cycle safety rail: auditor approval required) and buys nothing over
+#   tokenize for this span-replacement rule set; revisit only if future
+#   rules need type-aware inference (see the future-rules note below).
+#
+#   RE-AUDIT. Every candidate flows through check_freshness — the R-7
+#   checker (or the external auditor when installed) is the single
+#   freshness authority; codemod output is never trusted to be fresh.
+#   Records whose content did not change are NOT re-audited: the
+#   quarantine decision on identical content came from the same
+#   deterministic checker, and re-admitting unchanged stale content
+#   would be a reclassification, not a revision. An external revisor's
+#   successful no-change return is likewise authoritative (an exception
+#   in the hook, however, is a bug rather than a verdict: the built-in
+#   codemod then runs for that record and the failure is counted into
+#   staging_warnings — no silent degradation).
+#
+#   REINTEGRATION = FRESH WRITE (verified: NO extra bookkeeping). The
+#   revised record keeps its dataset provenance (source_dataset, sha)
+#   and gains revision_log {"rules", "revised_at", "source_dataset",
+#   "source_sha"}; its full_code is NEW content -> a new sha256 -> the
+#   normal R-4 machinery handles it with zero special cases: presence
+#   consult (duplicates skip the write), content_index lookup/claim
+#   (split owned on first write), stage into the dataset's own corpus
+#   staging file, then claim_category_occurrence. Compaction then
+#   materializes train/eval placement and rebuilds the presence ledger
+#   (its derived-cache rebuild is the authority). No new table, no new
+#   column, no schema bump — confirmed against the R-2/R-4 invariants.
+#   Ordering follows the R-2 stage-then-commit discipline: corpus
+#   staging is durable BEFORE the quarantine drain rewrite, so a crash
+#   anywhere re-processes the undrained queue and converges via the
+#   duplicate consult (idempotent by construction).
+#
+#   QUEUE DRAIN. After all revised records are staged, each touched
+#   quarantine file is atomically rewritten with only its still-stale
+#   records (existing _atomic_write_jsonl); a file whose records all
+#   left the queue is unlinked (an empty queue slot is no file at all —
+#   a deliberately different policy from corpus storage, where an
+#   externally-emptied file is left to the reconcile warning channel).
+#   materialized quarantine.jsonl then reflects the remainder via the
+#   end-of-pass compaction. Re-running --revise on a drained queue is a
+#   true no-op: no queue files, no reads that matter, no writes.
+#
+#   .corrupt HYGIENE (carried R-2, R-9 channel). Line-level tears —
+#   non-blank lines that are not valid JSON objects, from crash-torn or
+#   externally corrupted staging — are moved out of every staging file
+#   this pass reads (both classes: corpus scan and quarantine queue)
+#   into <name>.corrupt (ordered-dedup merge, atomic), the staging file
+#   is rewritten without them, and one staging_warnings entry per file
+#   is emitted. The .corrupt file preserves the raw torn lines verbatim
+#   for inspection; re-detecting the same line on a crashed pass
+#   re-merges nothing (dedup by line text). This closes the R-9-noted
+#   observability gap ("line-level tears = R-6 .corrupt hygiene"): the
+#   debt is now visible instead of silently skipped by _read_jsonl.
+#
+#   FUTURE RULES (documented, deliberately NOT implemented): .has_key(k)
+#   -> `k in d` and py2 print statements are out of scope — both need
+#   argument/line rewrites that a span-splice cannot express safely,
+#   and NEITHER is in DEPRECATED_SYMBOLS, so the R-7 detector never
+#   quarantines them and a codemod rule would be dead code today. Add
+#   them to DEPRECATED_SYMBOLS + the rule tables TOGETHER (the sync
+#   test enforces the pairing) if detector coverage is ever extended.
+#
+#   License-stamping revisit (carried R-9 "revisit at R-6's
+#   revised-record shape"): DECIDED — revision_log does NOT reopen the
+#   per-record license question. Revised records keep their dataset
+#   provenance fields (source_dataset, sha, harvested_at), so the R-9
+#   ruling stands unchanged: license is a dataset-REVISION property,
+#   joinable via source_dataset + sha, and revision_log documents the
+#   REVISION (rules + timestamp + origin), not compliance.
+# ---------------------------------------------------------------------------
+
+# Replacement names for BARE deprecated symbols (method-call form). A
+# dotted symbol's replacement is simply its attr (np.bool -> bool); a
+# bare method's modern equivalent is this explicit table. A symbol in
+# DEPRECATED_SYMBOLS absent from both derivations makes _codemod_rules
+# raise — loud by design (R-7 contract style): a detector symbol the
+# codemod cannot fix would strand every matching record in the queue.
+_BARE_METHOD_REPLACEMENTS = {"iteritems": "items"}
+
+# Rule id used when the external revisor revises but does not report
+# which rules it applied (bounded, single string).
+_EXTERNAL_REVISION_RULE_ID = "external:audit_and_revise.revise_python_record"
+
+# Harvested_datasets statuses re-recordable by a reintegration (the
+# completed-row-loop family — see the taxonomy block's reintegration
+# note for the exclusions and their rationale).
+_REINTEGRATION_ROW_STATUSES = ("HARVESTED", "HARVESTED_DUP_ONLY", "HARVESTED_EMPTY", "YIELD_EXHAUSTED")
+
+
+def _codemod_rules() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """
+    Derives the deterministic codemod rule set from DEPRECATED_SYMBOLS
+    (single source of truth, shared with the R-7 detector via
+    _deprecated_symbol_patterns — the two sets stay in sync by
+    construction, and a pinned test walks every symbol).
+
+    Returns (dotted, bare):
+      dotted — attr name -> {"aliases": qualifier set, "replacement":
+               the bare attr, "rule_id": "<symbol>-><attr>"}. Both
+               spelled qualifier forms (np. / numpy.) are rewritten.
+      bare   — method name -> {"replacement", "rule_id"}; the rule
+               matches only the method-call form `.name(` — exactly the
+               R-7 detector's grammar (Call on an Attribute), so a bare
+               reference without a call is never touched.
+
+    Raises ValueError naming the symbol when a bare DEPRECATED_SYMBOLS
+    entry has no documented replacement.
+    """
+    dotted_attrs, bare_syms = _deprecated_symbol_patterns()
+    unknown = sorted(sym for sym in bare_syms if sym not in _BARE_METHOD_REPLACEMENTS)
+    if unknown:
+        raise ValueError(
+            "no codemod replacement defined for bare deprecated symbol(s): "
+            + ", ".join(unknown)
+            + " — add them to _BARE_METHOD_REPLACEMENTS (the codemod set must"
+            " cover every DEPRECATED_SYMBOLS entry)"
+        )
+    dotted: Dict[str, Dict[str, Any]] = {}
+    # sorted() for a deterministic rule_id when two spellings map to the
+    # same attr (np.bool / numpy.bool share the "bool" rule).
+    for symbol in sorted(DEPRECATED_SYMBOLS):
+        if "." not in symbol:
+            continue
+        attr = symbol.split(".", 1)[1]
+        if attr not in dotted_attrs:
+            continue
+        dotted.setdefault(
+            attr,
+            {
+                "aliases": dotted_attrs[attr],
+                "replacement": attr,
+                "rule_id": f"{symbol}->{attr}",
+            },
+        )
+    bare = {
+        sym: {"replacement": _BARE_METHOD_REPLACEMENTS[sym], "rule_id": f"{sym}->{_BARE_METHOD_REPLACEMENTS[sym]}"}
+        for sym in bare_syms
+    }
+    return dotted, bare
+
+
+def _apply_token_edits(source: str, edits: List[Tuple[Tuple[int, int], Tuple[int, int], str]]) -> str:
+    """
+    Splices token-span edits back into the original text. Every edit is a
+    (start, end, replacement) pair of tokenize positions; edits produced
+    by _rewrite_deprecated_code are always single-line and disjoint, so
+    the splice preserves every other byte of the source exactly —
+    comments, strings, spacing, line endings, everything.
+
+    Line splitting is on "\n" only (NOT str.splitlines, which also
+    breaks on \\f / \\v / \\x1c that tokenize does not treat as line
+    terminators — misaligned rows would splice into the wrong line).
+    """
+    if not edits:
+        return source
+    by_row: Dict[int, List[Tuple[int, int, str]]] = {}
+    for start, end, replacement in edits:
+        by_row.setdefault(start[0], []).append((start[1], end[1], replacement))
+    lines = source.split("\n")
+    for row_idx, row_edits in by_row.items():
+        # Rows are 1-based in tokenize positions; a harvested record can
+        # never reference a row past its own text, but stay defensive.
+        if not (1 <= row_idx <= len(lines)):
+            continue
+        line = lines[row_idx - 1]
+        for col_start, col_end, replacement in sorted(row_edits, reverse=True):
+            line = line[:col_start] + replacement + line[col_end:]
+        lines[row_idx - 1] = line
+    return "\n".join(lines)
+
+
+def _rewrite_deprecated_code(source: str) -> Tuple[str, List[str]]:
+    """
+    Deterministic token-level codemod for one record's full_code (R-6).
+
+    Walks the tokenize stream for the DEPRECATED_SYMBOLS grammar:
+      - dotted:  NAME <np|numpy> OP"." NAME <attr>   -> replaced by the
+                 bare attr name (bool / int) — the whole qualifier span
+                 is spliced out.
+      - bare:    OP"." NAME <iteritems> OP"("        -> the method name
+                 is replaced (items); only the called-method form
+                 matches, mirroring the R-7 detector exactly.
+    STRING and COMMENT tokens are never inspected, so text that merely
+    mentions a deprecated API survives byte-for-byte.
+
+    Returns (rewritten_source, sorted unique rule ids applied). Never
+    raises: untokenizable source (SyntaxError-class quarantines) is
+    returned unchanged with [] — the record simply keeps its queue slot.
+    """
+    if not isinstance(source, str) or not source:
+        return (source if isinstance(source, str) else ""), []
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (tokenize.TokenError, SyntaxError, ValueError):
+        return source, []
+    dotted, bare = _codemod_rules()
+    # alias name -> {attr name: rule} for the dotted grammar
+    alias_index: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for attr, rule in dotted.items():
+        for alias in rule["aliases"]:
+            alias_index.setdefault(alias, {})[attr] = rule
+    edits: List[Tuple[Tuple[int, int], Tuple[int, int], str]] = []
+    applied: set = set()
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.type != tokenize.NAME:
+            i += 1
+            continue
+        attrs_for_alias = alias_index.get(tok.string)
+        if (
+            attrs_for_alias is not None
+            and i + 2 < len(tokens)
+            and tokens[i + 1].type == tokenize.OP
+            and tokens[i + 1].string == "."
+            and tokens[i + 2].type == tokenize.NAME
+            and tokens[i + 2].string in attrs_for_alias
+        ):
+            rule = attrs_for_alias[tokens[i + 2].string]
+            # Splice out "np . bool" -> "bool": the replacement occupies
+            # the whole three-token span.
+            edits.append((tok.start, tokens[i + 2].end, rule["replacement"]))
+            applied.add(rule["rule_id"])
+            i += 3
+            continue
+        bare_rule = bare.get(tok.string)
+        if (
+            bare_rule is not None
+            and i > 0
+            and i + 1 < len(tokens)
+            and tokens[i - 1].type == tokenize.OP
+            and tokens[i - 1].string == "."
+            and tokens[i + 1].type == tokenize.OP
+            and tokens[i + 1].string == "("
+        ):
+            edits.append((tok.start, tok.end, bare_rule["replacement"]))
+            applied.add(bare_rule["rule_id"])
+            i += 1
+            continue
+        i += 1
+    return _apply_token_edits(source, edits), sorted(applied)
+
+
+def _coerce_external_revision_result(result: Any, original_code: Any) -> Optional[Tuple[str, List[str]]]:
+    """
+    Normalizes the external revisor's return into (revised_code,
+    rule_ids), or None when it offered no revision. Accepted shapes
+    (the package is absent here, so the contract is deliberately
+    generous and documented as untested-external): a revised record
+    dict, or a (record, rules) tuple where rules is a list of strings.
+    A result whose full_code is missing or identical to the original is
+    "no revision", never an error.
+    """
+    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], dict):
+        revised, info = result[0], result[1]
+    elif isinstance(result, dict):
+        revised, info = result, None
+    else:
+        return None
+    code = revised.get("full_code")
+    if not isinstance(code, str) or code == original_code:
+        return None
+    rules: List[str] = []
+    if isinstance(info, (list, tuple)) and info and all(isinstance(item, str) for item in info):
+        rules = [str(item) for item in info]
+    return code, (rules or [_EXTERNAL_REVISION_RULE_ID])
+
+
+def _external_revise_full_code(record: Dict[str, Any]) -> Tuple[Optional[str], List[str], bool]:
+    """
+    Calls the external revisor when it is available (HAS_FRESHNESS_AUDITOR
+    and an importable revise_python_record). Returns
+    (revised_code_or_None, rule_ids, failed).
+
+    failed=True means the hook RAISED — an implementation bug, not a
+    verdict: the caller degrades to the built-in codemod for that record
+    and counts the failure. A successful call is authoritative even when
+    it revises nothing (no built-in fallback on success — the external
+    package's judgment wins while it is functional). Two call shapes
+    are attempted: the documented (record, deprecated_symbols=...) and a
+    positional-only fallback for pre-signature package versions; any
+    exception from both counts as one failure.
+    """
+    if not (HAS_FRESHNESS_AUDITOR and revise_python_record is not None):
+        return None, [], False
+    original_code = record.get("full_code")
+    calls: List[Callable[Any]] = [
+        lambda: revise_python_record(dict(record), deprecated_symbols=DEPRECATED_SYMBOLS),
+        lambda: revise_python_record(dict(record)),
+    ]
+    for call in calls:
+        try:
+            result = call()
+        except Exception:
+            continue
+        coerced = _coerce_external_revision_result(result, original_code)
+        if coerced is None:
+            return None, [], False
+        return coerced[0], coerced[1], False
+    return None, [], True
+
+
+def _read_jsonl_strict(path: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """
+    Line-level-aware JSONL read for the R-6 .corrupt hygiene pass.
+    Returns (records, torn_lines): torn = non-blank lines that are not
+    valid JSON objects. Differs from _read_jsonl in two deliberate ways:
+    torn lines are REPORTED (not silently skipped) and the read uses
+    errors="replace" so an undecodable/externally corrupted file yields
+    torn lines instead of killing the pass.
+    """
+    records: List[Dict[str, Any]] = []
+    torn: List[str] = []
+    if not path.exists():
+        return records, torn
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            rec = json.loads(stripped)
+        except json.JSONDecodeError:
+            torn.append(line)
+            continue
+        if isinstance(rec, dict):
+            records.append(rec)
+        else:
+            torn.append(line)
+    return records, torn
+
+
+def _atomic_write_lines(path: Path, lines: List[str]) -> None:
+    """
+    Durable atomic plain-text line write (.corrupt hygiene target file):
+    the same temp + flush + fsync + os.replace discipline as
+    _atomic_write_jsonl, for raw non-JSON lines preserved verbatim.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        for line in lines:
+            fh.write(line.rstrip("\n") + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _quarantine_torn_lines(path: Path, torn_lines: List[str]) -> str:
+    """
+    Moves one staging file's torn lines to <name>.corrupt: ordered-dedup
+    merge with any existing .corrupt content, written atomically BEFORE
+    the caller rewrites the staging file without them — a crash between
+    the two writes can duplicate nothing (the merge is deduped by line
+    text, so a re-detecting pass appends nothing). Returns the warning
+    text for the caller's staging_warnings channel (R-9 surface).
+    """
+    corrupt_path = path.with_name(path.name + ".corrupt")
+    existing: List[str] = []
+    if corrupt_path.exists():
+        existing = [
+            line for line in corrupt_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.strip()
+        ]
+    merged: List[str] = []
+    seen: set = set()
+    for line in existing + [line for line in torn_lines if line.strip()]:
+        key = line.strip()
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(line)
+    _atomic_write_lines(corrupt_path, merged)
+    return (
+        f"moved {len(torn_lines)} corrupt line(s) to {corrupt_path.name}"
+        f" (line-level tear, .corrupt hygiene): {path.name}"
+    )
+
+
+def _load_row_payload(raw: Any) -> Dict[str, Any]:
+    """Tolerant schema_json parse for re-recording (torn -> {})."""
+    if isinstance(raw, str) and raw.strip():
+        try:
+            loaded = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+        return loaded if isinstance(loaded, dict) else {}
+    return {}
+
+
+def _stamp_revision_attempt(rec: Dict[str, Any], rule_ids: List[str], stamp: str) -> Dict[str, Any]:
+    """
+    The bounded still-stale marker (R-6): overwritten every pass, never
+    accumulated — {"at": pass timestamp, "rules": what the pass tried}.
+    The record's original audit_failures (its quarantine reason) are
+    deliberately kept as-is.
+    """
+    rec["revision_attempted"] = {"at": stamp, "rules": sorted(rule_ids)}
+    return rec
+
+
+def _revised_candidate_record(
+    rec: Dict[str, Any], revised_code: str, rule_ids: List[str], stamp: str
+) -> Dict[str, Any]:
+    """
+    The reintegrating record: dataset provenance fields are KEPT
+    (source_dataset, sha — the origin revision), harvested_at is
+    refreshed to the staging-write time, the stale audit_failures are
+    dropped (the candidate is re-audited FRESH), and revision_log
+    documents the revision (rules + timestamp + origin, bounded).
+    """
+    candidate = {
+        key: value
+        for key, value in rec.items()
+        if key not in ("audit_failures", "revision_attempted")
+    }
+    candidate["full_code"] = revised_code
+    candidate["harvested_at"] = stamp
+    candidate["revision_log"] = {
+        "rules": sorted(rule_ids),
+        "revised_at": stamp,
+        "source_dataset": str(rec.get("source_dataset") or "unknown"),
+        "source_sha": _dataset_sha_key(rec.get("sha")),
+    }
+    return candidate
+
+
+def revise_category(category: str, global_cfg: Dict[str, Any], state_db: HarvesterStateDB) -> Dict[str, Any]:
+    """
+    R-6 (H-2): drains one category's quarantine work queue (see the
+    section block comment above for the full semantics). Offline: no
+    Hub client, no LLM, no dataset streams. Returns the per-category
+    revise summary that run()'s manifest surfaces:
+
+      revised_records      records reintegrated into the corpus this
+                           pass (newly staged — duplicates of content
+                           already owned are counted by
+                           duplicates_skipped instead, mirroring the
+                           harvest loop's new-rows semantics)
+      revision_failed      records still stale after the codemod pass —
+                           they keep their queue slot, restamped with a
+                           bounded revision_attempted marker
+      quarantine_remaining records left in quarantine staging after the
+                           drain (the materialized quarantine.jsonl is
+                           rebuilt from exactly this remainder)
+      duplicates_skipped / cross_category_duplicates / staging_warnings
+                           reused R-4/R-9 counters and the R-9 warning
+                           channel (.corrupt hygiene events, external
+                           revisor failures)
+
+    Idempotent by construction on a drained queue: no quarantine files
+    -> no processing, no staging writes, no DB re-recordings, and the
+    compaction at the end is a no-diff rewrite.
+    """
+    out_dir = Path(global_cfg["output_dir"]) / category
+    out_dir.mkdir(parents=True, exist_ok=True)
+    holdout_ratio = global_cfg["eval_holdout_ratio"]
+    revise_stamp = datetime.now(timezone.utc).isoformat()
+
+    summary: Dict[str, Any] = {
+        "category": category,
+        "revised_records": 0,
+        "revision_failed": 0,
+        "quarantine_remaining": 0,
+        "duplicates_skipped": 0,
+        "cross_category_duplicates": 0,
+        "staging_warnings": [],
+    }
+
+    # Queue hygiene mirrors harvest_category's start-of-category pass:
+    # legacy one-shot migration (a legacy quarantine.jsonl IS queue
+    # content), then reconcile (orphan re-homes, superseded-slot drops,
+    # unattributable-file warnings). No start-of-pass compaction: the
+    # end-of-pass compaction below is the single materialization.
+    _migrate_legacy_tree(out_dir, category, state_db)
+    summary["staging_warnings"] = _reconcile_staging_versions(out_dir, category, state_db)
+
+    # .corrupt hygiene + present-in-corpus counts (per dataset), scanned
+    # from the corpus staging set with the same first-seen dedup rule the
+    # compaction uses (sorted files, first occurrence of a content hash
+    # owns it) — the counts feed the reintegration DB re-recordings.
+    corpus_counts: Dict[str, int] = {}
+    for path in _corpus_staging_files(out_dir):
+        records, torn = _read_jsonl_strict(path)
+        if torn:
+            summary["staging_warnings"].append(_quarantine_torn_lines(path, torn))
+            _atomic_write_jsonl(path, records)
+        seen: set = set()
+        for rec in records:
+            content_sha = _record_content_sha(rec)
+            if content_sha is None or content_sha in seen:
+                continue
+            seen.add(content_sha)
+            ds_id = str(rec.get("source_dataset") or "unknown")
+            corpus_counts[ds_id] = corpus_counts.get(ds_id, 0) + 1
+
+    # ---- pass 1 (classification, in memory): every queue file --------
+    external_failures = 0
+    handled_shas: set = set()
+    per_ds_new: Dict[str, int] = {}
+    per_ds_dup_drained: Dict[str, int] = {}
+    per_ds_remainders: Dict[str, int] = {}
+    pending: Dict[Tuple[str, Optional[str]], List[Dict[str, Any]]] = {}
+    drains: List[Tuple[Path, List[Dict[str, Any]]]] = []
+
+    for path in _quarantine_staging_files(out_dir):
+        records, torn = _read_jsonl_strict(path)
+        had_torn = bool(torn)
+        if torn:
+            summary["staging_warnings"].append(_quarantine_torn_lines(path, torn))
+        remainders: List[Dict[str, Any]] = []
+        drained_any = False
+        for rec in records:
+            ds_id = str(rec.get("source_dataset") or "unknown")
+            code = rec.get("full_code")
+            original_code = code if isinstance(code, str) else ""
+
+            revised_code: Optional[str] = None
+            rule_ids: List[str] = []
+            used_external = False
+            if HAS_FRESHNESS_AUDITOR and revise_python_record is not None:
+                ext_code, ext_rules, ext_failed = _external_revise_full_code(rec)
+                if ext_failed:
+                    # Hook bug, not a verdict: degrade loudly (counted
+                    # below) to the built-in codemod for this record.
+                    external_failures += 1
+                else:
+                    used_external = True
+                    revised_code, rule_ids = ext_code, ext_rules
+            if not used_external:
+                revised_code, rule_ids = _rewrite_deprecated_code(original_code)
+
+            if not rule_ids or revised_code is None or revised_code == original_code:
+                # Nothing applied, or the external revisor confirmed no
+                # revision: keep the queue slot with the marker.
+                remainders.append(_stamp_revision_attempt(rec, rule_ids, revise_stamp))
+                summary["revision_failed"] += 1
+                continue
+
+            candidate = _revised_candidate_record(rec, revised_code, rule_ids, revise_stamp)
+            is_fresh, _reasons = check_freshness(candidate, category)
+            if not is_fresh:
+                # The rewrite was not sufficient (e.g. a SyntaxError
+                # record the token codemod could still touch): the
+                # ORIGINAL keeps its slot; the marker records the
+                # attempt's rules.
+                remainders.append(_stamp_revision_attempt(rec, rule_ids, revise_stamp))
+                summary["revision_failed"] += 1
+                continue
+
+            content_sha = _content_sha256(candidate["full_code"])
+            if content_sha in handled_shas or state_db.lookup_category_occurrence(
+                content_sha, category
+            ) is not None:
+                # Modern form already owned in this category: the stale
+                # form's purpose is served — drain without a corpus row.
+                summary["duplicates_skipped"] += 1
+                per_ds_dup_drained[ds_id] = per_ds_dup_drained.get(ds_id, 0) + 1
+                drained_any = True
+                continue
+
+            # Fresh write — the normal R-4 claim path, no special cases.
+            claim = state_db.lookup_content(content_sha)
+            if claim is not None:
+                # Globally owned: the stored split wins (materialization
+                # reads it back from content_index); only the cross-
+                # category accounting differs.
+                if claim["first_category"] != category:
+                    summary["cross_category_duplicates"] += 1
+            else:
+                split = "eval" if is_eval_holdout(candidate, holdout_ratio) else "train"
+                state_db.claim_content(content_sha, split, ds_id, category)
+            handled_shas.add(content_sha)
+            pending.setdefault((ds_id, rec.get("sha")), []).append(candidate)
+            summary["revised_records"] += 1
+            per_ds_new[ds_id] = per_ds_new.get(ds_id, 0) + 1
+            drained_any = True
+
+        if remainders:
+            drains.append((path, remainders))
+            summary["quarantine_remaining"] += len(remainders)
+            for rec in remainders:
+                ds_id = str(rec.get("source_dataset") or "unknown")
+                per_ds_remainders[ds_id] = per_ds_remainders.get(ds_id, 0) + 1
+        elif drained_any or had_torn:
+            # Drained queue slot (or an all-torn file whose raw lines
+            # are preserved in .corrupt): the slot itself is removed —
+            # an empty quarantine file would only feed unattributable
+            # warnings on every later reconcile.
+            drains.append((path, []))
+
+    if external_failures:
+        summary["staging_warnings"].append(
+            f"external revise hook failed on {external_failures} record(s);"
+            " built-in codemods used"
+        )
+
+    # ---- pass 2 (durable, R-2 ordering): stage BEFORE draining -------
+    for (ds_id, raw_sha), recs in pending.items():
+        dest = _corpus_staging_path(out_dir, ds_id, raw_sha)
+        existing = {_record_content_sha(r): r for r in _read_jsonl(dest)}
+        merged = list(existing.values())
+        for rec in recs:
+            content_sha = _record_content_sha(rec)
+            if content_sha is None or content_sha in existing:
+                continue
+            merged.append(rec)
+            existing[content_sha] = rec
+        _atomic_write_jsonl(dest, merged)
+    for (ds_id, _raw_sha), recs in pending.items():
+        for rec in recs:
+            content_sha = _record_content_sha(rec)
+            if content_sha is not None:
+                state_db.claim_category_occurrence(content_sha, category, ds_id)
+
+    # Reintegration re-recordings (see the taxonomy block note): only
+    # datasets this pass actually drained something for, only rows in
+    # the completed-row-loop family, never HARVESTED with a zero count.
+    for ds_id in sorted(set(per_ds_new) | set(per_ds_dup_drained)):
+        row = state_db.dataset_row(ds_id, category)
+        if row is None:
+            continue
+        status_base = str(row.get("status") or "").split(":", 1)[0].strip()
+        if status_base not in _REINTEGRATION_ROW_STATUSES:
+            continue
+        new_count = per_ds_new.get(ds_id, 0)
+        records_saved = corpus_counts.get(ds_id, 0) + new_count
+        if records_saved <= 0:
+            # All revisions were duplicate drains of content other
+            # datasets own: the dataset's corpus contribution is still
+            # zero, so its zero-yield-family status stays truthful.
+            continue
+        quarantined = per_ds_remainders.get(ds_id, 0)
+        payload = {
+            **_load_row_payload(row.get("schema_json")),
+            "revised_records": new_count,
+            "quarantine_remaining": quarantined,
+        }
+        state_db.record_result(
+            ds_id,
+            category,
+            row["rank_source"],
+            row["sha"],
+            row["last_modified"],
+            "HARVESTED",
+            records_saved=records_saved,
+            quarantined=quarantined,
+            schema_map=payload,
+            license=row.get("license"),
+        )
+
+    # ---- the drain itself, then the materialization ------------------
+    for path, remainders in drains:
+        if remainders:
+            _atomic_write_jsonl(path, remainders)
+        else:
+            path.unlink()
+
+    _compact_category(out_dir, category, state_db, holdout_ratio)
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -2293,10 +3053,14 @@ def harvest_category(
 # no sort_keys needed):
 #   run                     header: generated_at (run start, UTC ISO),
 #                           config (path exactly as passed), category_scope
-#                           (resolved target list), harvester_version,
+#                           (resolved target list), mode ("harvest" |
+#                           "revise", R-6), harvester_version,
 #                           state_schema_version, categories_failed
 #   categories              per-category summaries (the harvest_category
-#                           return dicts, new R-9 counters included); a
+#                           return dicts, new R-9 counters included; in
+#                           revise mode, the revise_category summaries —
+#                           revised_records / revision_failed /
+#                           quarantine_remaining, R-6); a
 #                           FAILED category contributes
 #                           {"category": ..., "error": "<Type>: <msg>"}
 #                           (bounded to 500 chars) instead of a summary
@@ -2540,26 +3304,48 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
         }
         if payload.get("version_bump_purged_to_zero"):
             entry["version_bump_purged_to_zero"] = True
+        # R-6 sparse event flag (same idiom as version_bump_purged_to_zero):
+        # a revise pass reintegrated records for this dataset this run;
+        # the payload figure is per-dataset, the category summary carries
+        # the run total.
+        revised_n = payload.get("revised_records")
+        if isinstance(revised_n, int) and not isinstance(revised_n, bool) and revised_n > 0:
+            entry["revised_records"] = revised_n
         entries.append(entry)
     return entries
 
 
 def run(argv: Optional[List[str]] = None) -> int:
     """
-    R-9-hardened entry point (the pre-R-9 main() body). Returns a
-    process-style exit code: 0 when every attempted category completed,
-    1 when at least one category failed (the manifest and stdout record
-    which — a partial run is no longer a silent success).
+    R-9-hardened entry point (the pre-R-9 main() body), extended by the
+    R-6 revision mode. Returns a process-style exit code: 0 when every
+    attempted category completed, 1 when at least one category failed
+    (the manifest and stdout record which — a partial run is no longer a
+    silent success).
 
-    Hardening order matters: dependency guards (PyYAML, huggingface_hub)
-    fire BEFORE any work; the config is schema-validated (ConfigError
-    names the exact key paths); --category is resolved against the config
-    BEFORE any state-DB or network work (no DB file is created, no Hub
-    client is constructed for an unknown category).
+    Hardening order matters: the PyYAML guard fires before any work;
+    the huggingface_hub guard fires before any HARVEST work (the
+    --revise path is offline corpus maintenance and deliberately does
+    not require the Hub client); the config is schema-validated
+    (ConfigError names the exact key paths); --category is resolved
+    against the config BEFORE any state-DB or network work (no DB file
+    is created, no Hub client is constructed for an unknown category).
+
+    --revise (R-6): drains the quarantine work queue instead of
+    harvesting — per --category or all categories, writing the same
+    atomic incremental manifest (run header mode="revise", per-category
+    revise summaries with the drained counters, per-dataset entries
+    reflecting reintegration re-recordings).
     """
     parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
     parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
     parser.add_argument("--category", type=str, default=None, help="Run a single category (default: all)")
+    parser.add_argument(
+        "--revise",
+        action="store_true",
+        help="Revision stage: drain the quarantine work queue (deterministic codemods"
+        " + re-audit + reintegration) instead of harvesting; offline, no LLM/Hub calls",
+    )
     args = parser.parse_args(argv)
 
     # R-9 (H-5): friendly dependency guards BEFORE any work. A missing
@@ -2569,8 +3355,6 @@ def run(argv: Optional[List[str]] = None) -> int:
             "`PyYAML` package is required to read the configuration file; install it"
             " with `pip install PyYAML` (see requirements.txt)."
         )
-    if HfApi is None:
-        raise RuntimeError("`huggingface_hub` package is required to run the live harvester.")
 
     cfg = validate_config(yaml.safe_load(Path(args.config).read_text(encoding="utf-8")))
     global_cfg = cfg["harvester"]
@@ -2585,6 +3369,49 @@ def run(argv: Optional[List[str]] = None) -> int:
         )
     target_cats = [args.category] if args.category else list(categories.keys())
 
+    if args.revise:
+        # R-6: the revision stage — a corpus-maintenance mode, strictly
+        # outside the harvest loop. Offline by design: no HfApi guard,
+        # no Hub client, no LLM endpoint, no dataset streams.
+        state_db = HarvesterStateDB(global_cfg["state_db"])
+        manifest = {
+            "run": {
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "config": args.config,
+                "category_scope": list(target_cats),
+                "mode": "revise",
+                "harvester_version": HARVESTER_VERSION,
+                "state_schema_version": SCHEMA_VERSION,
+                "categories_failed": 0,
+            },
+            "categories": [],
+            "datasets": [],
+            "retention_policy": _RETENTION_POLICY_NOTE,
+            "records_saved_semantics": _RECORDS_SAVED_NOTE,
+        }
+        manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
+        try:
+            for cat in target_cats:
+                try:
+                    res = revise_category(cat, global_cfg, state_db)
+                    manifest["categories"].append(res)
+                    print(f"Revised '{cat}': {res}")
+                except Exception as exc:
+                    # Same per-category isolation contract as harvest.
+                    error_text = f"{type(exc).__name__}: {exc}"[:500]
+                    manifest["categories"].append({"category": cat, "error": error_text})
+                    manifest["run"]["categories_failed"] += 1
+                    print(f"FAILED '{cat}': {error_text}")
+                manifest["datasets"].extend(_category_manifest_entries(state_db, cat))
+                _atomic_write_json(manifest_path, manifest)
+        finally:
+            state_db.close()
+        print(f"Saved handoff manifest -> {manifest_path}")
+        return 1 if manifest["run"]["categories_failed"] else 0
+
+    if HfApi is None:
+        raise RuntimeError("`huggingface_hub` package is required to run the live harvester.")
+
     api = HfApi()
     state_db = HarvesterStateDB(global_cfg["state_db"])
 
@@ -2595,6 +3422,7 @@ def run(argv: Optional[List[str]] = None) -> int:
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "config": args.config,
             "category_scope": list(target_cats),
+            "mode": "harvest",
             "harvester_version": HARVESTER_VERSION,
             "state_schema_version": SCHEMA_VERSION,
             "categories_failed": 0,
