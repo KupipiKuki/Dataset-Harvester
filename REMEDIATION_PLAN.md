@@ -39,7 +39,7 @@ P3:  R-16 (repo/CI/ops baseline) ─→ A-1 (audit closure addendum, orchestrato
 
 Rationale: R-5 first so the status matrix is stable before R-8 adds `LICENSE_BLOCKED` and R-9 builds counters/manifest over the final status set. R-7 before R-6 because the revision stage must re-audit with the new AST-based checker. R-6 last in P1 (largest feature, builds on quarantine-staging work queue). Effort remaining ≈ 14 dd (P1: 7, P2: 5.5, P3: 1.5).
 
-Probe end-state: after R-5, R-7, R-10 the tally reaches **0/13 confirmed**. `probe_findings.py` then inverts purpose — see R-16 brief for sentinel conversion (its exit code is 0 only while ALL defects reproduce; never gate CI on it as-is).
+Probe end-state: after R-5, R-7, R-10 the tally reaches **0/13 confirmed** — **ACHIEVED 2026-11-27 (R-10 audited; probe file unmodified).** `probe_findings.py` then inverts purpose — see R-16 brief for sentinel conversion (its exit code is 0 only while ALL defects reproduce; never gate CI on it as-is).
 
 ---
 
@@ -92,7 +92,7 @@ Row: deterministic codemods (libcst) for quarantined records → re-audit → `r
 - **[carried R-5 audit]** brief note: successful reintegration (fresh-write → HARVESTED) resets the shared failure streak, so datasets sitting at HARVESTED_EMPTY attempts ≤2 when R-6 lands self-heal — do not add separate attempt bookkeeping for revised records.
 - Acceptance (row): quarantined `iteritems`/`np.bool` records come back revised and pass `check_freshness`; quarantine behaves as a drained work queue.
 
-### R-10 — AST slicer: decorators + async (P2, ~0.5 dd) — retires P2a/P2b → tally 0/13
+### R-10 — AST slicer: decorators + async (P2, ~0.5 dd) — retires P2a/P2b → tally 0/13 — ✅ DONE 2026-11-27
 Row: include decorator lines, support `ast.AsyncFunctionDef`; document top-level-only policy.
 - Slice start = `min(decorator_list[0].lineno, node.lineno) - 1`; handle `ast.AsyncFunctionDef` identically; docstring-header logic must skip decorators correctly.
 - Document top-level-only (no class methods / nested funcs) as explicit policy in the docstring.
@@ -117,8 +117,10 @@ Row: wire `seq_len`→`max_chars` derivation and `verifier`→freshness-strategy
 - Prefer wiring: `max_chars` derives from per-category `seq_len` (documented formula, e.g. chars ≈ seq_len × 4 with floor/ceiling — auditor rules); `verifier` selects the R-7 strategy (`python_ast_exec`, `java_static`, `sympy_symbolic`→passthrough, `factual_qa`→passthrough).
 - grep acceptance: every key in `categories.yaml` read by code, or key removed. R-9's config validation must then enforce the full schema (coordinate).
 
-### R-15 — Test expansion & harness hardening (P2, ~2 dd, AFTER R-5/R-7)
+### R-15 — Test expansion & harness hardening (P2, ~2 dd, AFTER R-5/R-7/R-10)
 Row: all untested §4 paths; `HAS_FRESHNESS_AUDITOR` injectable; mock API mirrors hub 1.x contract (incl. `datetime` `last_modified`); probe-derived regressions. **Rebase acceptance: "≥25 tests" already exceeded (73+) — the binding target is ≥85% coverage of the harvester module** and green-with-and-without `dataset_freshness_auditor` importable.
+- **[carried R-10 audit, first-touch]** doc tidy in `tests/test_remediation_r10.py` (:467-472 comment describes the iter-2 rejected implementation — must state the shipped `re.split` C-tokenizer model) + scope the "byte-identical to pre-R-10" claims (module docstring :1024, r10 test header) to exclude the RC2 row-split corrections + 6.1 qualifier on the output-identity clause.
+- **[carried R-10 audit]** slicer coverage: degenerate inputs ("" / whitespace-only / SyntaxError / decorator-without-def / one-liner) as repo tests, decorated-follows-undecorated adjacency pin, decorator-anchoring pinned on the CI matrix (3.11/3.13 — makes the "verified on CPython 3.14" claim evidential).
 - **[carried R-1]** pin strict-path negatives: numeric/garbage `is_raw_code_file`, non-string `header_col` as unit tests.
 - **[carried R-3]** pin last_modified-only reset + interleaved-error streak semantics (post-R-5 decision).
 - **[carried R-4]** pin `cross_category_duplicates==1` across sha bumps; race-branch pin is MOOTED BY DELETION (R-2 removed the branch — record, don't resurrect).
@@ -141,6 +143,7 @@ Row: pyproject.toml, CI (pytest+pyflakes, py 3.11/3.13), logging migration, `ens
 - **[carried R-8 audit]** CLI-ify the DELETE-row recovery for LICENSE_BLOCKED/YIELD_EXHAUSTED/ERROR_EXHAUSTED (operator widens allowlist or fixes LLM → one command re-qualifies); optional one-off license backfill pass for pre-R-8 NULL rows; operator-doc line for the stale-block recovery path.
 - **[carried R-2 craft]** convert process-prose NOTE comments (harvester ~:493, ~:1271 "QAQC iter-1" phrasing) to plain engineering notes.
 - **[carried R-6 audit]** (a) purge-flag clearance: drop `version_bump_purged_to_zero` on HARVESTED re-record with records_saved>0 (bundle with the R-9 precision item); (b) cross-file corpus-count dedup for the reintegration re-record path (rare +1 over-count edge); (c) sweep `.corrupt.tmp` + manifest `.tmp` alongside staging `.tmp`; (d) MODULE SPLIT PLAN (revision stage / observability / state DB) — module is ~3167 lines; (e) nested-attribute codemod parity guard (skip rewrite when the dotted target is preceded by `.`) + negative test.
+- **[carried R-10 audit]** (a) `ensure_ascii=False` is a content-fidelity landmine: raw U+2028/U+0085/U+2029 break the three `splitlines()` readers (:1461/:2133/:2178) → silent record corruption. Either keep `ensure_ascii=True` for record lines, or convert those readers to the newline-exact `re.split(r"\r\n|\r|\n")` model in the SAME change — never one without the other; (b) `_apply_token_edits` (`tokenize` module, `\n`-only rows) is self-consistent and correct — add a comment/test recording why, so nobody "fixes" it to match the slicer's C-tokenizer model; (c) probe sentinel conversion is now load-bearing (0/13 → script always exits 1): `--expect-fixed`/pytest wrapper before any CI reference; P8's detail prose is stale since R-4 (probes frozen — don't quote); (d) run `git worktree prune` during baseline setup (done for the two R-10 scratch trees).
 - Verify `datasets` actually installs/works in target env (audit Appendix C anomaly).
 
 ### A-1 — Audit closure addendum (orchestrator-owned, after P3)

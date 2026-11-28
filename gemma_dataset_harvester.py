@@ -993,17 +993,90 @@ def ask_gemma_schema_map(
 
 
 def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[str, str]]:
-    """Extracts standalone Python functions (header, full_code) within NCM window bounds."""
+    """
+    Extracts standalone TOP-LEVEL Python functions as (header, full_code)
+    pairs within NCM window bounds.
+
+    R-10 (M-1) semantics, superseding the decorator-dropping, sync-only
+    baseline:
+
+    - DECORATORS are included in full_code: the slice starts at the FIRST
+      decorator's line (verified on CPython 3.14: a decorator node is
+      anchored at its EXPRESSION's first token, which sits on the '@' line
+      for every ordinary spelling — plain, stacked, and multi-line call
+      arguments like '@functools.wraps(\\n    fn\\n)'). The one exotic
+      spelling whose expression starts on a LATER line — '@' followed by a
+      line-broken parenthesized expression, e.g. '@(\\n    staticmethod\\n)'
+      — anchors BELOW its '@'; it is detected (no '@' at or before the
+      expression token on its own line) and corrected by scanning up to
+      the closest '@'-opening line, so the decorator's '@' is never
+      clipped. Lines between an '@' and its expression belong to the same
+      logical line, so that closest '@'-initial line is exactly this
+      decorator's.
+    - HEADER deliberately EXCLUDES decorator lines (documented decision,
+      flagged for audit): the header is the def line through the docstring
+      — the contract/natural-language side of the header->code pair —
+      while the decorator is runtime plumbing that belongs to the CODE the
+      model must produce, and full_code keeps it, so no semantic content
+      is lost from the corpus. The decorators + header therefore remain
+      a strict prefix of full_code; the header itself anchors at the
+      `def` line and excludes decorator lines by the documented decision,
+      and undecorated functions are byte-identical to pre-R-10 behavior.
+    - ASYNC: ast.AsyncFunctionDef is handled identically to
+      ast.FunctionDef (await / async-with bodies slice the same way).
+    - WINDOW BOUNDS: the 4 <= span <= max_lines line window counts
+      DECORATOR lines, consistently with full_code including them (a
+      38-line def with a 2-line decorator sits exactly at the default
+      max_lines=40 boundary; 39 def lines + 2 decorator lines = 41 is
+      excluded).
+    - TOP-LEVEL ONLY (explicit policy, audit M-1): only module-level defs
+      are sliced. Class methods and functions nested inside other
+      functions/classes are intentionally skipped — they typically depend
+      on enclosing-scope state (self, closures, class attributes) and so
+      are not standalone header->code training units.
+    """
     try:
         tree = ast.parse(source_code)
     except SyntaxError:
         return []
 
-    lines = source_code.splitlines()
+    # R-10 iter-3 (QAQC F1): the row split must mirror CPython's
+    # TOKENIZER line model exactly — source lines break on \r\n, bare \r,
+    # and \n (ast linenos increment on all three) but NOT on \f / \v /
+    # \x1c…. str.splitlines() OVER-splits: it also breaks on \f etc.,
+    # desynchronizing rows from ast linenos — a form-feed page break
+    # between two functions silently dropped one record
+    # (qa_qc/reports/R-10_iter1_ff_probe.py). The iter-2 attempt
+    # (split("\n") + rstrip("\r")) UNDER-split: bare \r IS a line break
+    # to the tokenizer but not to split("\n"), so CR-only sources
+    # regressed to the same silent-loss class — decorated CR-only
+    # sources lost their record entirely (qa_qc/reports/
+    # R-10_iter2_qa.md, finding F1). re.split below matches the
+    # tokenizer exactly: \f never splits (the ff fix preserved), bare
+    # \r splits again (the F1 regression fixed), and \r\n is consumed
+    # as ONE terminator — byte-identical output to the original
+    # splitlines for LF and CRLF sources, so record content hashes
+    # (split ownership, dedup, presence) do not shift.
+    lines = re.split(r"\r\n|\r|\n", source_code)
     results = []
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.body:
-            start, end = node.lineno - 1, node.end_lineno
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            if node.decorator_list:
+                # decorator_list is source-ordered: [0] is the topmost '@'.
+                first_dec = node.decorator_list[0]
+                start = min(first_dec.lineno, node.lineno) - 1
+                # Exotic '@' spelling correction (see docstring): the
+                # expression token is NOT preceded by '@' on its own line,
+                # so the '@' line sits above — pull the start back to it.
+                if "@" not in lines[first_dec.lineno - 1][: first_dec.col_offset]:
+                    j = first_dec.lineno - 2
+                    while j >= 0 and not lines[j].lstrip().startswith("@"):
+                        j -= 1
+                    if j >= 0:
+                        start = j
+            else:
+                start = node.lineno - 1
+            end = node.end_lineno
             if 4 <= (end - start) <= max_lines:
                 body_start = node.body[0].lineno - 1
                 if (
@@ -1012,7 +1085,9 @@ def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[
                     and isinstance(node.body[0].value.value, str)
                 ):
                     body_start = node.body[0].end_lineno
-                header = "\n".join(lines[start:body_start]).strip()
+                # Header anchors at the DEF line (decorators excluded by
+                # the documented decision above), not at the slice start.
+                header = "\n".join(lines[node.lineno - 1 : body_start]).strip()
                 full_code = "\n".join(lines[start:end]).strip()
                 if header and body_start < end:
                     results.append((header, full_code))
