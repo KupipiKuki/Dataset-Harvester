@@ -330,7 +330,14 @@ def test_license_recorded_on_every_status_family(tmp_path, monkeypatch):
         ("Apache-2.0", True),
         ("bsd-3-clause", True),  # wildcard
         ("BSD-2-Clause", True),
-        ("cc-by-nc-4.0", True),  # matches the deliberately broad cc-by* pattern
+        ("cc-by", True),  # exact pattern, no wildcard
+        ("cc-by-4.0", True),  # explicit version pattern
+        ("cc-by-sa", True),  # exact pattern
+        ("cc-by-sa-4.0", True),  # versioned share-alike via cc-by-sa-*
+        ("cc-by-nc-4.0", False),  # NC blocked under the narrowed patterns
+        ("cc-by-nd-4.0", False),  # ND blocked
+        ("cc-by-nc-sa-4.0", False),  # NC combinations blocked
+        ("cc-by-2.0", False),  # not in the explicit list — deliberate strictness
         ("gpl-3.0", False),
         ("cc-by-4.0 | mit", True),  # multi-license: every part passes
         ("cc-by-4.0 | gpl-3.0", False),  # one disallowed part blocks
@@ -338,7 +345,8 @@ def test_license_recorded_on_every_status_family(tmp_path, monkeypatch):
     ],
 )
 def test_license_matching_wildcards_and_case(license_value, expected):
-    assert gh._license_allowed(license_value, ["mit", "apache-2.0", "bsd-*", "cc-by*"]) is expected
+    allowlist = ["mit", "apache-2.0", "bsd-*", "cc-by", "cc-by-3.0", "cc-by-4.0", "cc-by-sa", "cc-by-sa-*"]
+    assert gh._license_allowed(license_value, allowlist) is expected
 
 
 @pytest.mark.parametrize(
@@ -349,14 +357,20 @@ def test_license_matching_wildcards_and_case(license_value, expected):
         ("Apache-2.0", True),
         ("bsd-3-clause", True),
         ("BSD-2-Clause", True),
+        ("cc-by", True),  # attribution accepted
+        ("cc-by-3.0", True),
         ("cc-by-4.0", True),
-        ("cc-by-nc-4.0", True),  # NOTE: "cc-by*" is deliberately broad
-        ("cc-by-sa-4.0", True),
+        ("cc-by-sa", True),  # share-alike accepted
+        ("cc-by-sa-4.0", True),  # versioned share-alike via cc-by-sa-*
         ("cc0-1.0", True),
         ("CC0-1.0", True),
         ("public-domain", True),
         ("unlicense", True),
         ("other", True),
+        ("cc-by-nc-4.0", False),  # NC blocked by the narrowed default
+        ("cc-by-nd-4.0", False),  # ND blocked
+        ("cc-by-nc-sa-4.0", False),  # NC combinations blocked
+        ("cc-by-2.0", False),  # not in the explicit list — deliberate strictness
         ("gpl-3.0", False),
         ("agpl-3.0", False),
         ("cc-by-nc-4.0 | gpl-3.0", False),
@@ -364,8 +378,10 @@ def test_license_matching_wildcards_and_case(license_value, expected):
     ],
 )
 def test_default_allowlist_composition(license_value, expected):
-    """The auditor-ruled default: permissive OS/CC-BY/public tags pass;
-    copyleft (GPL/AGPL) and unrecognized licenses are blocked."""
+    """The owner-narrowed default (2026-11-27, qa_qc/cycle_log.md): CC-BY
+    (attribution) and CC-BY-SA (share-alike) pass; NC/ND variants and
+    combinations are BLOCKED out of the box, as are copyleft (GPL/AGPL)
+    and unrecognized licenses."""
     assert gh._license_allowed(license_value, list(gh.DEFAULT_LICENSE_ALLOWLIST)) is expected
 
 
@@ -384,7 +400,7 @@ def test_default_policy_config_missing_keys_are_permissive(tmp_path, monkeypatch
         db,
         dataset_loader=_loader([{"content": CODE_A}]),
     )
-    assert res["datasets_harvested"] == 1  # cc-by* passes the default list
+    assert res["datasets_harvested"] == 1  # cc-by-4.0 passes the narrowed default list (explicit pattern)
     # and gpl-3.0 is blocked by the very same default
     db2 = _db(tmp_path, "defaults2")
     ds2 = _DS("org/gpl", "sha1", "2026-01-01", card_data=_Card("gpl-3.0"))
@@ -400,6 +416,35 @@ def test_default_policy_config_missing_keys_are_permissive(tmp_path, monkeypatch
     assert llm_calls["llm"] == 1  # only the allowed dataset reached the LLM
     db.close()
     db2.close()
+
+
+def test_default_config_blocks_nc_licensed_dataset_pre_llm(tmp_path, monkeypatch):
+    """Owner ruling (2026-11-27, qa_qc/cycle_log.md): NC variants are
+    excluded OUT OF THE BOX — a default-config harvest (no license keys at
+    all, i.e. the pre-R-8 config shape every existing caller uses) must
+    block an NC-licensed dataset before spending a stream-open or LLM
+    call."""
+    llm_calls = _spy_schema_map(monkeypatch, VALID_MAP)
+    stream_calls = {"loader": 0}
+    db = _db(tmp_path, "defaultnc")
+    cfg = _cfg(tmp_path, "defaultnc")  # NO license keys -> DEFAULT allowlist
+    ds = _DS("org/nc-default", "sha1", "2026-01-01", card_data=_Card("cc-by-nc-4.0"))
+
+    res = harvest_category(
+        "physics",
+        {"search_query": "physics", "modality": "text"},
+        cfg,
+        _EnrichedAPI([ds]),
+        db,
+        dataset_loader=_loader([{"content": CODE_A}], stream_calls),
+    )
+    assert llm_calls["llm"] == 0  # zero LLM calls, default config
+    assert stream_calls["loader"] == 0  # zero stream rows consumed
+    assert res["datasets_harvested"] == 0
+    row = db.dataset_row("org/nc-default", "physics")
+    assert row["status"] == "LICENSE_BLOCKED"
+    assert row["license"] == "cc-by-nc-4.0"  # provenance kept for the audit trail
+    db.close()
 
 
 # ----------------------------------------------- (d) missing-license policies

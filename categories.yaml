@@ -7,13 +7,20 @@ harvester:
   # R-8 license compliance gate. fnmatch patterns, matched case-insensitively
   # against each dataset's upstream license; a dataset whose license matches
   # NO pattern is skipped pre-LLM with LICENSE_BLOCKED status. Multi-license
-  # datasets pass only when EVERY listed license passes. NOTE: "cc-by*" also
-  # matches -nc-/-sa- variants — narrow it here for stricter compliance.
+  # datasets pass only when EVERY listed license passes. Owner ruling
+  # (2026-11-27): NC/ND variants (cc-by-nc-*, cc-by-nd-*, and combinations
+  # like cc-by-nc-sa-*) are BLOCKED BY DEFAULT; attribution (cc-by) and
+  # share-alike (cc-by-sa) are accepted. Widen deliberately here only if
+  # your deployment's compliance posture allows it.
   license_allowlist:
     - "mit"
     - "apache-2.0"
     - "bsd-*"
-    - "cc-by*"
+    - "cc-by"
+    - "cc-by-3.0"
+    - "cc-by-4.0"
+    - "cc-by-sa"
+    - "cc-by-sa-*"
     - "cc0-*"
     - "public-domain"
     - "unlicense"

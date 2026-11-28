@@ -1671,16 +1671,25 @@ def _compact_category(out_dir: Path, category: str, state_db: HarvesterStateDB, 
 # keys fall back to the permissive defaults below.
 # ---------------------------------------------------------------------------
 
-# Default permissive allowlist (auditor-ruled composition). NOTE: "cc-by*"
-# is deliberately broad — it also matches -nc-/-sa- variants; operators
-# tightening compliance narrow it in categories.yaml. "other" and
-# "public-domain" cover the Hub's generic tags for unclassified/public
-# content.
+# Default allowlist, narrowed by owner ruling (2026-11-27, recorded in
+# qa_qc/cycle_log.md): the blanket "cc-by*" pattern is replaced with
+# explicit cc-by / cc-by-sa patterns, so NC/ND variants (cc-by-nc-*,
+# cc-by-nd-*, and combinations like cc-by-nc-sa-*) are deliberately NOT
+# matched -> LICENSE_BLOCKED out of the box. Attribution (cc-by) and
+# share-alike (cc-by-sa) are accepted. Unlisted versions such as
+# cc-by-2.0 do not match either (deliberate strictness — add them here
+# or in categories.yaml only if the deployment's compliance posture
+# allows). "other" and "public-domain" cover the Hub's generic tags for
+# unclassified/public content.
 DEFAULT_LICENSE_ALLOWLIST = (
     "mit",
     "apache-2.0",
     "bsd-*",
-    "cc-by*",
+    "cc-by",
+    "cc-by-3.0",
+    "cc-by-4.0",
+    "cc-by-sa",
+    "cc-by-sa-*",
     "cc0-*",
     "public-domain",
     "unlicense",

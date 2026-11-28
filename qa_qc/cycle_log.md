@@ -120,4 +120,10 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
   - R-12: discovery_errors as list-counter (staging_warnings pattern), surfaced per rank source in manifest.
   - R-6: reuse _STATUS_SUMMARY_KEYS + per-dataset entry pattern for revised/drained counters; run(argv) argparse slots recovery flags for R-16 CLI.
 
-## MICRO-1 — owner-mandated license allowlist narrowing (R-8 follow-up) — QUEUED→see next entry
+## MICRO-1 — owner-mandated license allowlist narrowing (R-8 follow-up) — DONE 2026-11-27
+- cycle: coder → scoped QAQC (no separate audit pass — remedy shape was prescribed by the R-8 auditor; QAQC was the final gate)
+- owner decision executed: NARROW — NC/ND excluded out of the box. `DEFAULT_LICENSE_ALLOWLIST` 8→12 entries: blanket `cc-by*` replaced by explicit `cc-by`, `cc-by-3.0`, `cc-by-4.0`, `cc-by-sa`, `cc-by-sa-*` (mit/apache-2.0/bsd-*/cc0-*/public-domain/unlicense/other unchanged); `categories.yaml` mirrored order-exact; policy DATA only — fnmatch/gate/validator machinery byte-identical.
+- behavior change (pinned): `cc-by-nc-*`, `cc-by-nd-*`, NC/SA combos, and unlisted versions (cc-by-1.0/2.0 — deliberate strictness) → LICENSE_BLOCKED by default; cc-by + cc-by-sa families allowed; existing deployments see NC datasets blocked on next version change.
+- tests: r8 composition pin 17→23 params (cc-by-nc-4.0 True→False flip = the mandate), matching matrix 10→17 (hand-rolled allowlist updated — required for BLOCKED rows), new `test_default_config_blocks_nc_licensed_dataset_pre_llm` (default-config e2e: LICENSE_BLOCKED, 0 LLM, 0 loader). Suite 246 green; pyflakes 0; probes 2/13 no flips; shipped-yaml canary green.
+- evidence: `qa_qc/reports/MICRO-1_qa.md` (PASS; 28-case firsthand matrix, parity order-exact, adaptations ratified as stronger pins, r9 synthetic cc-by* input untouched). QAQC's single flag (stale `# cc-by* passes` comment at r8:403) fixed via coder one-liner before commit — R-5 truthfulness standard applied to test comments too.
+- provenance: owner ruling recorded in the R-8 entry above; auditor finding-3 recommendation implemented as prescribed. R-8 follow-up is CLOSED — precondition "before first live harvest" satisfied.
