@@ -1,0 +1,548 @@
+﻿diff --git a/gemma_dataset_harvester.py b/gemma_dataset_harvester.py
+index 6fd3fdf..1cd097b 100644
+--- a/gemma_dataset_harvester.py
++++ b/gemma_dataset_harvester.py
+@@ -55,6 +55,21 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
+   counter schema. Each touched dataset's state row is re-recorded as
+   HARVESTED (records_saved = present-in-corpus incl. revised), which
+   resets the R-5 shared failure streak.
++- Discovery & streaming robustness (R-12): every per-rank-source
++  list_datasets failure (auth, 429, network, expand contract) is
++  recorded as a bounded "source: Type: message" entry in the category
++  summary's discovery_errors list instead of the pre-R-12 silent
++  swallow, and a category where ALL THREE sources failed aborts loudly
++  (run() records the category-level error, exits nonzero); a source
++  answering with zero results is a SUCCESS, never an error. The preview
++  stream is closed/discarded BEFORE the blocking Gemma call and a FRESH
++  stream is opened for the bulk pass (HF HTTP-range streams must not
++  idle across the LLM call); the bulk scan tracks rows_scanned
++  (examined rows, dropped ones included) and flags TRUNCATED in
++  schema_json + the manifest's per-dataset entry when the row cap ΓÇö
++  not the dataset ΓÇö bound the scan below max_samples_per_dataset.
++  TRUNCATED is INFORMATIONAL: a signal, never a 12th status (taxonomy
++  frozen at 11), and it changes no re-eligibility semantics.
+ """
+ 
+ import argparse
+@@ -87,6 +102,18 @@ try:
+ except ImportError:
+     HfApi = None
+ 
++# R-12 (carried R-8 audit): the hub exception class for the server-side
++# HTTP-400 that list_datasets answers to an unsupported `expand` option
++# (live-verified 2026-11-27 on hub 1.33.0: expand=["license"] -> 400
++# "Invalid option: expected one of ... cardData ..."). Guarded exactly
++# like HfApi above: older hub lines without huggingface_hub.errors (and
++# hub-less test environments) run without it, and the expand-fallback
++# predicate below degrades to TypeError + duck-typed status checks.
++try:
++    from huggingface_hub.errors import BadRequestError as _HubBadRequestError
++except ImportError:
++    _HubBadRequestError = None
++
+ # Optional hook into your existing dataset_freshness_auditor package
+ try:
+     from dataset_freshness_auditor.scripts.audit_and_revise import audit_python_record
+@@ -2621,16 +2648,53 @@ def _license_allowlist_from_config(raw: Any) -> List[str]:
+     return cleaned or list(DEFAULT_LICENSE_ALLOWLIST)
+ 
+ 
++def _is_expand_fallback_exception(exc: BaseException) -> bool:
++    """
++    R-12 (carried R-8 audit): True when a failed ENRICHED list_datasets
++    call should be retried WITHOUT expand (the plain pre-R-8 call).
++
++    Retryable CONTRACT failures only ΓÇö everything else must PROPAGATE so
++    the R-12 discovery-error machinery (M-3) records it instead of a
++    retry masking the real cause:
++      - TypeError: every test double and pre-expand hub version (the
++        binding-level "no expand kwarg" signature) ΓÇö the pre-R-12
++        fallback contract, unchanged.
++      - BadRequestError: hub 1.x raises it for the server-side HTTP-400
++        the Hub answers to an unsupported expand option (live-verified
++        2026-11-27 on hub 1.33.0, see the import guard above).
++      - duck-typed 400: any exception exposing the failed response's
++        status_code (HfHubHTTPError.response.status_code on hub lines
++        lacking the dedicated class), or a bare .status_code ΓÇö so test
++        doubles and future hub variants express the same contract.
++    A 429/401/5xx/network error is NOT retryable here: it is orthogonal
++    to expand (the plain call would fail identically), so it propagates
++    to fetch_top_datasets' per-source error capture below.
++    """
++    if isinstance(exc, TypeError):
++        return True
++    if _HubBadRequestError is not None and isinstance(exc, _HubBadRequestError):
++        return True
++    response = getattr(exc, "response", None)
++    if getattr(response, "status_code", None) == 400:
++        return True
++    return getattr(exc, "status_code", None) == 400
++
++
+ def _list_datasets_enriched(api: Any, search_query: str, sort_key: str, limit: int) -> Any:
+     """
+     list_datasets with license enrichment (expand=["cardData", ...]).
+ 
+-    Falls back to the plain unenriched call on TypeError ΓÇö the signature
+-    every test double and pre-expand hub version presents ΓÇö so discovery
+-    never breaks when the kwarg is unsupported; those datasets simply
+-    carry no license (license_missing_policy then applies). Any other
+-    exception (network, HTTP) propagates to the caller's existing
+-    per-rank-source handling unchanged.
++    R-12 (carried R-8 audit): falls back to the plain unenriched call
++    when the enriched call fails with a CONTRACT error ΓÇö TypeError (the
++    signature every test double and pre-expand hub version presents) or
++    the HTTP-400 the Hub answers to an unsupported expand option
++    (BadRequestError on hub 1.x; see _is_expand_fallback_exception) ΓÇö so
++    discovery never breaks when the kwarg/option is unsupported; those
++    datasets simply carry no license (license_missing_policy then
++    applies). Any OTHER exception (network, auth, 429) propagates to the
++    caller's per-rank-source handling (R-12 discovery-errors), never
++    swallowed here: a non-TypeError expand failure previously fell into
++    the M-3 silent-swallow class.
+     """
+     try:
+         return api.list_datasets(
+@@ -2639,11 +2703,41 @@ def _list_datasets_enriched(api: Any, search_query: str, sort_key: str, limit: i
+             limit=limit,
+             expand=list(_LICENSE_EXPAND_PROPERTIES),
+         )
+-    except TypeError:
+-        return api.list_datasets(search=search_query, sort=sort_key, limit=limit)
++    except Exception as exc:
++        if _is_expand_fallback_exception(exc):
++            return api.list_datasets(search=search_query, sort=sort_key, limit=limit)
++        raise
++
++
++# R-12 (M-3): the three rank sources every category's discovery
++# attempts, in priority order. harvest_category's loud-abort check keys
++# off this exact set ("all rank sources failed" == every source below
++# recorded a discovery error).
++RANK_SOURCES = ("downloads", "likes", "trending_score")
++
++# R-12 (M-3): bounded one-line description of a discovery-source
++# exception (M-6 discipline: str(exc) of a network/HTTP error can embed
++# URLs, local paths and long server bodies, and no unbounded exception
++# text may reach a summary, manifest, or status column). The 120-char
++# cap leaves room for the source name and the all-sources-failed error
++# line inside run()'s 500-char manifest bound even when all three
++# sources fail.
++_DISCOVERY_ERROR_MAX_CHARS = 120
++
+ 
++def _describe_exception(
++    exc: BaseException, max_chars: int = _DISCOVERY_ERROR_MAX_CHARS
++) -> str:
++    """Bounded "<ExcType>: <message>" description, truncated to max_chars."""
++    return f"{type(exc).__name__}: {exc}"[:max_chars]
+ 
+-def fetch_top_datasets(api: Any, search_query: str, top_k: int) -> List[Tuple[str, Any]]:
++
++def fetch_top_datasets(
++    api: Any,
++    search_query: str,
++    top_k: int,
++    errors_out: Optional[Dict[str, str]] = None,
++) -> List[Tuple[str, Any]]:
+     """
+     Fetches top_k datasets by downloads, likes, and trending_score in order,
+     skipping duplicates and gated repos within the discovery pass.
+@@ -2652,20 +2746,38 @@ def fetch_top_datasets(api: Any, search_query: str, top_k: int) -> List[Tuple[st
+     the returned DatasetInfo objects carry cardData (license) where the
+     installed hub version supports it; unsupported expand signatures
+     degrade transparently to the plain call.
++
++    R-12 (M-3): a rank source whose listing RAISES (auth failure, 429,
++    network error, an expand contract error the plain retry also hits)
++    is recorded into errors_out[sort_key] as a bounded "<Type>: <message>"
++    string instead of the pre-R-12 silent `except Exception: continue` ΓÇö
++    an auth failure previously degraded a whole category to "zero
++    candidates" with an all-zeros summary and no warning. A source that
++    answers with ZERO results is NOT an error and records nothing, so
++    success-with-zero stays distinguishable from failure. errors_out is
++    optional and purely observational: omitted (or None), the call
++    behaves exactly as before. For the trending source, the 0.x
++    camelCase retry's failure is folded into the same entry: both
++    attempts share one transport, so the PRIMARY (snake_case) attempt's
++    exception is the recorded, diagnostic one.
+     """
+     seen_ids = set()
+     ordered: List[Tuple[str, Any]] = []
+ 
+-    for sort_key in ("downloads", "likes", "trending_score"):
++    for sort_key in RANK_SOURCES:
+         try:
+             results = list(_list_datasets_enriched(api, search_query, sort_key, top_k * 2))
+-        except Exception:
++        except Exception as exc:
+             if sort_key == "trending_score":
+                 try:
+                     results = list(_list_datasets_enriched(api, search_query, "trendingScore", top_k * 2))
+                 except Exception:
++                    if errors_out is not None:
++                        errors_out[sort_key] = _describe_exception(exc)
+                     continue
+             else:
++                if errors_out is not None:
++                    errors_out[sort_key] = _describe_exception(exc)
+                 continue
+ 
+         added_for_sort = 0
+@@ -2698,6 +2810,29 @@ _STATUS_SUMMARY_KEYS: Dict[str, str] = {
+ }
+ 
+ 
++def _close_stream_best_effort(stream: Any) -> None:
++    """
++    R-12 (M-4): releases a dataset stream at the moment the harvester is
++    done with it ΓÇö called on the PREVIEW stream before the blocking LLM
++    call and on the BULK stream after the row loop. Best effort and
++    never raises: hub `datasets` IterableDataset exposes .cleanup(),
++    file objects and plain generators .close() (the latter arms
++    GeneratorExit); an object with no closer (a list, a list-iterator
++    test double) is simply dropped for the GC. A closer that itself
++    raises (half-torn transport) is swallowed: the caller's next action
++    ΓÇö the LLM call or the outcome recording ΓÇö must not be held hostage
++    by teardown noise.
++    """
++    for attr in ("cleanup", "close"):
++        closer = getattr(stream, attr, None)
++        if callable(closer):
++            try:
++                closer()
++            except Exception:
++                pass
++            return
++
++
+ def harvest_category(
+     category: str,
+     cat_cfg: Dict[str, Any],
+@@ -2713,7 +2848,6 @@ def harvest_category(
+     out_dir = Path(global_cfg["output_dir"]) / category
+     out_dir.mkdir(parents=True, exist_ok=True)
+ 
+-    candidates = fetch_top_datasets(api, cat_cfg["search_query"], top_k=global_cfg["top_k"])
+     llm_cfg = global_cfg["local_llm"]
+     max_rows = global_cfg["max_samples_per_dataset"]
+     holdout_ratio = global_cfg["eval_holdout_ratio"]
+@@ -2749,8 +2883,9 @@ def harvest_category(
+         # visibility of its own.
+         "datasets_dup_only": 0,
+         # Per-run status counters over the FROZEN 11-status taxonomy
+-        # (no 12th status; R-12's TRUNCATED will be a schema_json signal,
+-        # not a status). Counted from the status STORED by record_result,
++        # (no 12th status; R-12's TRUNCATED IS a schema_json signal, not
++        # a status ΓÇö see the row-loop truncation decision below). Counted
++        # from the status STORED by record_result,
+         # so a zero-yield recording that hits the attempt cap surfaces
+         # here as yield_exhausted (its terminal status), not
+         # harvested_empty. error_exhausted completes the dead-letter pair
+@@ -2770,8 +2905,53 @@ def harvest_category(
+         # start-of-category reconciliation; the files are left in place
+         # by policy, so the warning is the only visible trace.
+         "staging_warnings": [],
++        # R-12 (M-3): per-rank-source discovery failures, staging_warnings
++        # list pattern (carried R-9 audit: "list-counter, surfaced per
++        # rank source in manifest"): bounded "<source>: <Type>: <message>"
++        # strings, empty when every source answered. Non-empty => the
++        # category's candidate set may be short because the Hub refused
++        # some rank sources this run. The count is len(list).
++        "discovery_errors": [],
+     }
+ 
++    # R-12 (M-3): capture per-rank-source discovery failures instead of
++    # the pre-R-12 silent swallow ΓÇö an auth failure, rate limit, or
++    # network error previously degraded a category to "zero candidates
++    # harvested" with an all-zeros summary and no warning.
++    discovery_errors: Dict[str, str] = {}
++    candidates = fetch_top_datasets(
++        api, cat_cfg["search_query"], top_k=global_cfg["top_k"], errors_out=discovery_errors
++    )
++    if discovery_errors:
++        summary["discovery_errors"] = [
++            f"{source}: {message}" for source, message in discovery_errors.items()
++        ]
++    # Loud abort (M-3): when EVERY rank source failed there is nothing to
++    # harvest AND nothing to skip ΓÇö returning the all-zeros summary above
++    # would be exactly the silent-failure mode the audit flagged. Raise
++    # instead: run()'s per-category isolation (R-9) turns this into the
++    # manifest's category-level {"category", "error"} entry, counts the
++    # category as failed, and the run exits nonzero, while the
++    # incremental manifest keeps covering every previously completed
++    # category. Raised BEFORE the staging heal block on purpose: a
++    # category that discovers nothing does no corpus work this run, and
++    # the staging set (the source of truth) stays exactly as the last
++    # successful run materialized it. One or two failing sources with at
++    # least one ANSWERING source never reach this branch ΓÇö the harvest
++    # proceeds, the summary's discovery_errors list surfaces the partial
++    # outage, and a source that answered with zero results is a success
++    # (fetch_top_datasets contract above).
++    if len(discovery_errors) == len(RANK_SOURCES):
++        raise RuntimeError(
++            "all rank sources failed ("
++            + "; ".join(
++                f"{source}: {discovery_errors[source]}"
++                for source in RANK_SOURCES
++                if source in discovery_errors
++            )
++            + ")"
++        )
++
+     # R-2 (C-2): versioned outputs. The staging directory
+     # <out>/<category>/staging/ is the source of truth; train/eval/
+     # quarantine.jsonl are materialized views of it. Compaction runs at
+@@ -2862,6 +3042,15 @@ def harvest_category(
+                     preview_rows.append(next(iterator))
+                 except StopIteration:
+                     break
++            # R-12 (M-4): close and discard the preview stream BEFORE the
++            # blocking Gemma call. The pre-R-12 code idled this same
++            # iterator across the up-to-60s LLM call and then RESUMED it
++            # for bulk consumption ΓÇö HF streaming is HTTP-range-backed,
++            # so the idle could surface as a confusing mid-harvest stall
++            # or failure. Closing on the EMPTY_DATASET path too: the
++            # stream answered, it is simply finished.
++            _close_stream_best_effort(stream)
++            del stream, iterator  # no accidental resume of the preview stream
+             if not preview_rows:
+                 _record(
+                     "EMPTY_DATASET",
+@@ -2938,6 +3127,31 @@ def harvest_category(
+             )
+             continue
+ 
++        # R-12 (M-4): open a FRESH stream for the bulk pass AFTER the LLM
++        # verdict ΓÇö never resume the preview iterator. Re-opening re-yields
++        # the preview rows, and that is CORRECT, not double-processing: the
++        # preview rows were only INSPECTED for the schema verdict, and the
++        # pre-R-12 code likewise re-examined them in its row loop
++        # (all_rows = list(preview_rows) + pulled rows). R-4's content
++        # ownership (handled_shas within this dataset, the DB presence
++        # ledger across datasets/runs) makes any true re-encounter a
++        # counted duplicate skip, so deterministic sources yield identical
++        # outcomes ΓÇö and a non-deterministic one simply contributes
++        # whatever its fresh stream yields. A fresh-open failure after
++        # acceptance records LOAD_ERROR like the preview open would have
++        # (bounded detail, R-5 backoff applies) instead of killing the
++        # category mid-loop.
++        try:
++            stream = loader(ds_id, split="train", streaming=True)
++            bulk_iterator = iter(stream)
++        except Exception as exc:
++            _record(
++                "LOAD_ERROR",
++                schema_map={**license_note, "error_detail": str(exc)[:500]},
++                license=license_value,
++            )
++            continue
++
+         saved_count = 0
+         quar_count = 0
+         # R-5 (carried R-4): per-dataset duplicate-skip count ΓÇö the signal
+@@ -2957,16 +3171,32 @@ def harvest_category(
+         # half ΓÇö it already covered the previous, claim-before-write order).
+         handled_shas: set = set()
+         harvest_stamp = datetime.now(timezone.utc).isoformat()
+-        all_rows = list(preview_rows)
+-        for _ in range(max_rows * 2):
++        # R-12 (M-5): rows_scanned counts every source row EXAMINED by the
++        # bulk scan ΓÇö pulled from the fresh stream AND run through the
++        # dedup/normalize/freshness pipeline ΓÇö including rows dropped as
++        # unmapped, oversize, or duplicate. The pre-R-12 code pre-pulled
++        # its whole budget into a list and then examined a prefix of it;
++        # merging pull and process here means no row is ever fetched
++        # without being examined (and counted).
++        rows_scanned = 0
++        # R-12 (M-5): scan budget ΓÇö the pre-R-12 code pulled at most
++        # max_rows * 2 rows BEYOND the preview rows; the fresh-stream
++        # design re-yields the preview rows as part of the scan, so the
++        # budget below preserves the exact examined-row ceiling
++        # (2 * max_samples_per_dataset + preview rows).
++        scan_cap = max_rows * 2 + len(preview_rows)
++        # R-12 (M-5): True when the scan ended on OUR CAP ΓÇö not on stream
++        # exhaustion and not on the saved target. Feeds the truncation
++        # decision after the loop.
++        scan_cap_reached = False
++        for _ in range(scan_cap):
++            if saved_count >= max_rows:
++                break
+             try:
+-                all_rows.append(next(iterator))
++                raw_row = next(bulk_iterator)
+             except StopIteration:
+                 break
+-
+-        for raw_row in all_rows:
+-            if saved_count >= max_rows:
+-                break
++            rows_scanned += 1
+             norm_records = normalize_row(raw_row, category, ds_id, schema_map)
+             for rec in norm_records:
+                 if saved_count >= max_rows:
+@@ -3040,6 +3270,39 @@ def harvest_category(
+                 else:
+                     summary["train_rows"] += 1
+                 saved_count += 1
++        else:
++            # for-else: the range ran out WITHOUT a break ΓÇö neither stream
++            # exhaustion nor the saved target ended the scan; our own cap
++            # did.
++            scan_cap_reached = True
++
++        # R-12 (M-5): TRUNCATED ΓÇö our row cap (not the dataset, not the
++        # saved target) bound the harvest: the scan examined its whole
++        # budget while records_saved stayed below
++        # max_samples_per_dataset, AND one probe pull confirms at least
++        # one more source row existed past the cap. The probe separates a
++        # cap that genuinely truncated from a stream that merely ENDED
++        # exactly at the budget ΓÇö the latter scanned everything the
++        # dataset had, so "truncated" would be a lie; a probe that raises
++        # a non-StopIteration error cannot CONFIRM unexamined rows
++        # existed, so it reports not-truncated (the stream failure itself
++        # is the louder signal). The probed row is discarded uncounted:
++        # rows_scanned counts EXAMINED rows only, and the probe runs
++        # BEFORE the bulk stream is closed ΓÇö a closer-armed stream (e.g. a
++        # generator's GeneratorExit) would otherwise answer the probe
++        # with a false StopIteration.
++        truncated = False
++        if scan_cap_reached and saved_count < max_rows:
++            try:
++                next(bulk_iterator)
++                truncated = True
++            except Exception:
++                truncated = False
++
++        # R-12 (M-4): the bulk stream is done ΓÇö close it best-effort too,
++        # then drop the references.
++        _close_stream_best_effort(stream)
++        del stream, bulk_iterator
+ 
+         # Stage-then-claim (R-2, handoff (a)): durable atomic staging
+         # writes FIRST (fsync + os.replace)...
+@@ -3088,7 +3351,42 @@ def harvest_category(
+         # Same-version re-attempts (count-capped re-eligibility) flag
+         # nothing: nothing was superseded.
+         prev_row = state_db.dataset_row(ds_id, category)
+-        final_payload = {**license_note, **schema_map, "duplicates_skipped": dup_skip_count}
++        final_payload = {
++            **license_note,
++            **schema_map,
++            "duplicates_skipped": dup_skip_count,
++            # R-12 (M-5): scan statistics ride the same schema_json payload
++            # (no column/schema-version bump ΓÇö schema_json is the
++            # established per-dataset extension surface; rows_scanned on
++            # every row-loop recording, so "records_saved < configured
++            # target" is now explainable from the DB alone).
++            "rows_scanned": rows_scanned,
++        }
++        if truncated:
++            # Sparse flag, the version_bump_purged_to_zero idiom.
++            #
++            # INFORMATIONAL ONLY ΓÇö deliberately NOT a 12th status (the
++            # taxonomy is FROZEN at 11 post-R-9; binding auditor
++            # directive). Truncation is a property of THIS run's scan
++            # against the operator's own cap configuration, so:
++            #   - it never changes the recorded status family (a truncated
++            #     scan that saved > 0 records is HARVESTED; all-duplicate
++            #     is HARVESTED_DUP_ONLY; zero-saved is HARVESTED_EMPTY ΓÇö
++            #     exactly the untruncated decision tree above), and
++            #   - it never changes re-eligibility: a truncated HARVESTED
++            #     row stays terminal-until-(sha, last_modified)-change,
++            #     exactly like every HARVESTED row.
++            # Alternative considered and REJECTED: treating truncated
++            # like the zero-yield family (re-eligible) would smuggle a
++            # 12th behavioral status through the needs_harvest matrix and
++            # re-scan every cap-bound dataset on every run forever under
++            # an unchanged cap ΓÇö the exact "retried forever" anti-pattern
++            # R-5's backoff state machine exists to kill. Operator
++            # recovery paths, both documented: an upstream version change
++            # re-enables the dataset under the new cap; or the shared
++            # DELETE-row procedure (R-5/R-8/R-16 recovery pattern) makes
++            # needs_harvest True again immediately.
++            final_payload["truncated"] = True
+         if (
+             saved_count == 0
+             and prev_row is not None
+@@ -3337,9 +3635,9 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
+     DB (read-only; category_rows is ordered by dataset_id, so the manifest
+     is stable). Each entry, in fixed key order: dataset_id, category,
+     rank_source, sha, last_modified, status, records_saved, quarantined,
+-    duplicates_skipped, license, updated_at ΓÇö plus the sparse event flag
+-    version_bump_purged_to_zero=true when this run's recording completed a
+-    row loop with zero staged corpus records on a changed upstream version.
++    duplicates_skipped, rows_scanned, license, updated_at ΓÇö plus the sparse
++    event flags version_bump_purged_to_zero / revised_records / truncated
++    when the recording's schema_json carries them.
+ 
+     license is listed for HARVESTED / HARVESTED_DUP_ONLY rows AND for
+     LICENSE_BLOCKED rows (carried R-8 audit directive: policy decisions must
+@@ -3347,7 +3645,12 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
+     duplicates_skipped is the per-dataset count stored on the dataset's
+     LATEST recording (this run for touched datasets, the last harvest for
+     skipped ones, 0 for pre-R-9 rows) ΓÇö the category summaries carry the
+-    run total. A corrupt/torn schema_json degrades to defaults (0 / no
++    run total. rows_scanned (R-12, M-5) is the bulk-scan examined-row count
++    of the LATEST recording (0 for pre-R-12 rows and for recordings that
++    never reached a row loop); truncated is the sparse INFORMATIONAL
++    signal that the scan cap ΓÇö not the dataset ΓÇö bound the harvest below
++    max_samples_per_dataset (never a status; the taxonomy is frozen at
++    11). A corrupt/torn schema_json degrades to defaults (0 / no
+     flag) rather than failing the manifest write.
+     """
+     entries: List[Dict[str, Any]] = []
+@@ -3364,6 +3667,10 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
+         dup_count = payload.get("duplicates_skipped", 0)
+         if isinstance(dup_count, bool) or not isinstance(dup_count, int):
+             dup_count = 0
++        # R-12 (M-5): same defensive-coercion idiom as duplicates_skipped.
++        scanned_count = payload.get("rows_scanned", 0)
++        if isinstance(scanned_count, bool) or not isinstance(scanned_count, int):
++            scanned_count = 0
+         entry = {
+             "dataset_id": row["dataset_id"],
+             "category": row["category"],
+@@ -3374,6 +3681,9 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
+             "records_saved": row["records_saved"],
+             "quarantined": row["quarantined"],
+             "duplicates_skipped": dup_count,
++            # R-12 (M-5): examined source rows of the recording's bulk scan
++            # (0 for pre-R-12 rows / pre-row-loop recordings).
++            "rows_scanned": scanned_count,
+             "license": row["license"],
+             "updated_at": row["updated_at"],
+         }
+@@ -3386,6 +3696,12 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
+         revised_n = payload.get("revised_records")
+         if isinstance(revised_n, int) and not isinstance(revised_n, bool) and revised_n > 0:
+             entry["revised_records"] = revised_n
++        # R-12 (M-5): sparse INFORMATIONAL truncation signal (never a
++        # status ΓÇö taxonomy frozen at 11 post-R-9): the scan cap bound the
++        # harvest below max_samples_per_dataset with unexamined rows left
++        # in the stream.
++        if payload.get("truncated") is True:
++            entry["truncated"] = True
+         entries.append(entry)
+     return entries
+ 
+@@ -3514,6 +3830,18 @@ def run(argv: Optional[List[str]] = None) -> int:
+             try:
+                 res = harvest_category(cat, categories[cat], global_cfg, api, state_db)
+                 manifest["categories"].append(res)
++                # R-12 (M-3): partial discovery failure is loud on the
++                # console too (print() stays the log surface until R-16's
++                # logging migration ΓÇö R-12 fence): one or two rank sources
++                # failed while at least one answered, so the category ran,
++                # but the operator must see why its candidate set may be
++                # short. All-sources-failed never reaches here ΓÇö that path
++                # raises and is handled below.
++                if res.get("discovery_errors"):
++                    print(
++                        f"WARNING '{cat}': {len(res['discovery_errors'])} discovery"
++                        " rank source(s) failed: " + "; ".join(res["discovery_errors"])
++                    )
+                 print(f"Completed '{cat}': {res}")
+             except Exception as exc:
+                 # R-9 (H-5): per-category isolation ΓÇö record the failure
+

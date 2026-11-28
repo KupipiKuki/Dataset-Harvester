@@ -489,10 +489,13 @@ def test_run_manifest_per_dataset_entries_with_licenses_and_counters(tmp_path, m
     assert harvested["rank_source"] == "downloads"
 
     # Stable key order on every per-dataset entry.
+    # R-12 mandated adaptation (documented deviation, R-5 precedent): the
+    # binding R-12 brief requires rows_scanned on the manifest entry; the
+    # key list gains it at its fixed position (after duplicates_skipped).
     assert list(harvested) == [
         "dataset_id", "category", "rank_source", "sha", "last_modified",
         "status", "records_saved", "quarantined", "duplicates_skipped",
-        "license", "updated_at",
+        "rows_scanned", "license", "updated_at",
     ]
 
     # Manifest README fields (retention + records_saved semantics).

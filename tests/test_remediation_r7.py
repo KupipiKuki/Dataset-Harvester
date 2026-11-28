@@ -306,9 +306,18 @@ def test_row_loop_quarantines_iteritems_end_to_end(tmp_path, monkeypatch):
     cfg = {"top_k": 5, "max_samples_per_dataset": 50, "eval_holdout_ratio": 0.25,
            "output_dir": str(tmp_path / "out"), "local_llm": {"model": "m", "base_url": "http://127.0.0.1:1/v1", "api_key": "k"}}
     db = HarvesterStateDB(str(tmp_path / "state.db"))
-    rows = iter([{"content": stale}, {"content": clean}])
+    # R-12 mandated adaptation (documented deviation, R-5/Item-D precedent):
+    # the double previously returned ONE shared one-shot iterator, which
+    # modeled the pre-R-12 resume-same-stream behavior M-4 removes; each
+    # loader call now models a FRESH stream — the real `datasets`
+    # contract (load_dataset(..., streaming=True) returns a new iterable
+    # per call) and the shape every other suite's double already uses.
+    # Test intent (stale row quarantined, clean row saved) is unchanged.
+    def loader(ds_id, split="train", streaming=True):
+        return iter([{"content": stale}, {"content": clean}])
+
     res = harvest_category("python", {"search_query": "p", "modality": "code"}, cfg, API(),
-                           db, dataset_loader=lambda ds_id, split="train", streaming=True: rows)
+                           db, dataset_loader=loader)
     db.close()
     assert res["quarantined"] == 1
     assert res["train_rows"] + res["eval_rows"] == 1
