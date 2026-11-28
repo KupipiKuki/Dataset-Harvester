@@ -16,10 +16,12 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   ERROR_EXHAUSTED after MAX_ERROR_ATTEMPTS consecutive failures; EMPTY_DATASET
   is stable until the upstream (sha, last_modified) pair changes; status is
   always a short bounded code (detail lives in schema_json, never status).
-- Freshness checking is AST-based (R-7): deprecation detection walks the
-  parsed code, so docstring/string/comment mentions of deprecated APIs never
-  quarantine; one shared DEPRECATED_SYMBOLS list drives BOTH the built-in
-  detector and the external dataset_freshness_auditor hook.
+- Freshness checking is AST-based in the built-in detector (R-7):
+  deprecation detection walks the parsed code, so docstring/string/comment
+  mentions of deprecated APIs never quarantine; one shared
+  DEPRECATED_SYMBOLS list drives BOTH the built-in detector and the
+  external dataset_freshness_auditor hook (the hook's own behavior is
+  delegated and unverified here — the built-in path is the pinned one).
 - License compliance (R-8): discovery requests cardData so each dataset's
   upstream license is captured into the state DB (`license` column, schema
   v4) and exposed via dataset_row; `license_allowlist` (fnmatch patterns,
@@ -27,6 +29,17 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   candidate BEFORE any stream-open or LLM call — a disallowed license, or
   an unpublished one under policy=block, records the terminal
   LICENSE_BLOCKED status without consuming the retry streak.
+- Run hardening & observability (R-9): run() validates categories.yaml
+  (required keys with types; every error names the exact key path) and
+  resolves --category BEFORE any state-DB/network work; a missing PyYAML
+  raises a clear RuntimeError instead of AttributeError on None; one
+  failing category is recorded in the manifest and isolated instead of
+  aborting the run; and harvest_manifest.json is rewritten ATOMICALLY
+  after every attempted category — per-dataset entries (incl. license on
+  harvested AND LICENSE_BLOCKED rows), per-run status counters over the
+  frozen 11-status taxonomy, and family-scoped retention semantics — so
+  it always reflects completed categories even if a later category (or
+  the process itself) dies mid-run.
 """
 
 import argparse
@@ -355,6 +368,35 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]] = None) 
 #   test_version_bump_to_zero_rows_purges_staging), so after a
 #   HARVESTED_EMPTY on a version bump — and a fortiori after
 #   YIELD_EXHAUSTED — that dataset's corpus contribution is zero.
+#
+# records_saved semantics (ratified R-4/R-5; carried R-8/R-9): the column
+#   means "records of this dataset PRESENT IN THE CORPUS for its recorded
+#   revision". It is > 0 only for HARVESTED (including idempotent
+#   self-presence rewrites that re-stage surviving content after a version
+#   bump). It stores 0 for HARVESTED_DUP_ONLY (every yielded record was an
+#   exact duplicate of content already owned in this category) and 0 for
+#   EVERY failure/policy recording — REJECTED_BY_GEMMA, LICENSE_BLOCKED,
+#   GEMMA_ERROR, LOAD_ERROR, EMPTY_DATASET, SCHEMA_INVALID,
+#   HARVESTED_EMPTY, YIELD_EXHAUSTED, ERROR_EXHAUSTED — EVEN WHEN the
+#   corpus still physically holds that dataset's previous-version rows
+#   (the retention invariant above). The R-9 manifest transcribes this
+#   note and the retention policy into manifest fields
+#   (records_saved_semantics / retention_policy) for downstream
+#   consumers; train_rows/eval_rows in the category summaries count only
+#   NEW rows staged this run and are deliberately different counters.
+#
+# Deferred operator flag `purge_on_empty_harvest` (R-9 brief: document the
+#   option, do NOT implement; auditor ruling: revisit only if corpus-loss
+#   pain is reported): a config key that would make the zero-yield
+#   family's completed-row-loop purge OPTIONAL — retain the previous
+#   version's staging when a version bump yields zero records instead of
+#   purging it per the ratified revise-to-latest policy. Deliberately
+#   not implemented: retention consistency (no stale rows surviving
+#   version bumps) is the harder invariant the R-2 layout guarantees,
+#   and the purge events are already manifest-visible
+#   (version_bump_purged_to_zero) so the trade-off is observable before
+#   anyone reaches for a flag. Revisit with R-14/R-16 if operators report
+#   corpus-loss pain.
 # ---------------------------------------------------------------------------
 
 TERMINAL_STATUSES = (
@@ -391,6 +433,39 @@ _KNOWN_STATUS_CODES = frozenset(
 # 3 = R-5 retry/backoff (`next_eligible_at` column; `attempts` since R-3);
 # 4 = R-8 license capture (`license` column, populated on every recording).
 SCHEMA_VERSION = 4
+
+# R-9: coarse code-state marker for the run manifest. Bumped per
+# remediation task that changes observable behavior (R-8 -> "0.9.0-r9"
+# reflects the post-R-8/R-9 state surface: 11-status taxonomy, license
+# gate, hardened run loop). Deliberately NOT a package version —
+# pyproject/pin packaging is R-16's charter.
+HARVESTER_VERSION = "0.9.0-r9"
+
+
+def _dataset_row_dict(row: Tuple[Any, ...]) -> Dict[str, Any]:
+    """
+    Maps one harvested_datasets SELECT tuple to the dataset_row dict shape
+    (R-9: the single mapper shared by dataset_row and category_rows, so the
+    manifest's per-dataset entries are structurally identical to the row
+    consumers already know). Column order: dataset_id, category,
+    rank_source, sha, last_modified, license, status, records_saved,
+    quarantined, schema_json, attempts, next_eligible_at, updated_at.
+    """
+    return {
+        "dataset_id": row[0],
+        "category": row[1],
+        "rank_source": row[2],
+        "sha": row[3],
+        "last_modified": row[4],
+        "license": row[5],
+        "status": row[6],
+        "records_saved": row[7],
+        "quarantined": row[8],
+        "schema_json": row[9],
+        "attempts": row[10],
+        "next_eligible_at": row[11],
+        "updated_at": row[12],
+    }
 
 
 class HarvesterStateDB:
@@ -566,7 +641,7 @@ class HarvesterStateDB:
         quarantined: int = 0,
         schema_map: Optional[Dict[str, Any]] = None,
         license: Optional[str] = None,
-    ):
+    ) -> str:
         """
         Records one harvest outcome and advances the R-5 retry state machine
         (full semantics in the taxonomy block above the class).
@@ -579,6 +654,11 @@ class HarvesterStateDB:
         `license` (R-8): the dataset's upstream license as captured at
         discovery time — None when none is published/available. Stored on
         every recording; legacy pre-R-8 rows carry NULL until re-recorded.
+
+        Returns the status ACTUALLY STORED (post normalization and
+        dead-letter escalation) — R-9's per-run status counters count this
+        value, so a HARVESTED_EMPTY recording that hits the attempt cap is
+        observable as YIELD_EXHAUSTED by its caller.
         """
         base_code = status.split(":", 1)[0].strip()
         detail = status.split(":", 1)[1].strip() if ":" in status else ""
@@ -665,6 +745,7 @@ class HarvesterStateDB:
             ),
         )
         self.conn.commit()
+        return stored_status
 
     # -------------------------------------------- R-4 (C-4) content-ownership index
 
@@ -759,23 +840,21 @@ class HarvesterStateDB:
             (dataset_id, category),
         )
         row = cur.fetchone()
-        if row is None:
-            return None
-        return {
-            "dataset_id": row[0],
-            "category": row[1],
-            "rank_source": row[2],
-            "sha": row[3],
-            "last_modified": row[4],
-            "license": row[5],
-            "status": row[6],
-            "records_saved": row[7],
-            "quarantined": row[8],
-            "schema_json": row[9],
-            "attempts": row[10],
-            "next_eligible_at": row[11],
-            "updated_at": row[12],
-        }
+        return None if row is None else _dataset_row_dict(row)
+
+    def category_rows(self, category: str) -> List[Dict[str, Any]]:
+        """
+        All harvested_datasets rows for one category (R-9 manifest source),
+        read-only, ordered by dataset_id for a stable manifest. Shape is
+        identical to dataset_row (shared _dataset_row_dict mapper).
+        """
+        cur = self.conn.execute(
+            "SELECT dataset_id, category, rank_source, sha, last_modified, license, status,"
+            " records_saved, quarantined, schema_json, attempts, next_eligible_at, updated_at"
+            " FROM harvested_datasets WHERE category=? ORDER BY dataset_id",
+            (category,),
+        )
+        return [_dataset_row_dict(row) for row in cur.fetchall()]
 
     def rebuild_category_presence(self, category: str, occurrences: List[Tuple[str, str, str, str]]) -> None:
         """
@@ -1293,6 +1372,24 @@ def _atomic_write_jsonl(path: Path, records: List[Dict[str, Any]]) -> None:
     os.replace(tmp, path)
 
 
+def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
+    """
+    Durable atomic JSON document write (R-9): the same temp + flush + fsync +
+    os.replace discipline as _atomic_write_jsonl, for the handoff manifest.
+    The manifest is rewritten incrementally after every attempted category,
+    so atomicity is what guarantees the on-disk manifest is always EITHER
+    the previous complete state or the new one — never a torn mix — even if
+    the process dies mid-write.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(payload, indent=2) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
 def _purge_superseded_staging(out_dir: Path, ds_id: str, sha: Optional[str]) -> None:
     """
     R-2: on re-harvest of dataset X, delete X's superseded staging (corpus
@@ -1318,7 +1415,7 @@ def _purge_superseded_staging(out_dir: Path, ds_id: str, sha: Optional[str]) -> 
             path.unlink()
 
 
-def _reconcile_staging_versions(out_dir: Path, category: str, state_db: HarvesterStateDB) -> None:
+def _reconcile_staging_versions(out_dir: Path, category: str, state_db: HarvesterStateDB) -> List[str]:
     """
     R-2 self-healing: drop staging files left behind by a run that crashed
     between its staging write and the superseded-version purge. A staging
@@ -1327,6 +1424,15 @@ def _reconcile_staging_versions(out_dir: Path, category: str, state_db: Harveste
     AND that authorized revision's staging file physically exists (never
     delete content when the authorized file is missing — externally
     corrupted states stay conservative).
+
+    R-9 observability: returns human-readable warnings for UNATTRIBUTABLE
+    staging files — no readable first record (crash-torn, externally
+    corrupted, or empty). Such files are deliberately left in place
+    (compaction still reads their salvageable lines; deletion is reserved
+    for the superseded-version rule), so without this return value they
+    were silent corpus debt. Line-level tears inside an otherwise
+    readable file are skipped by _read_jsonl and stay silent here — that
+    surface belongs to R-6's optional .corrupt hygiene pass.
 
     ORPHAN POLICY (R-2 iteration 2, QAQC F-1): staging files whose names do
     not start with their records' dataset injective stem — i.e. files
@@ -1340,16 +1446,23 @@ def _reconcile_staging_versions(out_dir: Path, category: str, state_db: Harveste
     here — deleting content is reserved for the superseded-version rule
     above, which requires a live DB-authorized replacement).
     """
+    warnings: List[str] = []
     staging_dir = out_dir / "staging"
     if not staging_dir.exists():
-        return
+        return warnings
     for class_dir in (staging_dir, staging_dir / "quarantine"):
         if not class_dir.exists():
             continue
         for path in list(class_dir.glob("*.jsonl")):
             record = _first_record(path)
             if record is None:
-                continue  # unattributable: leave it (compaction still reads it)
+                # Unattributable: left in place (compaction still reads it);
+                # surfaced to the caller's category summary (R-9).
+                warnings.append(
+                    "unattributable staging file (no readable first record;"
+                    f" left in place): {path.name}"
+                )
+                continue
             ds_id = str(record.get("source_dataset") or "unknown")
             stem_prefix = _staging_stem(ds_id) + "@"
             effective = path
@@ -1380,6 +1493,7 @@ def _reconcile_staging_versions(out_dir: Path, category: str, state_db: Harveste
                 continue
             if (class_dir / f"{stem_prefix}{authorized_sha}.jsonl").exists():
                 effective.unlink()
+    return warnings
 
 
 def _ingest_legacy_records(
@@ -1723,6 +1837,23 @@ def fetch_top_datasets(api: Any, search_query: str, top_k: int) -> List[Tuple[st
     return ordered
 
 
+# R-9: stored-status -> summary counter, the single mapping behind
+# harvest_category's per-run status counters. Counted from the status
+# STORED by record_result (dead-letter escalations therefore surface at
+# their terminal status). Statuses absent here (HARVESTED,
+# REJECTED_BY_GEMMA, GEMMA_ERROR, LOAD_ERROR, EMPTY_DATASET) keep their
+# existing counters (datasets_harvested / datasets_rejected) or are
+# visible per dataset via the manifest's per-dataset entries.
+_STATUS_SUMMARY_KEYS: Dict[str, str] = {
+    "HARVESTED_DUP_ONLY": "datasets_dup_only",
+    "SCHEMA_INVALID": "schema_invalid",
+    "HARVESTED_EMPTY": "harvested_empty",
+    "YIELD_EXHAUSTED": "yield_exhausted",
+    "ERROR_EXHAUSTED": "error_exhausted",
+    "LICENSE_BLOCKED": "license_blocked",
+}
+
+
 def harvest_category(
     category: str,
     cat_cfg: Dict[str, Any],
@@ -1763,6 +1894,38 @@ def harvest_category(
         "quarantined": 0,
         "duplicates_skipped": 0,
         "cross_category_duplicates": 0,
+        # ---- R-9 additions (carried R-1/R-3/R-4/R-5/R-8 summaries) ----
+        # Explicit position on HARVESTED_DUP_ONLY (carried R-5 audit, R-9
+        # rules): it is deliberately NOT counted in datasets_harvested.
+        # datasets_harvested pairs with train_rows/eval_rows as the
+        # "new corpus rows materialized this run" signal; a dup-only
+        # dataset staged nothing new (its content is in the corpus via
+        # the first owner), so counting it there would overstate corpus
+        # growth. datasets_dup_only gives it distinct, non-lossy
+        # visibility of its own.
+        "datasets_dup_only": 0,
+        # Per-run status counters over the FROZEN 11-status taxonomy
+        # (no 12th status; R-12's TRUNCATED will be a schema_json signal,
+        # not a status). Counted from the status STORED by record_result,
+        # so a zero-yield recording that hits the attempt cap surfaces
+        # here as yield_exhausted (its terminal status), not
+        # harvested_empty. error_exhausted completes the dead-letter pair
+        # (brief named yield_exhausted; ERROR_EXHAUSTED is its transient-
+        # family twin and is counted for symmetry). Transient/count-capped
+        # intermediates (GEMMA_ERROR, LOAD_ERROR, EMPTY_DATASET) and
+        # ERROR_EXHAUSTED's pre-escalation recordings have no dedicated
+        # counter: per-dataset visibility comes from the manifest's
+        # per-dataset entries (R-9 run loop).
+        "schema_invalid": 0,
+        "harvested_empty": 0,
+        "yield_exhausted": 0,
+        "error_exhausted": 0,
+        "license_blocked": 0,
+        # R-9 (carried R-2): unattributable staging files (no readable
+        # first record — crash-torn or externally corrupted) observed by
+        # start-of-category reconciliation; the files are left in place
+        # by policy, so the warning is the only visible trace.
+        "staging_warnings": [],
     }
 
     # R-2 (C-2): versioned outputs. The staging directory
@@ -1773,7 +1936,7 @@ def harvest_category(
     # and again at category end so the files are current when
     # harvest_category returns.
     _migrate_legacy_tree(out_dir, category, state_db)
-    _reconcile_staging_versions(out_dir, category, state_db)
+    summary["staging_warnings"] = _reconcile_staging_versions(out_dir, category, state_db)
     _compact_category(out_dir, category, state_db, holdout_ratio)
 
     for rank_source, ds_info in candidates:
@@ -1781,6 +1944,36 @@ def harvest_category(
         ds_id = ds_info.id
         sha = getattr(ds_info, "sha", None)
         last_mod = str(getattr(ds_info, "last_modified", ""))
+
+        def _record(
+            status: str,
+            records_saved: int = 0,
+            quarantined: int = 0,
+            schema_map: Optional[Dict[str, Any]] = None,
+            license: Optional[str] = None,
+        ) -> str:
+            """
+            record_result wrapper (R-9): records this dataset's outcome and
+            advances the per-run status counters above from the STORED
+            status (post normalization / dead-letter escalation). Same
+            arguments and DB semantics as the underlying call.
+            """
+            stored = state_db.record_result(
+                ds_id,
+                category,
+                rank_source,
+                sha,
+                last_mod,
+                status,
+                records_saved=records_saved,
+                quarantined=quarantined,
+                schema_map=schema_map,
+                license=license,
+            )
+            counter = _STATUS_SUMMARY_KEYS.get(stored)
+            if counter is not None:
+                summary[counter] += 1
+            return stored
 
         if not state_db.needs_harvest(ds_id, category, sha, last_mod):
             summary["datasets_skipped"] += 1
@@ -1797,12 +1990,7 @@ def harvest_category(
         license_note: Dict[str, Any] = {}
         if license_value is None:
             if block_missing_license:
-                state_db.record_result(
-                    ds_id,
-                    category,
-                    rank_source,
-                    sha,
-                    last_mod,
+                _record(
                     "LICENSE_BLOCKED",
                     schema_map={"reason": "license information unavailable; blocked by license_missing_policy=block"},
                     license=None,
@@ -1814,12 +2002,7 @@ def harvest_category(
                 "license information unavailable; proceeded under license_missing_policy=allow"
             )
         elif not _license_allowed(license_value, license_allowlist):
-            state_db.record_result(
-                ds_id,
-                category,
-                rank_source,
-                sha,
-                last_mod,
+            _record(
                 "LICENSE_BLOCKED",
                 schema_map={"reason": f"license {license_value!r} not matched by license_allowlist"[:500]},
                 license=license_value,
@@ -1836,12 +2019,7 @@ def harvest_category(
                 except StopIteration:
                     break
             if not preview_rows:
-                state_db.record_result(
-                    ds_id,
-                    category,
-                    rank_source,
-                    sha,
-                    last_mod,
+                _record(
                     "EMPTY_DATASET",
                     schema_map=license_note or None,
                     license=license_value,
@@ -1854,12 +2032,7 @@ def harvest_category(
             # staging. Harmless by construction: reconcile only acts on
             # status HARVESTED, and needs_harvest re-runs this dataset.
             # R-5/M-6: short code in status; bounded detail in schema_json.
-            state_db.record_result(
-                ds_id,
-                category,
-                rank_source,
-                sha,
-                last_mod,
+            _record(
                 "LOAD_ERROR",
                 schema_map={**license_note, "error_detail": str(exc)[:500]},
                 license=license_value,
@@ -1877,12 +2050,7 @@ def harvest_category(
                 api_key=llm_cfg["api_key"],
             )
         except SchemaMapError as exc:
-            state_db.record_result(
-                ds_id,
-                category,
-                rank_source,
-                sha,
-                last_mod,
+            _record(
                 "SCHEMA_INVALID",
                 schema_map={**license_note, "reason": str(exc)[:500]},
                 license=license_value,
@@ -1891,12 +2059,7 @@ def harvest_category(
         except Exception as exc:
             # R-5/M-6: short code in status; bounded detail in schema_json
             # (the pre-R-5 form embedded str(exc) into the status column).
-            state_db.record_result(
-                ds_id,
-                category,
-                rank_source,
-                sha,
-                last_mod,
+            _record(
                 "GEMMA_ERROR",
                 schema_map={**license_note, "error_detail": str(exc)[:500]},
                 license=license_value,
@@ -1904,12 +2067,7 @@ def harvest_category(
             continue
 
         if schema_map.get("accept") is not True:
-            state_db.record_result(
-                ds_id,
-                category,
-                rank_source,
-                sha,
-                last_mod,
+            _record(
                 "REJECTED_BY_GEMMA",
                 schema_map={**license_note, **schema_map},
                 license=license_value,
@@ -1929,12 +2087,7 @@ def harvest_category(
                 f"target_col {repr(target_col)[:120]} not present in dataset rows "
                 f"(available: {', '.join(sorted(preview_keys))[:200]})"
             )
-            state_db.record_result(
-                ds_id,
-                category,
-                rank_source,
-                sha,
-                last_mod,
+            _record(
                 "SCHEMA_INVALID",
                 schema_map={**license_note, "reason": reason[:500]},
                 license=license_value,
@@ -2080,19 +2233,36 @@ def harvest_category(
             harvest_status = "HARVESTED_DUP_ONLY"
         else:
             harvest_status = "HARVESTED_EMPTY"
-        state_db.record_result(
-            ds_id,
-            category,
-            rank_source,
-            sha,
-            last_mod,
+        # R-9 (carried R-2 audit): purge-event visibility. A completed row
+        # loop that stages zero corpus records on a CHANGED upstream
+        # version means this dataset's superseded-version staging was
+        # purged (ratified revise-to-latest policy) — its corpus
+        # contribution is now zero (for HARVESTED_DUP_ONLY the content
+        # survives via its first owner; this dataset's own staging is
+        # gone). The flag rides the recording's schema_json; the manifest
+        # copies it onto the dataset entry as version_bump_purged_to_zero.
+        # Same-version re-attempts (count-capped re-eligibility) flag
+        # nothing: nothing was superseded.
+        prev_row = state_db.dataset_row(ds_id, category)
+        final_payload = {**license_note, **schema_map, "duplicates_skipped": dup_skip_count}
+        if (
+            saved_count == 0
+            and prev_row is not None
+            and (prev_row.get("sha") != sha or prev_row.get("last_modified") != last_mod)
+        ):
+            final_payload["version_bump_purged_to_zero"] = True
+        # R-9 (carried R-4): the per-dataset duplicate-skip count rides the
+        # same payload, giving the manifest's per-dataset entries a
+        # per-dataset duplicates_skipped figure (the summary counter stays
+        # the category total).
+        stored_status = _record(
             harvest_status,
             records_saved=saved_count,
             quarantined=quar_count,
-            schema_map={**license_note, **schema_map},
+            schema_map=final_payload,
             license=license_value,
         )
-        if harvest_status == "HARVESTED":
+        if stored_status == "HARVESTED":
             summary["datasets_harvested"] += 1
 
     # R-2 (C-2): materialize the split files from the final staging set so
@@ -2103,39 +2273,367 @@ def harvest_category(
     return summary
 
 
-def main():
+# ---------------------------------------------------------------------------
+# R-9 (H-5): run hardening, config schema validation, manifest/observability.
+#
+# Manifest contract (consumer-facing; harvest_manifest.json): the manifest
+# is rewritten ATOMICALLY (temp + fsync + os.replace) after EVERY
+# attempted category, so it always reflects the completed categories even
+# when a later category — or the process itself — dies mid-run. Top-level
+# keys, in stable construction order (insertion order is deterministic;
+# no sort_keys needed):
+#   run                     header: generated_at (run start, UTC ISO),
+#                           config (path exactly as passed), category_scope
+#                           (resolved target list), harvester_version,
+#                           state_schema_version, categories_failed
+#   categories              per-category summaries (the harvest_category
+#                           return dicts, new R-9 counters included); a
+#                           FAILED category contributes
+#                           {"category": ..., "error": "<Type>: <msg>"}
+#                           (bounded to 500 chars) instead of a summary
+#   datasets                per-dataset entries (see
+#                           _category_manifest_entries) for every
+#                           attempted category, read from the state DB
+#                           after each category — the latest recorded
+#                           state per dataset, so entries for datasets
+#                           recorded before a mid-category crash are
+#                           included, and skipped datasets show their
+#                           last-known state
+#   retention_policy       family-scoped corpus retention truth (string)
+#   records_saved_semantics  per-status meaning of records_saved (string)
+#
+# Per-record license stamping (carried R-8 audit "weigh and decide"):
+# DECIDED AGAINST (documented, auditor to ratify). License is a
+# dataset-REVISION property: it is already recorded on every state-DB row
+# (R-8 `license` column) and on every manifest per-dataset entry (this
+# task), and every record carries source_dataset + sha, so the license of
+# any corpus line is always joinable without duplicating a per-dataset
+# constant onto every record. Stamping it per record would churn the
+# record schema (and its pinned-test surface across the R-2/R-4 suites)
+# for zero additional auditability. Revisit at R-6's revised-record
+# shape or R-16 if standalone-slice compliance checks need records to be
+# fully self-describing.
+# ---------------------------------------------------------------------------
+
+
+class ConfigError(Exception):
+    """Raised when categories.yaml fails R-9 schema validation."""
+
+
+def validate_config(cfg: Any) -> Dict[str, Any]:
+    """
+    R-9 schema validation for categories.yaml: required keys with types,
+    every error naming the exact key path ('harvester.top_k',
+    'categories.physics.search_query', ...). All violations are collected
+    into ONE ConfigError (numbered) so an operator fixes everything in a
+    single pass. Returns cfg unchanged on success.
+
+    Deliberately NOT enforced (fenced decisions):
+    - Dead per-category keys `seq_len` / `verifier`: R-11 wires or removes
+      them; rejecting them now would break that task's forward path.
+    - Unknown/extra keys anywhere: dead-key discipline is R-11's grep
+      acceptance ("every key read by code, or removed"), not a hard schema
+      error here. A TYPO'd required key is still caught — by the missing
+      required key it leaves behind.
+    - `license_allowlist` MISSING: valid (harvest_category falls back to
+      DEFAULT_LICENSE_ALLOWLIST permissively, R-8 behavior). An explicitly
+      EMPTY allowlist is a ConfigError — the R-8 audit directive: a
+      present-but-empty value must not silently widen to the permissive
+      default.
+    """
+    errors: List[str] = []
+
+    if not isinstance(cfg, dict):
+        raise ConfigError("config root must be a mapping with 'harvester' and 'categories' keys")
+
+    global_cfg = cfg.get("harvester")
+    if not isinstance(global_cfg, dict):
+        raise ConfigError("missing required key 'harvester' (a mapping with top_k, output_dir, state_db, ...)")
+
+    def _require_str(container: Dict[str, Any], key: str, path: str) -> None:
+        if key not in container:
+            errors.append(f"missing required key '{path}'")
+        elif not isinstance(container[key], str) or not container[key].strip():
+            errors.append(f"'{path}' must be a non-empty string, got {container[key]!r}")
+
+    def _require_positive_int(container: Dict[str, Any], key: str, path: str) -> None:
+        if key not in container:
+            errors.append(f"missing required key '{path}'")
+        else:
+            value = container[key]
+            # bool is an int subclass: True is not a valid count.
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                errors.append(f"'{path}' must be a positive integer, got {value!r}")
+
+    _require_positive_int(global_cfg, "top_k", "harvester.top_k")
+    _require_positive_int(global_cfg, "max_samples_per_dataset", "harvester.max_samples_per_dataset")
+
+    if "eval_holdout_ratio" not in global_cfg:
+        errors.append("missing required key 'harvester.eval_holdout_ratio'")
+    else:
+        ratio = global_cfg["eval_holdout_ratio"]
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not (0 <= ratio <= 1):
+            errors.append(f"'harvester.eval_holdout_ratio' must be a number in [0, 1], got {ratio!r}")
+
+    _require_str(global_cfg, "output_dir", "harvester.output_dir")
+    _require_str(global_cfg, "state_db", "harvester.state_db")
+
+    llm_cfg = global_cfg.get("local_llm")
+    if not isinstance(llm_cfg, dict):
+        errors.append(
+            "'harvester.local_llm' must be a mapping with model/base_url/api_key, got " + repr(llm_cfg)
+        )
+    else:
+        _require_str(llm_cfg, "model", "harvester.local_llm.model")
+        _require_str(llm_cfg, "base_url", "harvester.local_llm.base_url")
+        # api_key may legitimately be an empty string (keyless local
+        # endpoints): type-check only.
+        if "api_key" not in llm_cfg:
+            errors.append("missing required key 'harvester.local_llm.api_key'")
+        elif not isinstance(llm_cfg["api_key"], str):
+            errors.append(f"'harvester.local_llm.api_key' must be a string, got {llm_cfg['api_key']!r}")
+
+    if "license_missing_policy" not in global_cfg:
+        errors.append("missing required key 'harvester.license_missing_policy'")
+    else:
+        policy = global_cfg["license_missing_policy"]
+        if not isinstance(policy, str) or policy.strip().lower() not in ("allow", "block"):
+            errors.append(
+                f"'harvester.license_missing_policy' must be \"allow\" or \"block\", got {policy!r}"
+            )
+
+    if "license_allowlist" in global_cfg:
+        raw_allowlist = global_cfg["license_allowlist"]
+        empty_msg = (
+            "'harvester.license_allowlist' is explicitly empty — a MISSING key falls back"
+            " to the permissive default allowlist, but an explicitly empty one is a config"
+            " error (no silent widening; R-8 audit directive)"
+        )
+        if isinstance(raw_allowlist, str):
+            if not raw_allowlist.strip():
+                errors.append(empty_msg)
+        elif isinstance(raw_allowlist, (list, tuple)):
+            if not raw_allowlist:
+                errors.append(empty_msg)
+            else:
+                for idx, item in enumerate(raw_allowlist):
+                    if not isinstance(item, str) or not item.strip():
+                        errors.append(
+                            f"'harvester.license_allowlist[{idx}]' must be a non-empty"
+                            f" string pattern, got {item!r}"
+                        )
+        else:
+            errors.append(
+                "'harvester.license_allowlist' must be a string pattern or a list of"
+                f" string patterns, got {type(raw_allowlist).__name__}"
+            )
+
+    categories = cfg.get("categories")
+    if not isinstance(categories, dict) or not categories:
+        errors.append(
+            "'categories' must be a non-empty mapping of category name ->"
+            " {search_query, modality}"
+        )
+    else:
+        for cat, entry in categories.items():
+            path = f"categories.{cat}"
+            if not isinstance(entry, dict):
+                errors.append(f"'{path}' must be a mapping with search_query/modality, got {entry!r}")
+                continue
+            _require_str(entry, "search_query", f"{path}.search_query")
+            _require_str(entry, "modality", f"{path}.modality")
+            # Dead keys seq_len/verifier (and any other extras) are
+            # deliberately tolerated — see the docstring's fenced list.
+
+    if errors:
+        raise ConfigError(
+            "invalid categories.yaml structure:\n  - " + "\n  - ".join(errors)
+        )
+    return cfg
+
+
+_RETENTION_POLICY_NOTE = (
+    "Corpus retention is family-scoped, not universal (canonical contract: the"
+    " status-taxonomy block in gemma_dataset_harvester.py). A dataset's"
+    " previous-version staging is RETAINED when its latest recording never"
+    " reached the row loop: LOAD_ERROR, GEMMA_ERROR, EMPTY_DATASET,"
+    " SCHEMA_INVALID (both pre-loop validation sites), REJECTED_BY_GEMMA,"
+    " LICENSE_BLOCKED — and across the ERROR_EXHAUSTED dead-letter (the"
+    " transient family never completes a row loop). The previous version is"
+    " PURGED when a row loop completes having staged zero corpus records:"
+    " HARVESTED_EMPTY (ratified R-2 revise-to-latest policy; a fortiori"
+    " YIELD_EXHAUSTED), and HARVESTED_DUP_ONLY after a version bump whose rows"
+    " are all owned by other datasets (the content survives via its first"
+    " owner; this dataset's own staging is gone). Entries carrying"
+    " version_bump_purged_to_zero=true are such purge events from this run."
+)
+
+_RECORDS_SAVED_NOTE = (
+    "records_saved = records of this dataset PRESENT IN THE CORPUS for its"
+    " recorded revision (ratified semantics): > 0 only for HARVESTED"
+    " (including idempotent self-presence rewrites that re-stage surviving"
+    " content after a version bump); 0 for HARVESTED_DUP_ONLY (every yielded"
+    " record was an exact duplicate of content already owned in this"
+    " category); 0 for every failure/policy recording — REJECTED_BY_GEMMA,"
+    " LICENSE_BLOCKED, GEMMA_ERROR, LOAD_ERROR, EMPTY_DATASET, SCHEMA_INVALID,"
+    " HARVESTED_EMPTY, YIELD_EXHAUSTED, ERROR_EXHAUSTED — EVEN WHEN the"
+    " corpus still physically holds that dataset's previous-version rows"
+    " (see retention_policy). train_rows/eval_rows in the category summaries"
+    " count only NEW rows staged this run; records_saved does not."
+)
+
+
+def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> List[Dict[str, Any]]:
+    """
+    Per-dataset manifest entries for one category (R-9), read from the state
+    DB (read-only; category_rows is ordered by dataset_id, so the manifest
+    is stable). Each entry, in fixed key order: dataset_id, category,
+    rank_source, sha, last_modified, status, records_saved, quarantined,
+    duplicates_skipped, license, updated_at — plus the sparse event flag
+    version_bump_purged_to_zero=true when this run's recording completed a
+    row loop with zero staged corpus records on a changed upstream version.
+
+    license is listed for HARVESTED / HARVESTED_DUP_ONLY rows AND for
+    LICENSE_BLOCKED rows (carried R-8 audit directive: policy decisions must
+    be auditable); it is null when discovery could not supply one.
+    duplicates_skipped is the per-dataset count stored on the dataset's
+    LATEST recording (this run for touched datasets, the last harvest for
+    skipped ones, 0 for pre-R-9 rows) — the category summaries carry the
+    run total. A corrupt/torn schema_json degrades to defaults (0 / no
+    flag) rather than failing the manifest write.
+    """
+    entries: List[Dict[str, Any]] = []
+    for row in state_db.category_rows(category):
+        payload: Dict[str, Any] = {}
+        raw = row.get("schema_json")
+        if isinstance(raw, str) and raw.strip():
+            try:
+                loaded = json.loads(raw)
+                if isinstance(loaded, dict):
+                    payload = loaded
+            except json.JSONDecodeError:
+                payload = {}
+        dup_count = payload.get("duplicates_skipped", 0)
+        if isinstance(dup_count, bool) or not isinstance(dup_count, int):
+            dup_count = 0
+        entry = {
+            "dataset_id": row["dataset_id"],
+            "category": row["category"],
+            "rank_source": row["rank_source"],
+            "sha": row["sha"],
+            "last_modified": row["last_modified"],
+            "status": row["status"],
+            "records_saved": row["records_saved"],
+            "quarantined": row["quarantined"],
+            "duplicates_skipped": dup_count,
+            "license": row["license"],
+            "updated_at": row["updated_at"],
+        }
+        if payload.get("version_bump_purged_to_zero"):
+            entry["version_bump_purged_to_zero"] = True
+        entries.append(entry)
+    return entries
+
+
+def run(argv: Optional[List[str]] = None) -> int:
+    """
+    R-9-hardened entry point (the pre-R-9 main() body). Returns a
+    process-style exit code: 0 when every attempted category completed,
+    1 when at least one category failed (the manifest and stdout record
+    which — a partial run is no longer a silent success).
+
+    Hardening order matters: dependency guards (PyYAML, huggingface_hub)
+    fire BEFORE any work; the config is schema-validated (ConfigError
+    names the exact key paths); --category is resolved against the config
+    BEFORE any state-DB or network work (no DB file is created, no Hub
+    client is constructed for an unknown category).
+    """
     parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
     parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
     parser.add_argument("--category", type=str, default=None, help="Run a single category (default: all)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
+    # R-9 (H-5): friendly dependency guards BEFORE any work. A missing
+    # PyYAML previously died as AttributeError on the None sentinel.
+    if yaml is None:
+        raise RuntimeError(
+            "`PyYAML` package is required to read the configuration file; install it"
+            " with `pip install PyYAML` (see requirements.txt)."
+        )
     if HfApi is None:
         raise RuntimeError("`huggingface_hub` package is required to run the live harvester.")
 
-    cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+    cfg = validate_config(yaml.safe_load(Path(args.config).read_text(encoding="utf-8")))
     global_cfg = cfg["harvester"]
     categories = cfg["categories"]
+
+    # R-9 (H-5): an unknown --category must fail BEFORE any state/DB/
+    # network work — no DB file is created and HfApi() is never called.
+    if args.category is not None and args.category not in categories:
+        raise ValueError(
+            f"Unknown category '{args.category}' in {args.config}"
+            f" (available: {', '.join(categories)})"
+        )
+    target_cats = [args.category] if args.category else list(categories.keys())
 
     api = HfApi()
     state_db = HarvesterStateDB(global_cfg["state_db"])
 
-    target_cats = [args.category] if args.category else list(categories.keys())
-    manifest = {"generated_at": datetime.now(timezone.utc).isoformat(), "categories": []}
+    manifest = {
+        "run": {
+            # Run identity: generated_at is the run START stamp, constant
+            # across the incremental rewrites below.
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "config": args.config,
+            "category_scope": list(target_cats),
+            "harvester_version": HARVESTER_VERSION,
+            "state_schema_version": SCHEMA_VERSION,
+            "categories_failed": 0,
+        },
+        "categories": [],
+        "datasets": [],
+        "retention_policy": _RETENTION_POLICY_NOTE,
+        "records_saved_semantics": _RECORDS_SAVED_NOTE,
+    }
+    manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
 
     try:
         for cat in target_cats:
-            if cat not in categories:
-                raise ValueError(f"Unknown category '{cat}' in {args.config}")
-            res = harvest_category(cat, categories[cat], global_cfg, api, state_db)
-            manifest["categories"].append(res)
-            print(f"Completed '{cat}': {res}")
+            try:
+                res = harvest_category(cat, categories[cat], global_cfg, api, state_db)
+                manifest["categories"].append(res)
+                print(f"Completed '{cat}': {res}")
+            except Exception as exc:
+                # R-9 (H-5): per-category isolation — record the failure
+                # in the manifest and keep the remaining categories
+                # running. KeyboardInterrupt / SystemExit are
+                # BaseExceptions and still abort the whole run.
+                error_text = f"{type(exc).__name__}: {exc}"[:500]
+                manifest["categories"].append({"category": cat, "error": error_text})
+                manifest["run"]["categories_failed"] += 1
+                print(f"FAILED '{cat}': {error_text}")
+            # Incremental manifest (H-5): rewrite ATOMICALLY after every
+            # attempted category, so the file on disk always reflects the
+            # completed categories even if a later category (or the
+            # process) dies mid-loop. Dataset entries are the category's
+            # state-DB rows at this moment — including datasets recorded
+            # before a mid-category failure.
+            manifest["datasets"].extend(_category_manifest_entries(state_db, cat))
+            _atomic_write_json(manifest_path, manifest)
     finally:
         state_db.close()
 
-    manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Saved handoff manifest -> {manifest_path}")
+    return 1 if manifest["run"]["categories_failed"] else 0
+
+
+def main() -> None:
+    """
+    CLI entry point (call shape unchanged from pre-R-9). The exit code
+    surfaces partial-category failure for scripting/CI: 0 = every
+    attempted category completed, 1 = at least one failed (see run()).
+    """
+    raise SystemExit(run())
 
 
 if __name__ == "__main__":
