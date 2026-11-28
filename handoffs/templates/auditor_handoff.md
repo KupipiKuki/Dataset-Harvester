@@ -77,34 +77,52 @@ Do **not** reject for taste. Record non-blocking observations under SUGGESTIONS.
 
 ---
 
-## 5. Output contract
+## 5. Return contract
 
-Write `qa_qc/reports/{{TASK_ID}}_iter{{ITER}}_audit.md` and return:
-
-```
-TASK: {{TASK_ID}}
-
-VERDICT: APPROVE
-```
-or
-```
-VERDICT: REJECT
-```
-
-then:
+Write `qa_qc/reports/{{TASK_ID}}_iter{{ITER}}_audit.md` using the skeleton in
+`handoffs/README.md` §7.6, append this block to it, and paste the same block in
+your chat reply:
 
 ```
+=== HANDOFF RETURN ===
+TASK: {{TASK_ID}} — <title>
+ROLE: AUDITOR
+ITERATION: {{ITER}}
+MODE: A (repo access) | B (chat-only)
+BASE_COMMIT: {{HEAD_SHA}}
+HEAD_AT_RETURN: <git rev-parse --short HEAD>
+TREE_AT_RETURN: <n> modified, <n> untracked
+REPORT_PATH: qa_qc/reports/{{TASK_ID}}_iter{{ITER}}_audit.md
+BATTERY:
+  pytest:           PASS <n> passed, <n> skipped | FAIL <n> failed (<test ids>)
+  pyflakes:         PASS exit 0 | FAIL <n> findings (<files>)
+  probes-default:   <n>/13 confirmed, exit <n>
+  probes-sentinel:  PASS exit 0 | FAIL <n> confirmed
+  scope:            CLEAN | DRIFT <paths>
+  byte-identity:    CLEAN | VIOLATION <paths>
+  eol:              CLEAN | VIOLATION <paths>
+  coverage:         <n>% (<stmts> stmts / <missed> missed) | N/A
+CRITERIA:
+  C1 "<criterion>"  MET | UNMET — <one-line evidence>
+  ...
 FINDINGS:
-1. [material|observation] <file:line> — <finding>
-...
-
-REQUIRED-CHANGES:            (only on REJECT)
-1. <change> — <acceptance test>
-...
-
-SUGGESTIONS:                 (optional; route to a named future task or A-1)
-- <suggestion> — <owner task>
+  1. [material|observation] <file:line> — <finding>
+REQUIRED-CHANGES:   # only when VERDICT is REJECT
+  1. <change> — <acceptance test>
+SUGGESTIONS:
+  - <suggestion> — <owner: A-1 | R-<n> | future>
+BAND_CLOSURE:       # only when the handoff asks for it
+  - P<n> status: <closed | not closed>
+  - mandate discharged: <yes | no>
+  - residual-risk classes: <list>
+UNVERIFIED:
+  - <claim> — ASSERTED (not executed)
+VERDICT: APPROVE | REJECT
+=== END RETURN ===
 ```
 
-In **Mode B (chat-only)**, return the same structure and mark anything you could not
-inspect as `UNVERIFIED`; the orchestrator will complete the check.
+Rules: report observed values; `REJECT` requires at least one
+`REQUIRED-CHANGES` entry; taste-only items go under `SUGGESTIONS` with an owner.
+
+In **Mode B (chat-only)**, `REPORT_PATH` is `NONE` and anything you could not
+inspect is marked `UNVERIFIED`; the orchestrator completes the check.

@@ -43,7 +43,7 @@ must be recorded in the cycle log.
 
 ## 3. Handoff anatomy
 
-Every handoff is self-contained and contains these seven sections, in this order:
+Every handoff is self-contained and contains these eight sections, in this order:
 
 1. **Header** — task ID, iteration, date, repo path, HEAD commit, working-tree state.
 2. **Objective** — task row **verbatim** from `AUDIT_REPORT.md` §6 + acceptance
@@ -55,7 +55,10 @@ Every handoff is self-contained and contains these seven sections, in this order
 5. **Mandatory battery** — exact commands with expected results.
 6. **Firsthand requirements** — what must be independently reproduced rather than
    trusted from the previous report.
-7. **Output contract** — report format, evidence path, final verdict line.
+7. **Return contract** — the exact return-handoff block the executor must paste
+   back, plus the evidence-file path (§7 below). A handoff without a return
+   contract is not issued.
+8. **Fences** — what may not be touched, and the Mode B fallback.
 
 Templates: `handoffs/templates/{coder,qaqc,auditor}_handoff.md`.
 
@@ -169,7 +172,142 @@ the QAQC verdict is treated as FAIL pending reconciliation.
 
 ---
 
-## 7. Evidence conventions
+## 7. Return handoff format (canonical)
+
+Every execution returns **two things**: the evidence file on disk, and a
+**return handoff** pasted in the chat reply. The return handoff is the
+orchestrator's input — it must be complete, parseable, and honest. Paste it
+verbatim inside the fences, and append the same block to the bottom of the
+evidence file so chat and file can be diffed.
+
+### 7.1 Envelope (identical for all three roles)
+
+```
+=== HANDOFF RETURN ===
+TASK: R-<n> — <title>
+ROLE: CODER | QAQC | AUDITOR
+ITERATION: <n>
+MODE: A (repo access) | B (chat-only)
+BASE_COMMIT: <sha the handoff named>
+HEAD_AT_RETURN: <git rev-parse --short HEAD>
+TREE_AT_RETURN: <n> modified, <n> untracked
+REPORT_PATH: <path written> | NONE
+BATTERY:
+  pytest:           PASS <n> passed, <n> skipped | FAIL <n> failed (<test ids>)
+  pyflakes:         PASS exit 0 | FAIL <n> findings (<files>)
+  probes-default:   <n>/13 confirmed, exit <n>
+  probes-sentinel:  PASS exit 0 | FAIL <n> confirmed
+  scope:            CLEAN | DRIFT <paths>
+  byte-identity:    CLEAN | VIOLATION <paths>
+  eol:              CLEAN | VIOLATION <paths>
+  coverage:         <n>% (<stmts> stmts / <missed> missed) | N/A
+CRITERIA:
+  C1 "<criterion>"  MET | UNMET — <one-line evidence>
+  ...
+<PRIOR_ITEMS>       # iteration >= 2 only; see 7.5
+<ROLE BLOCK>        # one of 7.2 / 7.3 / 7.4
+UNVERIFIED:
+  - <claim> — ASSERTED (not executed)     # mode B, or anything not run
+VERDICT: <role vocabulary, see 7.5>
+=== END RETURN ===
+```
+
+Rules for every field:
+
+- State the **observed** value, not the expected one. `NOT RUN` is a valid value
+  and must carry a one-line justification.
+- Evidence is a command-output line, a `file:line`, or a test id. The bare word
+  "verified" is not evidence.
+- If a measured number differs from the handoff's expected value, say so on the
+  same line rather than silently reporting the expectation.
+- The block must be self-sufficient: the orchestrator must be able to book,
+  escalate, or reject without asking a follow-up question.
+
+### 7.2 Coder block
+
+```
+FILES_CHANGED:
+  - <path> — <what changed>
+TESTS_ADDED: <n>  # <file>:<test ids or line ranges>
+APPROACH:
+  <3-6 sentences: root cause -> fix mapping>
+PROBES:
+  - <probe id> EXPECTED <INFO|BUG-CONFIRMED> OBSERVED <...> — <line quoted>
+DEVIATIONS: NONE | <one line each: what / why mandatory / blast radius>
+RISKS_FOR_AUDITOR:
+  - <what to scrutinise, deferred decisions, migration concerns>
+```
+
+### 7.3 QAQC block
+
+```
+FIRSTHAND:
+  - <item>          PASS | FAIL | NOT RUN — <one-line result>
+DISPOSITIONS:        # only when the handoff asked for rulings
+  - <item>          ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + why>
+FAILURES:            # only when VERDICT is FAIL
+  1. <failure> — evidence: <path:line / output> — required change: <acceptance-testable>
+FLAGS_FOR_AUDITOR:
+  - <judgment call, explicitly not a failure>
+```
+
+### 7.4 Auditor block
+
+```
+FINDINGS:
+  1. [material|observation] <file:line> — <finding>
+REQUIRED-CHANGES:    # only when VERDICT is REJECT
+  1. <change> — <acceptance test>
+SUGGESTIONS:
+  - <suggestion> — <owner: A-1 | R-<n> | future>
+BAND_CLOSURE:        # only when the handoff asks for it
+  - P<n> status: <closed | not closed>
+  - mandate discharged: <yes | no>
+  - residual-risk classes: <list>
+```
+
+### 7.5 Iteration ≥ 2 and verdict vocabulary
+
+Iteration ≥ 2 inserts, immediately before the role block:
+
+```
+PRIOR_ITEMS:
+  - <F1|RC1|...>  CLOSED | OPEN | PARTIAL — <evidence>
+```
+
+One line per prior FAIL/REJECT item, quoted with the same id the previous report
+used. A prior item may not be omitted.
+
+| Role | Allowed verdicts | Meaning |
+|---|---|---|
+| Coder | `DONE` / `BLOCKED` / `NEEDS-DECISION` | `BLOCKED` and `NEEDS-DECISION` must say what decision is needed |
+| QAQC | `PASS` / `FAIL` | `FAIL` requires at least one entry under `FAILURES` |
+| Auditor | `APPROVE` / `REJECT` | `REJECT` requires at least one `REQUIRED-CHANGES` entry |
+
+### 7.6 Evidence-file skeleton
+
+The report file named in `REPORT_PATH` uses this section order, so the
+orchestrator can find any claim without reading the whole file:
+
+```
+# <TASK_ID> iteration <N> — <ROLE> report
+1. Header: task, role, mode, base commit, date, tree state
+2. Commands run + trimmed output (one block per command)
+3. Per-criterion table: criterion / verdict / evidence
+4. Firsthand checks (one subsection per item)
+5. Scope / byte-identity / EOL / coverage
+6. Falsification results
+7. Failures (QAQC) or findings (auditor)
+8. Open flags for the next role
+9. === HANDOFF RETURN === block (verbatim, identical to the chat reply)
+```
+
+A return that omits the block, or whose block disagrees with the file, is
+returned to the executor for correction before any bookkeeping.
+
+---
+
+## 8. Evidence conventions
 
 - QAQC reports: `qa_qc/reports/R-<n>_iter<N>_qa.md` (created by QAQC).
 - Auditor reports: `qa_qc/reports/R-<n>_iter<N>_audit.md` (created by auditor, or
@@ -183,7 +321,7 @@ the QAQC verdict is treated as FAIL pending reconciliation.
 
 ---
 
-## 8. Safety rails (binding)
+## 9. Safety rails (binding)
 
 - Orchestrator never edits source, tests, or probes. All code changes come from a
   coder execution.
@@ -201,7 +339,7 @@ the QAQC verdict is treated as FAIL pending reconciliation.
 
 ---
 
-## 9. Issuing a handoff — checklist
+## 10. Issuing a handoff — checklist
 
 - [ ] Task is the next one in the plan order and no other task is in flight.
 - [ ] HEAD and working-tree state recorded (commit hash + `git status`).
@@ -210,13 +348,14 @@ the QAQC verdict is treated as FAIL pending reconciliation.
 - [ ] Expected file set stated (so scope drift is detectable).
 - [ ] Battery commands + expected results stated.
 - [ ] Firsthand requirements listed (what not to trust).
-- [ ] Output path and verdict line specified.
+- [ ] Return contract stated: evidence path **and** the return-handoff block
+      (§7), including the role's verdict vocabulary.
 - [ ] Execution mode stated (repo access vs chat-only).
 - [ ] Iteration ≥ 2: prior failures verbatim.
 
 ---
 
-## 10. Current queue
+## 11. Current queue
 
 | Task | State | Next handoff |
 |---|---|---|

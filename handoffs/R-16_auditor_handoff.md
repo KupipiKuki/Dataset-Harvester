@@ -118,39 +118,66 @@ future task.
 
 ---
 
-## 6. Output contract
+## 6. Return contract
 
-Write `qa_qc/reports/R-16_iter1_audit.md` and return:
-
-```
-TASK: R-16
-
-VERDICT: APPROVE
-```
-or
-```
-VERDICT: REJECT
-```
-
-then:
+Write `qa_qc/reports/R-16_iter1_audit.md` using the skeleton in
+`handoffs/README.md` §7.6, append this block to it, and paste the same block in
+your chat reply:
 
 ```
+=== HANDOFF RETURN ===
+TASK: R-16 — repo/CI/ops baseline (logging, lockfile, recovery CLI, sentinel, packaging, CI)
+ROLE: AUDITOR
+ITERATION: 1
+MODE: A (repo access) | B (chat-only)
+BASE_COMMIT: c652532
+HEAD_AT_RETURN: <git rev-parse --short HEAD>
+TREE_AT_RETURN: <n> modified, <n> untracked
+REPORT_PATH: qa_qc/reports/R-16_iter1_audit.md
+BATTERY:
+  pytest:           PASS <n> passed, <n> skipped | FAIL <n> failed (<test ids>)
+  pyflakes:         PASS exit 0 | FAIL <n> findings (<files>)
+  probes-default:   <n>/13 confirmed, exit <n>
+  probes-sentinel:  PASS exit 0 | FAIL <n> confirmed
+  scope:            CLEAN | DRIFT <paths>
+  byte-identity:    CLEAN | VIOLATION <paths>
+  eol:              CLEAN | VIOLATION <paths>
+  coverage:         <n>% (<stmts> stmts / <missed> missed) | N/A
+CRITERIA:
+  C1 "CI green on push"                     MET | UNMET — <evidence>
+  C2 "no print() in library code"           MET | UNMET — <evidence>
+  C3 "concurrent second instance exits with
+      a clear message"                      MET | UNMET — <evidence>
+RULINGS:            # one line per §3 item, 1-10
+  - 1 lockfile semantics     ACCEPT | REQUIRE-CHANGE — <one-line ruling>
+  - 2 logging migration      ACCEPT | REQUIRE-CHANGE — <ruling>
+  - 3 ensure_ascii pairing   ACCEPT | REQUIRE-CHANGE — <ruling>
+  - 4 recovery CLI safety    ACCEPT | REQUIRE-CHANGE — <ruling>
+  - 5 purge-flag vs scalars  ACCEPT | REQUIRE-CHANGE — <ruling>
+  - 6 CI design              ACCEPT | REQUIRE-CHANGE — <ruling>
+  - 7 dependency ranges      ACCEPT | REQUIRE-CHANGE — <ruling>
+  - 8 module split           ACCEPT | REQUIRE-CHANGE — <ruling>
+  - 9 disposition items      ACCEPT | REQUIRE-CHANGE — <ruling>
+  - 10 mandate discharge     ACCEPT | REQUIRE-CHANGE — <ruling>
 FINDINGS:
-1. [material|observation] <file:line> — <finding>
-...
-
-REQUIRED-CHANGES:            (only on REJECT)
-1. <change> — <acceptance test>
-...
-
+  1. [material|observation] <file:line> — <finding>
+REQUIRED-CHANGES:   # only when VERDICT is REJECT
+  1. <change> — <acceptance test>
 SUGGESTIONS:
-- <suggestion> — <owner: A-1 | R-16 | future>
-
-BAND CLOSURE:
-- P3 status: <closed | not closed>
-- mandate discharged: <yes | no>
-- residual-risk classes for A-1: <list>
+  - <suggestion> — <owner: A-1 | R-16 | future>
+BAND_CLOSURE:
+  - P3 status: <closed | not closed>
+  - mandate discharged: <yes | no>
+  - residual-risk classes for A-1: <list>
+UNVERIFIED:
+  - <claim> — ASSERTED (not executed)
+VERDICT: APPROVE | REJECT
+=== END RETURN ===
 ```
+
+Rules: report observed values; `REJECT` requires at least one
+`REQUIRED-CHANGES` entry; taste-only items go under `SUGGESTIONS` with an owner.
+Do not leave any `RULINGS` line unanswered.
 
 ---
 
@@ -166,8 +193,9 @@ BAND CLOSURE:
 
 ## 8. Mode B (chat-only) note
 
-Return the same structure. Mark anything you could not inspect as `UNVERIFIED`.
-The orchestrator will run the battery and reconcile; its run is authoritative.
+Set `MODE: B` and `REPORT_PATH: NONE`, use the same `=== HANDOFF RETURN ===` block,
+and list anything you could not inspect under `UNVERIFIED`. The orchestrator will
+run the battery and reconcile; its run is authoritative.
 
 ---
 

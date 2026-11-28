@@ -210,30 +210,72 @@ all clean or explicitly recorded.
 
 ---
 
-## 8. Output contract
+## 8. Return contract
 
-Write `qa_qc/reports/R-16_iter1_qa.md` containing:
-
-- commands + trimmed outputs;
-- per-criterion table (criterion / verdict / evidence);
-- scope + byte-identity + EOL results;
-- coverage number and missing lines;
-- firsthand results (the 10 items above);
-- disposition rulings (the 7 items above);
-- falsification results;
-- open flags for the auditor.
-
-End the report **and** your final message with exactly one line:
+Write the evidence file `qa_qc/reports/R-16_iter1_qa.md` using the skeleton in
+`handoffs/README.md` §7.6 (header · commands+output · per-criterion table ·
+firsthand · scope/byte-identity/EOL/coverage · falsification · failures · open
+flags · this block). Then append this block to the report **and** paste the same
+block in your chat reply:
 
 ```
-VERDICT: PASS
-```
-or
-```
-VERDICT: FAIL
+=== HANDOFF RETURN ===
+TASK: R-16 — repo/CI/ops baseline (logging, lockfile, recovery CLI, sentinel, packaging, CI)
+ROLE: QAQC
+ITERATION: 1
+MODE: A (repo access) | B (chat-only)
+BASE_COMMIT: c652532
+HEAD_AT_RETURN: <git rev-parse --short HEAD>
+TREE_AT_RETURN: <n> modified, <n> untracked
+REPORT_PATH: qa_qc/reports/R-16_iter1_qa.md
+BATTERY:
+  pytest:           PASS <n> passed, <n> skipped | FAIL <n> failed (<test ids>)
+  pyflakes:         PASS exit 0 | FAIL <n> findings (<files>)
+  probes-default:   <n>/13 confirmed, exit <n>
+  probes-sentinel:  PASS exit 0 | FAIL <n> confirmed
+  scope:            CLEAN | DRIFT <paths>
+  byte-identity:    CLEAN | VIOLATION <paths>
+  eol:              CLEAN | VIOLATION <paths>
+  coverage:         <n>% (<stmts> stmts / <missed> missed) | N/A
+CRITERIA:
+  C1 "CI green on push"                     MET | UNMET — <evidence>
+  C2 "no print() in library code"           MET | UNMET — <evidence>
+  C3 "concurrent second instance exits with
+      a clear message"                      MET | UNMET — <evidence>
+FIRSTHAND:
+  - 1 lockfile matrix        PASS | FAIL | NOT RUN — <one-line result>
+  - 2 recovery CLI           PASS | FAIL | NOT RUN — <one-line result>
+  - 3 .tmp sweep             PASS | FAIL | NOT RUN — <one-line result>
+  - 4 purge-flag matrix      PASS | FAIL | NOT RUN — <one-line result>
+  - 5 ensure_ascii round-trip PASS | FAIL | NOT RUN — <one-line result>
+  - 6 codemod parity guard   PASS | FAIL | NOT RUN — <one-line result>
+  - 7 seam witness           PASS | FAIL | NOT RUN — <one-line result>
+  - 8 records_saved re-record PASS | FAIL | NOT RUN — <one-line result>
+  - 9 falsification (>=6)    PASS | FAIL | NOT RUN — <one-line result>
+  - 10 both-world battery    PASS | FAIL | NOT RUN — <one-line result>
+DISPOSITIONS:
+  - 1 module split plan      ACCEPT | REQUIRE-CHANGE | DEFER — <ruling>
+  - 2 L-7 server_close()     ACCEPT | REQUIRE-CHANGE | DEFER — <ruling>
+  - 3 probe EOL/assertions   ACCEPT | REQUIRE-CHANGE | DEFER — <ruling>
+  - 4 sentinel test coverage ACCEPT | REQUIRE-CHANGE | DEFER — <ruling>
+  - 5 datasets evidence      ACCEPT | REQUIRE-CHANGE | DEFER — <ruling>
+  - 6 --help wording         ACCEPT | REQUIRE-CHANGE | DEFER — <ruling>
+  - 7 DB-order grep pin      ACCEPT | REQUIRE-CHANGE | DEFER — <ruling>
+FAILURES:            # only when VERDICT is FAIL
+  1. <failure> — evidence: <path:line / output> — required change: <acceptance-testable>
+FLAGS_FOR_AUDITOR:
+  - <judgment call, explicitly not a failure>
+UNVERIFIED:
+  - <claim> — ASSERTED (not executed)
+VERDICT: PASS | FAIL
+=== END RETURN ===
 ```
 
-On FAIL: numbered failures, each with evidence and a concrete required change.
+Rules: report **observed** values, not the expected ones. The known-marginal R-14
+speed test (§4) must be reported with every sample you took, not just the last.
+`NOT RUN` is acceptable only with a one-line reason (e.g. item 10 if the stub
+package cannot be assembled). `FAIL` requires at least one `FAILURES` entry, and
+each required change must be testable.
 
 ---
 
@@ -250,11 +292,12 @@ On FAIL: numbered failures, each with evidence and a concrete required change.
 
 ## 10. Mode B (chat-only) note
 
-If you cannot run commands, return:
+If you cannot run commands, set `MODE: B`, `REPORT_PATH: NONE`, and return:
 
 - the exact battery commands and what each should print;
 - a static review of the diff for the acceptance criteria;
-- `ASSERTED (not executed)` markers on every claim;
+- `ASSERTED (not executed)` markers on every claim, listed under `UNVERIFIED`;
 - the disposition rulings you can make from the code alone.
 
-The orchestrator will run the battery locally and reconcile. Its run is authoritative.
+Use the same `=== HANDOFF RETURN ===` block — do not invent a different shape. The
+orchestrator will run the battery locally and reconcile. Its run is authoritative.

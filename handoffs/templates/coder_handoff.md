@@ -83,35 +83,58 @@ Also verify:
 
 ---
 
-## 6. Report format (return this exactly)
+## 6. Return contract
+
+Leave the tree dirty (no commit). Append this block to the bottom of your chat
+reply; if you wrote a working note, put it under `qa_qc/reports/` and repeat the
+block there.
 
 ```
+=== HANDOFF RETURN ===
 TASK: {{TASK_ID}} — <title>
-
-FILES CHANGED:
-- <path> — one-line summary
-
+ROLE: CODER
+ITERATION: {{ITER}}
+MODE: A (repo access) | B (chat-only)
+BASE_COMMIT: {{HEAD_SHA}}
+HEAD_AT_RETURN: <git rev-parse --short HEAD>
+TREE_AT_RETURN: <n> modified, <n> untracked
+REPORT_PATH: <path written> | NONE
+BATTERY:
+  pytest:           PASS <n> passed, <n> skipped | FAIL <n> failed (<test ids>)
+  pyflakes:         PASS exit 0 | FAIL <n> findings (<files>)
+  probes-default:   <n>/13 confirmed, exit <n>
+  probes-sentinel:  PASS exit 0 | FAIL <n> confirmed
+  scope:            CLEAN | DRIFT <paths>
+  byte-identity:    CLEAN | VIOLATION <paths>
+  eol:              CLEAN | VIOLATION <paths>
+  coverage:         <n>% (<stmts> stmts / <missed> missed) | N/A
+CRITERIA:
+  C1 "<criterion>"  MET | UNMET — <one-line evidence>
+  ...
+PRIOR_ITEMS:        # iteration >= 2 only, one line per prior FAIL/REJECT item
+  - <F1|RC1|...>    CLOSED | OPEN | PARTIAL — <evidence>
+FILES_CHANGED:
+  - <path> — <what changed>
+TESTS_ADDED: <n>  # <file>:<test ids or line ranges>
 APPROACH:
-<3-6 sentences: root cause -> fix mapping>
-
-ACCEPTANCE CRITERIA:
-1. "<criterion>" — met by <change>; evidence: <test name / command output line>
-...
-
-VERIFICATION:
-- <command> -> <result>
-...
-
-NOTES/RISKS:
-- <what the auditor should scrutinize, deferred decisions, migration concerns>
-- <anything you could NOT verify in your execution mode>
+  <3-6 sentences: root cause -> fix mapping>
+PROBES:
+  - <probe id> EXPECTED <INFO|BUG-CONFIRMED> OBSERVED <...> — <line quoted>
+DEVIATIONS: NONE | <one line each: what / why mandatory / blast radius>
+RISKS_FOR_AUDITOR:
+  - <what to scrutinise, deferred decisions, migration concerns>
+UNVERIFIED:
+  - <claim> — ASSERTED (not executed)
+VERDICT: DONE | BLOCKED | NEEDS-DECISION
+=== END RETURN ===
 ```
 
-If you are in **Mode B (chat-only)**, additionally return:
+Rules: report observed values, not expected ones; `NOT RUN` needs a one-line
+reason; `BLOCKED` and `NEEDS-DECISION` must say what decision is required.
 
-- a unified diff or full replacement files;
-- the exact commands the orchestrator must run;
-- an explicit `ASSERTED (not executed)` list.
+If you are in **Mode B (chat-only)**, additionally return a unified diff or full
+replacement files plus the exact commands the orchestrator must run, and mark
+every unexecuted claim `ASSERTED (not executed)`.
 
 ---
 

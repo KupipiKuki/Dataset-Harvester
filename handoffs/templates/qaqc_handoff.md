@@ -93,30 +93,56 @@ a one-off check script under `qa_qc/reports/` and execute it. Quote the output.
 
 ---
 
-## 7. Output contract
+## 7. Return contract
 
-Write `qa_qc/reports/{{TASK_ID}}_iter{{ITER}}_qa.md` containing:
-
-- commands run and trimmed outputs;
-- per-criterion table: criterion / verdict / evidence;
-- scope-check result;
-- regression notes;
-- falsification results;
-- open flags for the auditor (judgment calls, not failures).
-
-End the report **and** your final message with exactly one line:
+Write the evidence file `qa_qc/reports/{{TASK_ID}}_iter{{ITER}}_qa.md` using the
+skeleton in `handoffs/README.md` §7.6, then append this block to it **and** paste
+the same block in your chat reply:
 
 ```
-VERDICT: PASS
-```
-or
-```
-VERDICT: FAIL
+=== HANDOFF RETURN ===
+TASK: {{TASK_ID}} — <title>
+ROLE: QAQC
+ITERATION: {{ITER}}
+MODE: A (repo access) | B (chat-only)
+BASE_COMMIT: {{HEAD_SHA}}
+HEAD_AT_RETURN: <git rev-parse --short HEAD>
+TREE_AT_RETURN: <n> modified, <n> untracked
+REPORT_PATH: qa_qc/reports/{{TASK_ID}}_iter{{ITER}}_qa.md
+BATTERY:
+  pytest:           PASS <n> passed, <n> skipped | FAIL <n> failed (<test ids>)
+  pyflakes:         PASS exit 0 | FAIL <n> findings (<files>)
+  probes-default:   <n>/13 confirmed, exit <n>
+  probes-sentinel:  PASS exit 0 | FAIL <n> confirmed
+  scope:            CLEAN | DRIFT <paths>
+  byte-identity:    CLEAN | VIOLATION <paths>
+  eol:              CLEAN | VIOLATION <paths>
+  coverage:         <n>% (<stmts> stmts / <missed> missed) | N/A
+CRITERIA:
+  C1 "<criterion>"  MET | UNMET — <one-line evidence>
+  ...
+PRIOR_ITEMS:        # iteration >= 2 only, one line per prior FAIL item
+  - <F1|RC1|...>    CLOSED | OPEN | PARTIAL — <evidence>
+FIRSTHAND:
+  - <item>          PASS | FAIL | NOT RUN — <one-line result>
+DISPOSITIONS:       # only when §5 asked for rulings
+  - <item>          ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + why>
+FAILURES:           # only when VERDICT is FAIL
+  1. <failure> — evidence: <path:line / output> — required change: <acceptance-testable>
+FLAGS_FOR_AUDITOR:
+  - <judgment call, explicitly not a failure>
+UNVERIFIED:
+  - <claim> — ASSERTED (not executed)
+VERDICT: PASS | FAIL
+=== END RETURN ===
 ```
 
-On FAIL, add a numbered list of failures, each with evidence and a concrete,
-acceptance-testable required change.
+Rules: report observed values, not expected ones; `NOT RUN` needs a one-line
+reason; every criterion line carries real evidence; `FAIL` requires at least one
+`FAILURES` entry. Do not omit the block — a return without it, or one that
+disagrees with the file, is sent back before any bookkeeping.
 
-In **Mode B (chat-only)**, return the report text and the commands the orchestrator
-must run; mark unexecuted claims `ASSERTED (not executed)`. The orchestrator's local
-run is authoritative.
+In **Mode B (chat-only)**, `REPORT_PATH` is `NONE`, every unexecuted claim is
+listed under `UNVERIFIED` as `ASSERTED (not executed)`, and you additionally
+return the exact commands the orchestrator must run. The orchestrator's local run
+is authoritative.

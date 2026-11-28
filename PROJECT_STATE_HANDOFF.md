@@ -457,7 +457,7 @@ If a task exhausts 3 iterations: stop, write a BLOCKED entry in `qa_qc/cycle_log
 | `pyproject.toml` | packaging, dependency ranges, dev extras |
 | `.github/workflows/ci.yml` | CI: lint, matrix tests, sentinel, coverage, speed |
 | `README.md` | operator contract (run notes, recovery, budgets) |
-| `handoffs/README.md` | canonical external-handoff protocol (roles, modes, state machine, rails) |
+| `handoffs/README.md` | canonical external-handoff protocol (roles, modes, state machine, return format, rails) |
 | `handoffs/templates/*.md` | coder / QAQC / auditor handoff templates |
 | `handoffs/R-*_*_handoff.md` | issued, immutable handoffs (the record of what was asked) |
 | `archive/2026-11-28_remediation-cycle-rig/` | archived in-harness skill + agents + command (inactive) |
