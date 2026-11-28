@@ -54,6 +54,10 @@ Run these from the repo root. Expected values are what the current tree produces
 # 1. Full suite
 python -m pytest tests -q
 # → 609 passed, 1 skipped
+#   NOTE: one test is timing-marginal on this hardware —
+#   test_remediation_r14.py::test_full_seven_category_run_parallel_speedup
+#   (asserts >= 3.0x; measured 3.08–3.15x at c652532 and on the R-16 tree,
+#   with one 2.99x sample). Re-run it before calling it a failure; see §7 #13.
 
 # 2. Lint (the CI-gated scope — NOT all of qa_qc/, whose historical
 #    artifact scripts carry unused imports by design)
@@ -343,6 +347,7 @@ See §8. The main candidates: run a first live harvest, decide the record budget
 | 10 | CI has never executed (no remote) | ops | workflow is locally validated; first push is the real test |
 | 11 | `datasets` compatibility evidence is documentary, not test-pinned | ops | pyproject records live install on 3.14.6 |
 | 12 | Coverage figure stale after R-16 | quality | re-measure in the R-16 gate |
+| 13 | R-14 speed test asserts ratio >= 3.0 and sits on the boundary on this hardware (3.08–3.15x measured at `c652532` and on the R-16 tree; one full-suite sample hit 2.99x) | flakiness | local single-sample gate is noisy; CI uses best-of-3. Judge by re-run; do not relax the threshold |
 
 ---
 

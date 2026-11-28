@@ -74,6 +74,14 @@ Untracked (must be part of the R-16 change set):
 ```powershell
 python -m pytest tests -q
 # expect: 609 passed, 1 skipped
+#
+# KNOWN MARGINAL (not an R-16 defect): tests/test_remediation_r14.py::
+# test_full_seven_category_run_parallel_speedup asserts wall-clock ratio >= 3.0
+# and sits on the boundary on this machine. Measured 2026-11-28 at c652532:
+# 3.15x / 3.08x; on the R-16 tree: 3.15x / 3.14x. One full-suite run sampled
+# 2.99x and failed. Judge it by re-running the single test (best-of-N), and if
+# it still fails, compare against c652532 in a worktree before attributing it
+# to R-16. Do not silently relax the threshold.
 
 python -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py
 # expect: exit 0
