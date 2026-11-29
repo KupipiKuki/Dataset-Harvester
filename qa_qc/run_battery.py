@@ -12,7 +12,9 @@ Usage
 -----
     python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532
     python qa_qc/run_battery.py --task R-16 --iter 2 --fast          # skip coverage
-    python qa_qc/run_battery.py --task R-16 --iter 2 --speed 3       # R-14 leg, 3 samples
+    python qa_qc/run_battery.py --task R-16 --iter 2 --speed 3       # this tree, 3 samples
+    python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532 \
+        --speed 3 --speed-base 3                                     # both trees, 3 each
     python qa_qc/run_battery.py --task R-16 --iter 2 \
         --gate "tree-audit=python qa_qc/tree_audit.py --expect ..."  # gated check
     python qa_qc/run_battery.py --task R-16 --iter 2 \
@@ -40,8 +42,10 @@ import os
 import platform
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -94,9 +98,11 @@ def normalize(text: str) -> str:
 
 
 def run_step(slug: str, argv: list[str], gated: bool, key_re: str, note: str,
-             task: str, it: int, order: int, utc: str, stamp: str) -> dict:
+             task: str, it: int, order: int, utc: str, stamp: str,
+             cwd: str | None = None) -> dict:
+    run_cwd = cwd or ROOT
     started = time.perf_counter()
-    proc = subprocess.run(argv, cwd=ROOT, capture_output=True)
+    proc = subprocess.run(argv, cwd=run_cwd, capture_output=True)
     elapsed = time.perf_counter() - started
     body = normalize(proc.stdout.decode("utf-8", "replace"))
     err = normalize(proc.stderr.decode("utf-8", "replace"))
@@ -105,7 +111,7 @@ def run_step(slug: str, argv: list[str], gated: bool, key_re: str, note: str,
     header = (
         f"# command: {' '.join(argv)}\n"
         f"# exit: {proc.returncode}\n"
-        f"# cwd: {ROOT}\n"
+        f"# cwd: {run_cwd}\n"
         f"# utc: {utc}\n"
         f"# elapsed_s: {elapsed:.2f}\n"
         f"# gated: {gated}\n"
@@ -161,7 +167,9 @@ def main() -> int:
     ap.add_argument("--base", default="", help="task base commit (for diff-base)")
     ap.add_argument("--fast", action="store_true", help="skip the two coverage steps")
     ap.add_argument("--speed", type=int, default=0, metavar="N",
-                    help="also take N samples of the R-14 speed leg")
+                    help="also take N samples of the R-14 speed leg on this tree")
+    ap.add_argument("--speed-base", type=int, default=0, metavar="N", dest="speed_base",
+                    help="also take N samples of the R-14 speed leg in a worktree at --base")
     ap.add_argument("--extra", action="append", default=[], metavar="LABEL=COMMAND",
                     help="informational command to run and log (repeatable; never fails the run)")
     ap.add_argument("--gate", action="append", default=[], metavar="LABEL=COMMAND",
@@ -201,6 +209,43 @@ def main() -> int:
                                "log": r["log"]})
             results.append(r)
 
+    base_speed_rows = []
+    worktree = None
+    if args.speed_base:
+        if not args.base:
+            print("--speed-base needs --base; skipped", file=sys.stderr)
+        else:
+            test = ("tests/test_remediation_r14.py::"
+                    "test_full_seven_category_run_parallel_speedup")
+            worktree = os.path.join(tempfile.gettempdir(),
+                                    f"{args.task}-base-{stamp}")
+            add = subprocess.run(["git", "worktree", "add", "--detach",
+                                  worktree, args.base],
+                                 cwd=ROOT, capture_output=True, text=True)
+            if add.returncode != 0:
+                print(f"worktree add failed: {add.stderr.strip()}", file=sys.stderr)
+                worktree = None
+            else:
+                for n in range(1, args.speed_base + 1):
+                    r = run_step(f"base_speed{n}",
+                                 [PY, "-m", "pytest", test, "-q", "-s"], False,
+                                 r"R-14 sim:.*$",
+                                 f"speed-leg sample {n}/{args.speed_base} at "
+                                 f"{args.base} (worktree)",
+                                 args.task, args.it, 60 + n, utc, stamp,
+                                 cwd=worktree)
+                    m = re.search(r"ratio ([0-9.]+)x", r["body"])
+                    base_speed_rows.append({"n": n, "exit": r["exit"],
+                                            "ratio": float(m.group(1)) if m else None,
+                                            "log": r["log"]})
+                    results.append(r)
+                remove = subprocess.run(["git", "worktree", "remove", "--force",
+                                         worktree], cwd=ROOT, capture_output=True)
+                if remove.returncode != 0:
+                    shutil.rmtree(worktree, ignore_errors=True)
+                    subprocess.run(["git", "worktree", "prune"], cwd=ROOT,
+                                   capture_output=True)
+
     for group, gated, note_prefix in ((args.extra, False, "extra check"),
                                       (args.gate, True, "gate check")):
         for raw in group:
@@ -231,6 +276,7 @@ def main() -> int:
         "environment": env,
         "logs": [{k: v for k, v in r.items() if k != "body"} for r in results],
         "speed_leg": speed_rows,
+        "base_speed_leg": base_speed_rows,
     }
     mpath = os.path.join(LOGDIR, f"{args.task}_iter{args.it}_manifest_{stamp}.json")
     with open(mpath, "w", encoding="utf-8", newline="\n") as fh:
@@ -257,9 +303,15 @@ def main() -> int:
     failed = [r for r in results if r["gated"] and r["exit"] != 0]
     if speed_rows:
         out.append("")
-        out.append("speed leg samples: " + ", ".join(
+        out.append("speed leg (this tree): " + ", ".join(
             f"{s['ratio']}x" if s["ratio"] is not None else "n/a" for s in speed_rows)
             + f"  -> {sum(1 for s in speed_rows if s['exit'] != 0)} fail of {len(speed_rows)}")
+    if base_speed_rows:
+        out.append("speed leg (" + (env["base_commit"] or "base") + "): " + ", ".join(
+            f"{s['ratio']}x" if s["ratio"] is not None else "n/a"
+            for s in base_speed_rows)
+            + f"  -> {sum(1 for s in base_speed_rows if s['exit'] != 0)} fail of "
+            + str(len(base_speed_rows)))
 
     if failed:
         out.append("")

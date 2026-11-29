@@ -132,8 +132,11 @@ iteration 1 did not establish it.
 the digest. That is your battery.
 
 ```powershell
-python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532 --speed 3
+python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532 --speed 3 --speed-base 3
 ```
+
+`--speed 3` samples this tree; `--speed-base 3` samples `c652532` in a temporary
+worktree. Together they give the alternating comparison §6 requires, in one run.
 
 It runs every gate below, writes hashed logs + a manifest under
 `qa_qc/reports/logs/`, and prints a bounded digest (one line per command: exit,
@@ -189,7 +192,7 @@ printed as `INFO` and does not fail.
 To join it to the battery log, pass it to the runner as a **gated** check instead:
 
 ```powershell
-python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532 --speed 3 --gate "tree-audit=python qa_qc/tree_audit.py --expect .gitignore,README.md,gemma_dataset_harvester.py,qa_qc/probe_findings.py,requirements.txt,tests/conftest.py,tests/test_remediation_r14.py,tests/test_remediation_r15.py,tests/test_remediation_r6.py,tests/test_remediation_r9.py --allow-untracked .github/,pyproject.toml,tests/test_remediation_r16.py,qa_qc/reports/ --ignore-untracked qwen-filesystem-mcp-reference.md"
+python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532 --speed 3 --speed-base 3 --gate "tree-audit=python qa_qc/tree_audit.py --expect .gitignore,README.md,gemma_dataset_harvester.py,qa_qc/probe_findings.py,requirements.txt,tests/conftest.py,tests/test_remediation_r14.py,tests/test_remediation_r15.py,tests/test_remediation_r6.py,tests/test_remediation_r9.py --allow-untracked .github/,pyproject.toml,tests/test_remediation_r16.py,qa_qc/reports/ --ignore-untracked qwen-filesystem-mcp-reference.md"
 ```
 
 ### 5.2 Falsification — ≥6 R-16 tests must fail on the old code
