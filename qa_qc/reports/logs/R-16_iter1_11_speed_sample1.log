@@ -1,0 +1,114 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s
+# exit: 1
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T03:49:33Z
+# eol: normalized to LF (captured output emitted CRLF)
+# note: speed-test sample 1/3; -s so the ratio is visible on pass
+# --- raw output below, unedited ---
+license_missing_policy absent from C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-640\test_full_seven_category_run_p0\sim-w1.yaml � defaulting to 'allow' (datasets with no published license proceed with a license_warning; set license_missing_policy: "block" to gate them)
+Completed 'biology': {'category': 'biology', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 4, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+Completed 'chemistry': {'category': 'chemistry', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+Completed 'electrical': {'category': 'electrical', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+Completed 'java': {'category': 'java', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'java_external'}
+Completed 'physics': {'category': 'physics', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 2, 'eval_rows': 2, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+Completed 'power_systems': {'category': 'power_systems', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 4, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'python_ast'}
+Completed 'python': {'category': 'python', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 2, 'eval_rows': 2, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-640\test_full_seven_category_run_p0\out-w1\harvest_manifest.json
+license_missing_policy absent from C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-640\test_full_seven_category_run_p0\sim-w4.yaml � defaulting to 'allow' (datasets with no published license proceed with a license_warning; set license_missing_policy: "block" to gate them)
+Completed 'biology': {'category': 'biology', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 4, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+Completed 'chemistry': {'category': 'chemistry', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+Completed 'electrical': {'category': 'electrical', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+Completed 'java': {'category': 'java', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'java_external'}
+Completed 'physics': {'category': 'physics', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 2, 'eval_rows': 2, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+Completed 'power_systems': {'category': 'power_systems', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 4, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'python_ast'}
+Completed 'python': {'category': 'python', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 2, 'eval_rows': 2, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-640\test_full_seven_category_run_p0\out-w4\harvest_manifest.json
+
+R-14 sim: serial 19.18s vs parallel 8.40s -> ratio 2.28x (28 LLM calls @ 550ms, workers=4)
+F
+================================== FAILURES ===================================
+________________ test_full_seven_category_run_parallel_speedup ________________
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-640/test_full_seven_category_run_p0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000026E59C58050>
+
+    @pytest.mark.parallel_speed
+    def test_full_seven_category_run_parallel_speedup(tmp_path, monkeypatch):
+        """THE acceptance clause: a full 7-category run through the REAL
+        run() machinery (shipped-yaml verifier semantics), serial
+        (--workers 1) vs parallel (--workers 4), latency-injected fakes
+        whose LLM time dominates; wall-clock ratio >= 3.0. The parallel
+        leg must have used real concurrency (> 1 worker thread observed
+        by the LLM fake). The run()-entry rewrites of FRESHNESS_STRATEGIES
+        and RUN_PARALLEL_SETTINGS do not need intra-test restoration (both
+        legs write identical values, and the autouse
+        _hermetic_run_owned_seams fixture restores both seams after the
+        test � the retired ad-hoc _restore_freshness_table covered only
+        the former)."""
+        per_query, streams = _sim_catalog_and_streams()
+    
+        def timed_run(workers: int) -> Tuple[float, Dict[str, Any]]:
+            run_counters = _Counters()
+            monkeypatch.setattr(gh, "HfApi", lambda: _Catalog(per_query, delay=_SIM_DISC_MS))
+            monkeypatch.setattr(
+                gh, "hf_load_dataset",
+                _sim_loader(streams, run_counters, preview_delay=_SIM_PREV_MS, bulk_delay=_SIM_BULK_MS),
+            )
+            monkeypatch.setattr(gh, "ask_gemma_schema_map", _sim_llm(run_counters, delay=_SIM_LLM_MS))
+            cfg_path = _sim_config(tmp_path, f"w{workers}")
+            t0 = time.perf_counter()
+            rc = gh.run(["--config", cfg_path, "--workers", str(workers)])
+            wall = time.perf_counter() - t0
+            assert rc == 0
+            return wall, {
+                "llm_calls": run_counters.llm_calls,
+                "loader_calls": run_counters.loader_calls,
+                "llm_thread_names": run_counters.llm_thread_names,
+            }
+    
+        serial_wall, serial_stats = timed_run(1)
+        parallel_wall, parallel_stats = timed_run(4)
+        expected_llm = _SIM_N_PER_CATEGORY * len(_SIM_CATEGORIES)
+        assert serial_stats["llm_calls"] == expected_llm
+        assert parallel_stats["llm_calls"] == expected_llm
+        assert serial_stats["loader_calls"] == 2 * expected_llm  # preview + fresh bulk per dataset
+        assert parallel_stats["loader_calls"] == 2 * expected_llm
+    
+        # Real concurrency proof: the parallel leg's LLM calls arrived on
+        # more than one pool thread (the serial leg saw only the main one).
+        assert len(serial_stats["llm_thread_names"]) == 1
+        assert len(parallel_stats["llm_thread_names"]) > 1
+    
+        ratio = serial_wall / parallel_wall
+        print(
+            f"\nR-14 sim: serial {serial_wall:.2f}s vs parallel {parallel_wall:.2f}s "
+            f"-> ratio {ratio:.2f}x ({expected_llm} LLM calls @ {_SIM_LLM_MS * 1000:.0f}ms, "
+            f"workers=4)"
+        )
+>       assert ratio >= 3.0, f"parallel speedup below the 3x acceptance: {ratio:.2f}x"
+E       AssertionError: parallel speedup below the 3x acceptance: 2.28x
+E       assert 2.282713714973509 >= 3.0
+
+tests\test_remediation_r14.py:1189: AssertionError
+------------------------------ Captured log call ------------------------------
+WARNING  gemma_dataset_harvester:gemma_dataset_harvester.py:5641 license_missing_policy absent from C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-640\test_full_seven_category_run_p0\sim-w1.yaml � defaulting to 'allow' (datasets with no published license proceed with a license_warning; set license_missing_policy: "block" to gate them)
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'biology': {'category': 'biology', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 4, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'chemistry': {'category': 'chemistry', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'electrical': {'category': 'electrical', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'java': {'category': 'java', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'java_external'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'physics': {'category': 'physics', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 2, 'eval_rows': 2, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'power_systems': {'category': 'power_systems', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 4, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 2, 'eval_rows': 2, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-640\test_full_seven_category_run_p0\out-w1\harvest_manifest.json
+WARNING  gemma_dataset_harvester:gemma_dataset_harvester.py:5641 license_missing_policy absent from C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-640\test_full_seven_category_run_p0\sim-w4.yaml � defaulting to 'allow' (datasets with no published license proceed with a license_warning; set license_missing_policy: "block" to gate them)
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'biology': {'category': 'biology', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 4, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'chemistry': {'category': 'chemistry', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'electrical': {'category': 'electrical', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'java': {'category': 'java', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 3, 'eval_rows': 1, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'java_external'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'physics': {'category': 'physics', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 2, 'eval_rows': 2, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'power_systems': {'category': 'power_systems', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 4, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 4, 'datasets_skipped': 0, 'datasets_harvested': 4, 'datasets_rejected': 0, 'train_rows': 2, 'eval_rows': 2, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 4, 'max_chars': 1024, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-640\test_full_seven_category_run_p0\out-w4\harvest_manifest.json
+=========================== short test summary info ===========================
+FAILED tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup
+1 failed in 30.23s

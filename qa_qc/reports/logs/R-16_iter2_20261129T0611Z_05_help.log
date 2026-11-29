@@ -1,0 +1,58 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe gemma_dataset_harvester.py --help
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T06:11:11Z
+# elapsed_s: 2.42
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: CLI surface
+# --- raw output below, unedited ---
+usage: gemma_dataset_harvester.py [-h] [--config CONFIG] [--category CATEGORY]
+                                  [--revise] [--workers WORKERS]
+                                  [--timeout TIMEOUT] [--recover DATASET_ID]
+                                  [--clear-schema-cache] [--no-schema-cache]
+                                  [--list-deadletters] [--dataset DATASET_ID]
+                                  [--unlock]
+
+Run Gemma-driven HuggingFace dataset harvester for NCM.
+
+options:
+  -h, --help            show this help message and exit
+  --config CONFIG       Path to categories.yaml
+  --category CATEGORY   Run a single category (default: all)
+  --revise              Revision stage: drain the quarantine work queue
+                        (deterministic codemods + re-audit + reintegration)
+                        instead of harvesting; offline, no LLM/Hub calls
+  --workers WORKERS     R-14: max worker threads for the parallel phases
+                        (discovery rank sources, dataset preview streams,
+                        Gemma schema-map calls). 1 = exactly the serial
+                        baseline (default: 1). Harvesting/staging/compaction
+                        stay sequential on the coordinator thread regardless
+                        of this value.
+  --timeout TIMEOUT     R-14: per-call timeout in seconds for every Gemma
+                        chat-completion HTTP call; the repair retry gets its
+                        own equal budget (default: 60.0).
+  --recover DATASET_ID  R-16 operator recovery: delete the dataset's state
+                        rows so the next harvest re-attempts it (re-qualifies
+                        YIELD_EXHAUSTED / ERROR_EXHAUSTED / EMPTY_DATASET /
+                        LICENSE_BLOCKED rows; idempotent, never deletes
+                        staging). Scope with --category (default: all
+                        categories). Exits after the deletion; combine with
+                        nothing else.
+  --clear-schema-cache  R-16 operator recovery (R-13 lever): delete cached
+                        schema-map verdicts - the only way to force a re-judge
+                        of a sticky cached verdict, rejections included. Scope
+                        with --category and/or --dataset (default: every
+                        category). Exits after the deletion.
+  --no-schema-cache     R-16: bypass schema-map cache READS for this harvest
+                        run (every verdict is a fresh LLM consultation; fresh
+                        verdicts are still STORED, healing any poisoned row).
+                        Harvest mode only; --revise never consults the cache.
+  --list-deadletters    R-16 read-only inventory: list dead-letter/blocked
+                        rows (YIELD_EXHAUSTED / ERROR_EXHAUSTED /
+                        EMPTY_DATASET / LICENSE_BLOCKED) with their recovery
+                        levers. Exits without harvesting.
+  --dataset DATASET_ID  Optional dataset scope for --clear-schema-cache.
+  --unlock              R-16: remove the run lockfile and exit (operator
+                        recovery after a crashed run left it behind - force-
+                        clears even a live lock, the operator's call).

@@ -1,0 +1,9 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe qa_qc/reports/R-16_iter2_firsthand_test.py
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T17:38:30Z
+# elapsed_s: 2.27
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: orchestrator re-run: QAQC firsthand suite
+# --- raw output below, unedited ---

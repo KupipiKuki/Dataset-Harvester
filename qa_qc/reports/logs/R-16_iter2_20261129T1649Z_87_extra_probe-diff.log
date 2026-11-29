@@ -1,0 +1,44 @@
+# command: git diff -U0 -- qa_qc/probe_findings.py
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T16:49:54Z
+# elapsed_s: 0.04
+# gated: False
+# eol: normalized to LF (captured output may emit CRLF)
+# note: extra check: probe-diff
+# --- raw output below, unedited ---
+diff --git a/qa_qc/probe_findings.py b/qa_qc/probe_findings.py
+index e8fc411..f64d650 100644
+--- a/qa_qc/probe_findings.py
++++ b/qa_qc/probe_findings.py
+@@ -8,0 +9,13 @@ Run:
++
++Exit codes (the DEFAULT mode is the original probe semantics, kept for
++backwards compatibility with the audit-era reproduction workflow):
++    default          exit 0 only while ALL defects reproduce (the
++                     pre-remediation state); once a fix lands, a
++                     nonzero exit is the EXPECTED state. CI must never
++                     gate on this mode's exit code.
++    --expect-fixed   R-16 regression sentinel (inverted assertion):
++                     exit 0 only when ALL 13 probes print INFO — i.e.
++                     every original defect stays fixed. Any
++                     BUG-CONFIRMED line makes the run exit 1. This is
++                     the mode CI gates on (R-16 brief: "asserting all
++                     13 probes print INFO").
+@@ -15 +28,5 @@ from pathlib import Path
+-REPO = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[1])
++_argv = [a for a in sys.argv[1:]]
++EXPECT_FIXED = "--expect-fixed" in _argv
++if EXPECT_FIXED:
++    _argv.remove("--expect-fixed")
++REPO = _argv[0] if _argv else str(Path(__file__).resolve().parents[1])
+@@ -234,0 +252,9 @@ print(f"PROBES COMPLETE: {confirmed}/{len(RESULTS)} suspected defects confirmed.
++if EXPECT_FIXED:
++    # R-16 sentinel: the remediated repo must print INFO on every probe.
++    print(
++        "SENTINEL: "
++        + ("all probes fixed (0 confirmed) - exit 0"
++           if confirmed == 0
++           else f"regression - {confirmed} probe(s) re-confirmed - exit 1")
++    )
++    sys.exit(0 if confirmed == 0 else 1)

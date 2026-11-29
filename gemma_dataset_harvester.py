@@ -160,6 +160,31 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   categories.yaml is untouched (adding keys there would break the
   R-11 read-coverage contract) — and both are recorded in the harvest
   manifest's run header.
+- Ops baseline (R-16, L-1..L-5 + L-8): every console line rides ONE
+  module logger whose stdout handler run() installs — library paths
+  emit nothing (the R-14 coordinator/worker print-safety contract
+  is preserved and strengthened: no thread class logs at all), and
+  bounded exception text is newline-sanitized before it can reach a
+  console line, summary, or the manifest (a crafted server body can
+  no longer fake console lines). Record lines are written
+  ensure_ascii=False (L-5) PAIRED with newline-exact readers (re-
+  split on \r\n/\r/\n ONLY) — a raw U+2028/U+0085 inside full_code is
+  one character in the file and one record to every reader, never a
+  splitlines() mid-record shred; content hashes are of the TEXT, so
+  no split ever reshuffles. The whole run — harvest, --revise, and
+  every mutating recovery action — holds a run lockfile next to the
+  state DB: a second instance exits with a clear line naming the
+  holder and code 2 before doing any work; stale locks are replaced
+  past a 7-day age and --unlock is the force lever. Operator
+  recovery is CLI-ified (--recover DATASET re-qualifies dead-letter
+  rows; --clear-schema-cache / --no-schema-cache are the R-13
+  re-judge levers; --list-deadletters inventories). Crash-torn .tmp
+  files are swept at category start (staging classes and the
+  manifest's own temp). parse_schema_map caps the `reason` string
+  (500 chars) before it can reach a cache row, and the harvest
+  summary gains per-category max_chars + freshness_strategy scalars
+  (the G4 passthrough-visibility closure). HARVESTER_VERSION is
+  0.9.0-r16 (the twice-deferred bump, landed with its r6 pin move).
 """
 
 import argparse
@@ -168,9 +193,11 @@ import fnmatch
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import sqlite3
+import sys
 import tokenize
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -256,6 +283,14 @@ class SchemaMapError(Exception):
 
 
 _NULLISH_COLUMN_STRINGS = ("null", "none", "")
+
+# R-16 (carried R-13 audit): storage cap for the schema map's one
+# unbounded field. `reason` is free LLM text; a pathological reply
+# (e.g. a 200k-char reason) otherwise survives store -> lookup ->
+# re-parse verbatim into the schema_map_cache row AND every schema_json
+# recording. 500 matches the established error_detail/license bounds;
+# canonical maps are far shorter, so real verdicts are untouched.
+_REASON_MAX_CHARS = 500
 
 
 def _coerce_llm_bool(value: Any, field: str) -> bool:
@@ -402,6 +437,13 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]]) -> Dict
         reason = ""
     elif not isinstance(reason, str):
         reason = str(reason)
+    # R-16 (carried R-13): bound the stored map — see _REASON_MAX_CHARS.
+    # The cap applies to every schema-map source (LLM reply and cache
+    # rehydration alike): parse_schema_map is the single choke point, so
+    # a truncated reason is canonical before it can reach the cache or
+    # a state row. The ellipsis marker keeps the truncation visible.
+    if len(reason) > _REASON_MAX_CHARS:
+        reason = reason[:_REASON_MAX_CHARS] + "...[truncated]"
 
     return {
         "accept": accept,
@@ -499,19 +541,28 @@ def parse_schema_map(raw: Any, preview_columns: Optional[Iterable[str]]) -> Dict
 #   databases carry NULL: such datasets are attempted once more, after
 #   which the backoff engages normally.
 #
-# Operator recovery (carried R-3/R-5; a CLI flag is R-16 territory):
-#   YIELD_EXHAUSTED / ERROR_EXHAUSTED / EMPTY_DATASET rows are skipped until
-#   the upstream version changes. To force a re-attempt on the SAME version,
-#   delete the row — recovery is idempotent and never loses corpus content
-#   (deleting a row never deletes staging; the next harvest re-runs the
-#   dataset, rewrites the current version's staging, and compaction rebuilds
-#   the corpus from staging):
+# Operator recovery (carried R-3/R-5, CLI-ified at R-16): YIELD_EXHAUSTED
+#   / ERROR_EXHAUSTED / EMPTY_DATASET / LICENSE_BLOCKED rows are skipped
+#   until the upstream version changes. To force a re-attempt on the
+#   SAME version, delete the row — recovery is idempotent and never
+#   loses corpus content (deleting a row never deletes staging; the
+#   next harvest re-runs the dataset, rewrites the current version's
+#   staging, and compaction rebuilds the corpus from staging). The
+#   R-16 CLI wraps the raw SQL:
+#     python gemma_dataset_harvester.py --recover <dataset_id> [--category <cat>]
+#   is exactly
 #     DELETE FROM harvested_datasets WHERE dataset_id = ? AND category = ?;
-#   R-13: an upstream version change RE-ENABLES the dataset but does not
-#   RE-JUDGE it — a cached schema verdict (rejection included) re-serves
-#   for unchanged columns. To force a fresh LLM verdict, also delete the
-#   schema-map cache row:
+#   and --list-deadletters inventories which rows qualify. R-13: an
+#   upstream version change RE-ENABLES the dataset but does not
+#   RE-JUDGE it — a cached schema verdict (rejection included)
+#   re-serves for unchanged columns. To force a fresh LLM verdict,
+#   also delete the schema-map cache row:
+#     python gemma_dataset_harvester.py --clear-schema-cache [--dataset <id>] [--category <cat>]
+#   is exactly
 #     DELETE FROM schema_map_cache WHERE category = ? AND dataset_id = ?;
+#   (scope-omitted forms delete every row in the resolved scope), and
+#   --no-schema-cache re-judges WITHOUT deleting: one harvest run with
+#   cache reads bypassed, fresh verdicts still stored.
 #
 # Dead-letter safety invariant (carried R-2), scoped per family: a
 #   dead-lettered or skipped dataset never itself triggers a purge — the
@@ -620,11 +671,12 @@ _KNOWN_STATUS_CODES = frozenset(
 SCHEMA_VERSION = 5
 
 # R-9: coarse code-state marker for the run manifest. Bumped per
-# remediation task that changes observable behavior (R-8 -> "0.9.0-r9"
-# reflects the post-R-8/R-9 state surface: 11-status taxonomy, license
-# gate, hardened run loop). Deliberately NOT a package version —
-# pyproject/pin packaging is R-16's charter.
-HARVESTER_VERSION = "0.9.0-r10"
+# remediation task that changes observable behavior. R-16 -> "0.9.0-r16"
+# (the twice-deferred bump, r10-era -> r13-era -> now, landed together
+# with the r6:434 literal-pin move it was waiting on). Still
+# deliberately NOT a package version: pyproject owns packaging
+# metadata; this marker names the code state that produced a corpus.
+HARVESTER_VERSION = "0.9.0-r16"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -653,6 +705,46 @@ HARVESTER_VERSION = "0.9.0-r10"
 # would require future-level abandonment, deliberately not
 # implemented — see _run_jobs).
 GEMMA_TIMEOUT_SECONDS = 60.0
+
+# ---------------------------------------------------------------------------
+# R-16 (L-4): logging migration. Every console line the harvester emits
+# goes through ONE module logger; run() (and therefore main(), which only
+# wraps run()) installs the console handler. Library paths
+# (harvest_category, revise_category, fetch_top_datasets, ...) emit
+# NOTHING — the R-14 coordinator/worker print-safety contract is
+# preserved and strengthened: neither thread class logs at all, so the
+# logging migration cannot smuggle a worker-side write.
+#
+# Console semantics are the pre-R-16 print() surface, deliberately: a
+# single StreamHandler on sys.stdout with a bare "%(message)s"
+# formatter, so every line is byte-identical to the print() era (the
+# r12 partial-discovery WARNING line, the per-category Completed/
+# Revised/FAILED lines, and the final manifest line — pinned by the
+# existing capsys assertions, zero of which were adapted). The
+# handler's stream is REBOUND to sys.stdout at every run()-entry:
+# test harnesses swap sys.stdout per test (capsys), and a handler
+# constructed once would keep writing into a dead stream object.
+# propagate=False: an embedding application that configures the root
+# logger must not receive a second copy of our console lines.
+LOG = logging.getLogger("gemma_dataset_harvester")
+LOG.propagate = False
+_CONSOLE_LOG_HANDLER: Optional[logging.Handler] = None
+
+
+def _configure_console_logging() -> None:
+    """Installs (once) / rebinds (every run()) the stdout log handler."""
+    global _CONSOLE_LOG_HANDLER
+    if _CONSOLE_LOG_HANDLER is None:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        LOG.addHandler(handler)
+        _CONSOLE_LOG_HANDLER = handler
+    else:
+        # capsys swaps the sys.stdout object per test; the handler keeps
+        # the module-level reference, so rebind the stream every entry.
+        _CONSOLE_LOG_HANDLER.stream = sys.stdout
+    if LOG.level == logging.NOTSET or LOG.level > logging.INFO:
+        LOG.setLevel(logging.INFO)
 
 # DEFAULT_HARVEST_WORKERS = 1: the shipped default is EXACTLY the serial
 # baseline. Parallelism is opt-in (--workers N). Rationale (documented
@@ -687,6 +779,17 @@ RUN_PARALLEL_SETTINGS: Dict[str, Any] = {
     "workers": DEFAULT_HARVEST_WORKERS,
     "llm_timeout": GEMMA_TIMEOUT_SECONDS,
 }
+
+# R-16 (R-13 lever, carried R-5/R-8 recovery brief): run()-owned switch
+# for --no-schema-cache. Same ownership shape as RUN_PARALLEL_SETTINGS
+# (run() is the only writer, once per entry, before the mode loop; a
+# direct harvest_category caller always sees the module default True).
+# False means this run's verdicts BYPASS cache READS (every dataset is
+# a fresh LLM consultation) while fresh validated maps are still
+# STORED — the operator lever that re-judges a dataset whose cached
+# verdict is stale or poisoned without deleting rows wholesale
+# (--clear-schema-cache is the deleting variant).
+SCHEMA_CACHE_READS_ENABLED: bool = True
 
 
 def _dataset_row_dict(row: Tuple[Any, ...]) -> Dict[str, Any]:
@@ -796,18 +899,36 @@ class HarvesterStateDB:
         # full LLM round trip just to be told "no" again). Rows are small
         # in practice — one canonical 6-key map (fixed keys; column names
         # from the dataset), a few hundred bytes per (category, dataset,
-        # column-set) — but the `reason` string's length is NOT bounded
-        # by construction: a pathological LLM reply (e.g. a 200k-char
-        # reason) survives store -> lookup -> parse verbatim. Impact is
-        # confined: map bytes never reach corpus records (normalize_row
+        # column-set) — and the `reason` string's length is bounded since
+        # R-16: parse_schema_map caps it at _REASON_MAX_CHARS (500) with
+        # an ellipsis marker, so a pathological LLM reply can no longer
+        # survive store -> lookup -> parse verbatim (the R-13 residual).
+        # Map bytes still never reach corpus records (normalize_row
         # consumes only the column fields) and the manifest's per-dataset
-        # entries expose a fixed key whitelist, never the map; the reason
-        # rides schema_json exactly as the LLM path always recorded it.
-        # An optional reason-length cap is carried to R-16. No eviction
-        # policy — a dataset that keeps changing columns
-        # accumulates rows at a few hundred bytes each. CREATE TABLE IF
-        # NOT EXISTS doubles as the migration for pre-R-13 databases
-        # (schema < 5).
+        # entries expose a fixed key whitelist, never the map.
+        #
+        # R-16 cache decisions, recorded where an operator would look:
+        #   EVICTION/MAX-AGE: deliberately none (no TTL, no row cap —
+        #   ratified at R-13: the verdict is column-determined state,
+        #   not a cache of perishable content). Each row carries
+        #   created_at/updated_at, so an operator CAN age-audit the
+        #   table; recovery is manual and total: --clear-schema-cache
+        #   (see run()) deletes rows wholesale or per dataset/category,
+        #   and --no-schema-cache bypasses reads for one run (a fresh
+        #   LLM verdict is still STORED, healing any sticky row).
+        #   PROMPT/MODALITY STALENESS: accepted and documented. The key
+        #   is (category, dataset_id, columns) with NO prompt-version or
+        #   modality discriminator: modality is category-fixed (one
+        #   categories.yaml entry per category), and GEMMA_SCHEMA_PROMPT
+        #   changes only with code releases — a cache row may therefore
+        #   outlive the prompt that produced it. The verdict it holds is
+        #   a column-mapping judgment, which a prompt refresh rarely
+        #   alters; when one does, the recovery path above is the lever
+        #   (clear the rows and re-harvest). The alternative — a
+        #   prompt-version string in the key — was rejected because it
+        #   silently invalidates every cached verdict on each release.
+        # CREATE TABLE IF NOT EXISTS doubles as the migration for
+        # pre-R-13 databases (schema < 5).
         self.conn.execute(
             """
             CREATE TABLE IF NOT EXISTS schema_map_cache (
@@ -1075,9 +1196,15 @@ class HarvesterStateDB:
         )
         self.conn.commit()
 
-    # NOTE (QAQC iter-1, non-blocking): both content methods commit per record
-    # (fsync per row) — fine at current volumes; concurrent-run races are the
-    # known single-process L-8 scope, not addressed here.
+    # Engineering note (perf, non-binding at current volumes): both
+    # content methods commit per record (one fsync-backed commit per row).
+    # That is deliberate durability-first behavior — a presence claim or
+    # split-ownership claim must never survive a crash uncommitted, or
+    # the R-2 stage-then-claim discipline would need replay logic.
+    # Batch transactions remain a possible optimization if corpus
+    # volumes ever make the per-row fsync measurable; concurrent-run
+    # races are out of scope by the single-process L-8 design (the R-16
+    # run lockfile serializes whole runs).
 
     def lookup_category_occurrence(self, content_sha256: str, category: str) -> Optional[Dict[str, str]]:
         """Returns the first-write record for (sha256(full_code), category), or None."""
@@ -1328,6 +1455,12 @@ def _column_fingerprint(columns: Iterable[str]) -> str:
     eligibility, R-2 staging purge, record-level sha stamps) and the R-3
     harvest-site re-validation stay authoritative for everything the
     column names do not determine.
+    Also deliberately absent from the key (R-16, carried R-11 audit
+    (c)): `seq_len`/`max_chars`. The cached verdict is
+    column-determined; the record-size budget is applied POST-hit
+    (normalize_row's max_chars argument at the row loop), so a budget
+    change re-filters rows without re-buying the LLM verdict the cache
+    already holds.
     """
     return json.dumps(sorted(columns))
 
@@ -1880,6 +2013,25 @@ def is_eval_holdout(record: Dict[str, Any], ratio: float) -> bool:
 # Re-harvesting a dataset at a new sha purges its superseded staging (corpus
 # and quarantine), so compacted output contains zero stale-version rows — the
 # "revise to the latest version" guarantee the append-era layout broke.
+#
+# ROTATION & BOUNDED GROWTH (R-16, task-row "quarantine rotation"):
+# every output class rotates with versions instead of growing forever.
+# Corpus and quarantine staging files are per-(dataset, sha); a
+# re-harvest at a new sha purges the superseded file of BOTH classes
+# (_purge_superseded_staging), a --revise pass UNLINKS a quarantine
+# slot it fully drains (an empty queue slot is no file at all), and
+# line-level tears are extracted to bounded .corrupt sidecars. What
+# can still grow: (a) the .corrupt sidecars themselves — bounded by
+# the number of DISTINCT torn lines ever observed (ordered-dedup
+# merge; an operator can inspect and delete them, they are never
+# re-read as data), and (b) content_index / content_category rows —
+# one per distinct content sha ever claimed, the deliberate price of
+# global split stability (never rebuilt, never purged). Compaction
+# cost note (carried R-2/R-14): materializing the split files re-reads
+# and re-writes the whole category staging set, O(corpus) x 2 per
+# category per run — the fixed price of "staging is the source of
+# truth"; a --revise pass adds one more corpus scan (the R-16
+# present-in-corpus recount) on categories with quarantine work.
 # ---------------------------------------------------------------------------
 
 # Documented sentinel for a genuinely absent upstream sha (never empty).
@@ -1963,11 +2115,21 @@ def _read_jsonl(path: Path) -> List[Dict[str, Any]]:
     """
     Tolerant JSONL read: blank or malformed lines (crash-torn writes from
     older runs) and non-object lines are skipped, never fatal.
+
+    R-16 (L-5, carried R-10 audit (a) — BINDING pairing): line splitting
+    is the NEWLINE-EXACT re.split model — a record line breaks ONLY on
+    \\r\\n / \\r / \\n, never on \\f / \\v / \\x1c / \\x85 / U+2028 /
+    U+2029. This is load-bearing since _atomic_write_jsonl switched to
+    ensure_ascii=False: a raw U+2028 inside full_code now reaches the
+    file as ONE character inside the JSON line, and str.splitlines()
+    would have split the record IN HALF there (silent record
+    corruption). The reader/writer pair changed in the same commit by
+    design — never one without the other.
     """
     if not path.exists():
         return []
     records: List[Dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in re.split(r"\r\n|\r|\n", path.read_text(encoding="utf-8")):
         line = line.strip()
         if not line:
             continue
@@ -1981,7 +2143,16 @@ def _read_jsonl(path: Path) -> List[Dict[str, Any]]:
 
 
 def _first_record(path: Path) -> Optional[Dict[str, Any]]:
-    """First record of a JSONL file, or None (missing/empty/unreadable)."""
+    """
+    First record of a JSONL file, or None (missing/empty/unreadable).
+
+    Line splitting note (R-16): plain file iteration splits only on the
+    universal-newline set (\\n / \\r / \\r\\n) — it does NOT break on
+    \\f / U+2028 / U+0085 the way str.splitlines() does — so this
+    reader is already newline-exact and needs no re.split conversion;
+    JSON strings can never contain a raw \\r/\\n (json.dumps escapes
+    both), so the record boundaries here are exactly the writer's.
+    """
     if not path.exists():
         return None
     try:
@@ -2002,12 +2173,25 @@ def _atomic_write_jsonl(path: Path, records: List[Dict[str, Any]]) -> None:
     Durable atomic JSONL write: temp file + flush + fsync + os.replace, so a
     crash mid-write can never leave a torn staging/materialized file and
     readers only ever observe the old or the new file, never a mix.
+
+    R-16 (L-5): record lines are written with ensure_ascii=False —
+    non-ASCII content (the corpus is multilingual-adjacent) lands as
+    its own UTF-8 bytes instead of a ~6x-inflated \\uXXXX escape
+    sequence. PAIRED change (carried R-10 audit (a), binding): the
+    three line-splitting readers no longer use str.splitlines() —
+    U+2028/U+0085/U+2029/\\f would otherwise split a raw-Unicode
+    record line mid-record. See _read_jsonl for the newline-exact
+    contract. Scope note, deliberate: the MANIFEST writer
+    (_atomic_write_json) and the state DB's schema_json keep the
+    ASCII-escaped default — both are consumed by whole-text
+    json.loads, never line-split, so the hazard class does not apply
+    and their bytes stay stable.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         for rec in records:
-            fh.write(json.dumps(rec) + "\n")
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, path)
@@ -2029,6 +2213,57 @@ def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, path)
+
+
+def _has_superseded_corpus_staging(out_dir: Path, ds_id: str, sha: Optional[str]) -> bool:
+    """
+    R-16 (carried R-6 audit (a)/R-9): True when this dataset has corpus
+    staging files from a revision OTHER than `sha` — the pre-purge
+    state the purge-event flag must be gated on. A version bump that
+    yields zero records flags version_bump_purged_to_zero only when
+    there WAS a corpus contribution to purge; a zero-to-zero transition
+    (previous version staged nothing — a rejection, a pre-R-8 row, an
+    externally emptied tree) is not a purge event and must not wear
+    the flag. Quarantine-class superseded files do not count: the flag
+    reports the CORPUS contribution dropping to zero, and a dataset
+    whose old version only ever quarantined never had one.
+    """
+    staging = out_dir / "staging"
+    if not staging.exists():
+        return False
+    prefix = _staging_stem(ds_id) + "@"
+    keep = f"{prefix}{_dataset_sha_key(sha)}.jsonl"
+    return any(path.name != keep for path in staging.glob(prefix + "*.jsonl"))
+
+
+def _sweep_crash_tmp_files(out_dir: Path) -> List[str]:
+    """
+    R-16 (carried R-6 audit (c)): sweep EVERY crash-torn temp file from
+    this category's staging tree — *.jsonl.tmp from interrupted
+    _atomic_write_jsonl writes, *.corrupt.tmp from interrupted
+    _atomic_write_lines writes — and report them as one bounded
+    staging_warnings entry per class dir. Safe by construction: atomic
+    writes rename their .tmp within one function call on the single
+    writer thread, and runs are serialized by the run lockfile, so any
+    .tmp observed at category start is residue from a crashed process,
+    never a peer writer's in-flight file. (The per-dataset purge's
+    prefix-scoped .tmp sweep stays for the mid-run path; this sweep
+    covers OTHER datasets' leftovers, which the purge never revisits.)
+    """
+    warnings: List[str] = []
+    for sub in (out_dir / "staging", out_dir / "staging" / "quarantine"):
+        if not sub.exists():
+            continue
+        leftovers = sorted(sub.glob("*.tmp"))
+        for path in leftovers:
+            path.unlink()
+        if leftovers:
+            warnings.append(
+                f"swept {len(leftovers)} crash-torn temp file(s): "
+                + ", ".join(path.name for path in leftovers[:10])
+                + (" ..." if len(leftovers) > 10 else "")
+            )
+    return warnings
 
 
 def _purge_superseded_staging(out_dir: Path, ds_id: str, sha: Optional[str]) -> None:
@@ -2502,7 +2737,13 @@ def _rewrite_deprecated_code(source: str) -> Tuple[str, List[str]]:
     Walks the tokenize stream for the DEPRECATED_SYMBOLS grammar:
       - dotted:  NAME <np|numpy> OP"." NAME <attr>   -> replaced by the
                  bare attr name (bool / int) — the whole qualifier span
-                 is spliced out.
+                 is spliced out. Parity guard (R-16, carried R-6
+                 audit (e)): the qualifier must be in NAME position —
+                 a token preceded by '.' is an ATTRIBUTE (x.np.bool),
+                 which the R-7 AST detector never flags (its
+                 ast.Attribute match requires node.value to be an
+                 ast.Name), so the codemod must not rewrite it either;
+                 detector and rewriter stay one grammar.
       - bare:    OP"." NAME <iteritems> OP"("        -> the method name
                  is replaced (items); only the called-method form
                  matches, mirroring the R-7 detector exactly.
@@ -2541,6 +2782,19 @@ def _rewrite_deprecated_code(source: str) -> Tuple[str, List[str]]:
             and tokens[i + 1].string == "."
             and tokens[i + 2].type == tokenize.NAME
             and tokens[i + 2].string in attrs_for_alias
+            # R-16 parity guard (carried R-6 audit (e)): a qualifier
+            # preceded by '.' is an attribute of something else
+            # (x.np.bool / self.np.int) — the R-7 AST detector never
+            # flags that shape (node.value is ast.Attribute, not
+            # ast.Name), so the codemod must skip it too. Without this
+            # guard the token grammar was WIDER than the detector's,
+            # and a rewrite could alter code the detector classifies
+            # as fresh (a parity divergence, not a bug fix).
+            and not (
+                i > 0
+                and tokens[i - 1].type == tokenize.OP
+                and tokens[i - 1].string == "."
+            )
         ):
             rule = attrs_for_alias[tokens[i + 2].string]
             # Splice out "np . bool" -> "bool": the replacement occupies
@@ -2639,7 +2893,9 @@ def _read_jsonl_strict(path: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
     torn: List[str] = []
     if not path.exists():
         return records, torn
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    # R-16 (L-5 pairing): newline-exact split — same model as _read_jsonl;
+    # a raw U+2028 inside a record line is one character, not a boundary.
+    for line in re.split(r"\r\n|\r|\n", path.read_text(encoding="utf-8", errors="replace")):
         stripped = line.strip()
         if not stripped:
             continue
@@ -2683,8 +2939,14 @@ def _quarantine_torn_lines(path: Path, torn_lines: List[str]) -> str:
     corrupt_path = path.with_name(path.name + ".corrupt")
     existing: List[str] = []
     if corrupt_path.exists():
+        # R-16 (L-5 pairing): newline-exact split, same model as the
+        # record readers — a preserved torn line containing a raw
+        # U+2028 stays ONE line here instead of being shredded.
         existing = [
-            line for line in corrupt_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            line
+            for line in re.split(
+                r"\r\n|\r|\n", corrupt_path.read_text(encoding="utf-8", errors="replace")
+            )
             if line.strip()
         ]
     merged: List[str] = []
@@ -2795,29 +3057,26 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
     # Queue hygiene mirrors harvest_category's start-of-category pass:
     # legacy one-shot migration (a legacy quarantine.jsonl IS queue
     # content), then reconcile (orphan re-homes, superseded-slot drops,
-    # unattributable-file warnings). No start-of-pass compaction: the
-    # end-of-pass compaction below is the single materialization.
+    # unattributable-file warnings), then the R-16 crash-torn .tmp
+    # sweep. No start-of-pass compaction: the end-of-pass compaction
+    # below is the single materialization.
     _migrate_legacy_tree(out_dir, category, state_db)
     summary["staging_warnings"] = _reconcile_staging_versions(out_dir, category, state_db)
+    summary["staging_warnings"].extend(_sweep_crash_tmp_files(out_dir))
 
-    # .corrupt hygiene + present-in-corpus counts (per dataset), scanned
-    # from the corpus staging set with the same first-seen dedup rule the
-    # compaction uses (sorted files, first occurrence of a content hash
-    # owns it) — the counts feed the reintegration DB re-recordings.
-    corpus_counts: Dict[str, int] = {}
+    # .corrupt hygiene over the corpus staging set (R-6, R-9 channel):
+    # torn lines are moved to .corrupt and the file rewritten without
+    # them, one staging_warnings entry per file. (R-16: this scan no
+    # longer accumulates per-dataset present-in-corpus counts — the
+    # reintegration re-recordings now recount from the POST-STAGING
+    # corpus set (pass 2b below), which stays correct under the
+    # crash-retry window; the pass-start scan kept a per-FILE dedup
+    # that double-saw the same content across files.)
     for path in _corpus_staging_files(out_dir):
         records, torn = _read_jsonl_strict(path)
         if torn:
             summary["staging_warnings"].append(_quarantine_torn_lines(path, torn))
             _atomic_write_jsonl(path, records)
-        seen: set = set()
-        for rec in records:
-            content_sha = _record_content_sha(rec)
-            if content_sha is None or content_sha in seen:
-                continue
-            seen.add(content_sha)
-            ds_id = str(rec.get("source_dataset") or "unknown")
-            corpus_counts[ds_id] = corpus_counts.get(ds_id, 0) + 1
 
     # ---- pass 1 (classification, in memory): every queue file --------
     external_failures = 0
@@ -2938,6 +3197,34 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
             if content_sha is not None:
                 state_db.claim_category_occurrence(content_sha, category, ds_id)
 
+    # ---- pass 2b (R-16, carried R-6(a)/R-15(a)): the present-in-corpus
+    # recount. Replaces the pre-fix records_saved arithmetic
+    # (pass-start corpus_counts + per-dataset new_count), which
+    # double-saw on two edges: (i) a crash between staging and claim
+    # leaves the revised content in corpus staging when the retry's
+    # pass-start scan counts it, and the re-revised candidate counts it
+    # AGAIN (records_saved == 2 while staging holds one record); (ii)
+    # the per-FILE `seen` dedup in the pass-start scan double-counted
+    # the same content sha across two staging files (the cross-file
+    # +1 edge) while compaction materializes it once. The recount is
+    # taken AFTER pass-2 staging and mirrors compaction's exact rule
+    # (sorted files, GLOBAL first-seen dedup, content attributed to
+    # the first file's dataset), so records_saved equals what the next
+    # compaction will actually materialize for that dataset — by
+    # construction, on every crash/retry interleaving. The pass-2
+    # merge guard itself is unchanged (a candidate already in the
+    # destination file is still skipped, never re-appended).
+    present_counts: Dict[str, int] = {}
+    globally_seen: set = set()
+    for path in _corpus_staging_files(out_dir):
+        for rec in _read_jsonl(path):
+            content_sha = _record_content_sha(rec)
+            if content_sha is None or content_sha in globally_seen:
+                continue
+            globally_seen.add(content_sha)
+            present_ds = str(rec.get("source_dataset") or "unknown")
+            present_counts[present_ds] = present_counts.get(present_ds, 0) + 1
+
     # Reintegration re-recordings (see the taxonomy block note): only
     # datasets this pass actually drained something for, only rows in
     # the completed-row-loop family, never HARVESTED with a zero count.
@@ -2949,7 +3236,7 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
         if status_base not in _REINTEGRATION_ROW_STATUSES:
             continue
         new_count = per_ds_new.get(ds_id, 0)
-        records_saved = corpus_counts.get(ds_id, 0) + new_count
+        records_saved = present_counts.get(ds_id, 0)
         if records_saved <= 0:
             # All revisions were duplicate drains of content other
             # datasets own: the dataset's corpus contribution is still
@@ -2961,6 +3248,17 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
             "revised_records": new_count,
             "quarantine_remaining": quarantined,
         }
+        # R-16 (carried R-6 audit (a)/R-12 audit (e)): a HARVESTED
+        # re-record with records_saved > 0 CLEARS the purge-event flag
+        # — the dataset's corpus contribution is no longer zero, so
+        # the stale flag from an earlier version-bump purge must not
+        # survive into the new recording. rows_scanned / truncated
+        # deliberately PERSIST (no blanket-clear): they describe the
+        # dataset's last HARVEST scan and remain true regardless of the
+        # revision; only the zero-contribution claim is invalidated by
+        # reintegration. The distinction is transcribed into the
+        # manifest's scan_semantics note.
+        payload.pop("version_bump_purged_to_zero", None)
         state_db.record_result(
             ds_id,
             category,
@@ -3004,8 +3302,10 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
 # fenced MockHfApi signature has no expand kwarg) and by pre-expand hub
 # versions (the requirements floor 0.23.0 predates the kwarg) — to the
 # plain unenriched call. Such datasets carry no license and flow through
-# the missing-license policy below. requirements.txt is deliberately
-# untouched (R-16 owns pinning; flag only).
+# the missing-license policy below. The 0.23.0 dual range is DELIBERATE
+# (R-16 ruling, documented in pyproject.toml's decision block: the
+# fallback machinery and both sort-key spellings are test-pinned; the
+# new <2.0.0 ceiling bounds the covered contract).
 #
 # Matching: fnmatch patterns, case-insensitive (both sides lowercased;
 # fnmatchcase avoids the platform-dependent normcase of fnmatch.fnmatch).
@@ -3212,11 +3512,29 @@ RANK_SOURCES = ("downloads", "likes", "trending_score")
 _DISCOVERY_ERROR_MAX_CHARS = 120
 
 
+def _sanitize_single_line(text: str, max_chars: int) -> str:
+    """
+    R-16 (carried R-12 audit (b)): one bounded, NEWLINE-FREE line from
+    untrusted exception text. Crafted server bodies and hostile row
+    content can embed \r/\\n into str(exc); printed verbatim, those
+    bytes would fake additional console lines (including fake
+    "Completed '<category>'" lines) or inject blank lines into a
+    summary list. Runs of CR/LF collapse to " / "; the result is then
+    truncated to max_chars. Applied to EVERY exception text that can
+    reach the console, a summary, or the manifest: discovery-error
+    entries and run()'s per-category FAILED lines (the manifest
+    re-embeds the same sanitized string — json.dumps would escape a
+    newline safely, but keeping one canonical form means the console
+    and the manifest never disagree).
+    """
+    return re.sub(r"[\r\n]+", " / ", text)[:max_chars]
+
+
 def _describe_exception(
     exc: BaseException, max_chars: int = _DISCOVERY_ERROR_MAX_CHARS
 ) -> str:
     """Bounded "<ExcType>: <message>" description, truncated to max_chars."""
-    return f"{type(exc).__name__}: {exc}"[:max_chars]
+    return _sanitize_single_line(f"{type(exc).__name__}: {exc}", max_chars)
 
 
 def _run_jobs(jobs: List[Callable[[], Any]], workers: int) -> List[Any]:
@@ -3355,6 +3673,18 @@ def fetch_top_datasets(
     here until the next run()-entry); pass workers explicitly to be
     independent of run() history. A fresh process, or one where run()
     has not been entered, resolves to the serial baseline.
+
+    R-16 (carried R-14 audit (c), documented decision): a garbage
+    resolved workers value here (<= 0 / non-int) SILENTLY degrades to
+    the serial path — the `min(resolved, ...) if resolved > 1 else 1`
+    clamp in the body — instead of raising. Deliberately NOT hardened
+    to a loud ValueError: unlike harvest_category (whose run()-path
+    flags are pre-validated loudly at run() entry), this is a leaf
+    helper that direct historical callers feed from their own seams;
+    the loud run()/harvest_category checks guard every CLI entry, so
+    the asymmetry is bounded to a direct caller passing explicit
+    garbage — documented rather than hardened (the R-14 audit's
+    "validate loudly or document" alternative, decided as document).
     """
     resolved_workers = workers if workers is not None else RUN_PARALLEL_SETTINGS["workers"]
     limit = top_k * 2
@@ -3681,6 +4011,22 @@ def harvest_category(
         # consultations this run.
         "schema_cache_hits": 0,
         "schema_cache_misses": 0,
+        # R-16 (carried R-11 audit (a), closes G4): per-category
+        # visibility of the two config-derived knobs a consumer cannot
+        # otherwise see without docstring archaeology. max_chars is
+        # this category's seq_len-derived record budget
+        # (derive_max_chars; the G4 gap was the PASSTROUGH strategies
+        # being invisible — an operator could not tell from the
+        # manifest that sympy/factual categories skip freshness
+        # checking entirely). freshness_strategy is the RESOLVED
+        # strategy NAME (the run()-wired FRESHNESS_STRATEGIES table
+        # entry; "passthrough" when the category maps to no strategy).
+        # Harvest mode only: revise_category has no max_chars budget
+        # (it processes already-staged records) and re-audits through
+        # the same resolved strategy, which the run header's config
+        # already names.
+        "max_chars": max_chars,
+        "freshness_strategy": FRESHNESS_STRATEGIES.get(category, "passthrough"),
     }
 
     def _record_item(
@@ -3769,6 +4115,7 @@ def harvest_category(
     # harvest_category returns.
     _migrate_legacy_tree(out_dir, category, state_db)
     summary["staging_warnings"] = _reconcile_staging_versions(out_dir, category, state_db)
+    summary["staging_warnings"].extend(_sweep_crash_tmp_files(out_dir))
     _compact_category(out_dir, category, state_db, holdout_ratio)
 
     # ------------------------------------------------------------------
@@ -3882,11 +4229,12 @@ def harvest_category(
     verdict_pending: List[_HarvestPlanItem] = []
     for item, (preview_rows, preview_error) in zip(plans, preview_results):
         if preview_error is not None:
-            # NOTE (QAQC R-2 iter1, non-blocking): after a pre-row-loop
-            # failure the DB row's sha describes the FAILED version, while
-            # the physical corpus still holds the previous version's
-            # staging. Harmless by construction: reconcile only acts on
-            # status HARVESTED, and needs_harvest re-runs this dataset.
+            # Engineering note (DB/staging interplay, pre-row-loop
+            # failures): after a pre-row-loop failure the DB row's sha
+            # describes the FAILED version, while the physical corpus
+            # still holds the previous version's staging. Harmless by
+            # construction: reconcile only acts on status HARVESTED,
+            # and needs_harvest re-runs this dataset.
             # R-5/M-6: short code in status; bounded detail in schema_json
             # (the error string was bounded inside the worker).
             _record_item(
@@ -3923,7 +4271,15 @@ def harvest_category(
         preview_keys = {key for row in item.preview_rows for key in row}
         item.preview_keys = preview_keys
         item.col_fingerprint = _column_fingerprint(preview_keys)
-        cached_raw = state_db.lookup_schema_map(category, item.ds_id, item.col_fingerprint)
+        # R-16 (R-13 lever): --no-schema-cache — this run's verdicts
+        # bypass cache READS (fresh LLM consultation for every dataset;
+        # fresh maps are still stored, healing any poisoned row). The
+        # run()-owned switch, read ONCE per item on the coordinator.
+        cached_raw = (
+            state_db.lookup_schema_map(category, item.ds_id, item.col_fingerprint)
+            if SCHEMA_CACHE_READS_ENABLED
+            else None
+        )
         if cached_raw is not None:
             try:
                 # [carried R-1, BINDING] rehydrate through the ONE strict
@@ -4264,6 +4620,12 @@ def harvest_category(
         # quarantine classes) so compacted output cannot carry
         # stale-version rows; the purge precedes record_result, so the
         # DB only ever commits a version whose staging is consistent...
+        # R-16 (carried R-6 audit (a)/R-9): the pre-purge existence
+        # probe is taken BEFORE the purge — it gates the
+        # version_bump_purged_to_zero precision fix below (a flag that
+        # fired on every zero-saved version bump claimed a purge even
+        # when there was no previous corpus contribution to purge).
+        had_superseded_corpus = _has_superseded_corpus_staging(out_dir, ds_id, sha)
         _purge_superseded_staging(out_dir, ds_id, sha)
         # ...then the presence claims: every claim now has a physical
         # backing record (or the content was never claimed at all).
@@ -4300,6 +4662,11 @@ def harvest_category(
         # copies it onto the dataset entry as version_bump_purged_to_zero.
         # Same-version re-attempts (count-capped re-eligibility) flag
         # nothing: nothing was superseded.
+        # R-16 precision (carried R-6 audit (a)/R-9): gated on the
+        # PRE-PURGE existence of superseded CORPUS staging
+        # (had_superseded_corpus, probed before the purge above) — the
+        # flag now reports an actual >0 -> 0 corpus-contribution drop,
+        # never a zero-to-zero transition.
         prev_row = state_db.dataset_row(ds_id, category)
         final_payload = {
             **license_note,
@@ -4312,6 +4679,13 @@ def harvest_category(
             # target" is now explainable from the DB alone).
             "rows_scanned": rows_scanned,
         }
+        # R-12 audit finding 12 (R-16): provenance independence — never
+        # carry a map-supplied or legacy 'truncated' into a fresh
+        # recording; the signal is set only from THIS scan's own probe
+        # below. (Canonical parse_schema_map output cannot carry it; the
+        # pop makes that a structural guarantee instead of an
+        # assumption.)
+        final_payload.pop("truncated", None)
         if truncated:
             # Sparse flag, the version_bump_purged_to_zero idiom.
             #
@@ -4340,6 +4714,7 @@ def harvest_category(
         if (
             saved_count == 0
             and prev_row is not None
+            and had_superseded_corpus
             and (prev_row.get("sha") != sha or prev_row.get("last_modified") != last_mod)
         ):
             final_payload["version_bump_purged_to_zero"] = True
@@ -4647,7 +5022,23 @@ def validate_config(cfg: Any) -> Dict[str, Any]:
         )
     else:
         for cat, entry in categories.items():
-            path = f"categories.{cat}"
+            # R-16 (carried R-11 A-1 record; R-15 audit (f) DECISION:
+            # implement): category NAMES are type-checked. PyYAML
+            # (YAML 1.1) turns plain operator keys into non-strings
+            # ('no:' -> False, '1:' -> 1, '~:' -> None); such a config
+            # previously validated fine and blew up later at run()'s
+            # "', '.join(categories)" with a bare TypeError (the
+            # current-surface pin in tests/test_remediation_r15.py
+            # flipped to this ConfigError contract in the same change).
+            # The entry is still validated below under a repr'd path
+            # label so one bad name reports every defect in one pass.
+            if not isinstance(cat, str) or not cat.strip():
+                errors.append(
+                    f"category name must be a non-empty string, got {_bounded_repr(cat)}"
+                    " (YAML 1.1 parses bare 'no:'/'1:'/'~:' keys as"
+                    " False/1/None — quote the name if you meant it literally)"
+                )
+            path = f"categories.{cat!r}" if not isinstance(cat, str) else f"categories.{cat}"
             if not isinstance(entry, dict):
                 errors.append(
                     f"'{path}' must be a mapping with search_query/modality,"
@@ -4703,6 +5094,23 @@ _RETENTION_POLICY_NOTE = (
     " are all owned by other datasets (the content survives via its first"
     " owner; this dataset's own staging is gone). Entries carrying"
     " version_bump_purged_to_zero=true are such purge events from this run."
+)
+
+_SCAN_SEMANTICS_NOTE = (
+    "rows_scanned = source rows EXAMINED by the dataset's latest bulk"
+    " scan (rows dropped as unmapped/oversize/duplicate included; 0 for"
+    " pre-row-loop recordings and pre-R-12 rows). truncated = the"
+    " sparse INFORMATIONAL signal that the scan cap — 2 ×"
+    " max_samples_per_dataset + preview rows, NOT the dataset — bound"
+    " the harvest below max_samples_per_dataset with unexamined rows"
+    " confirmed left in the stream; it is never a status (taxonomy"
+    " frozen at 11) and never changes re-eligibility. On --revise"
+    " reintegration re-recordings, rows_scanned/truncated deliberately"
+    " PERSIST from the dataset's last harvest scan (they describe that"
+    " scan, a property the revision does not alter), while"
+    " version_bump_purged_to_zero is CLEARED — the reintegration's"
+    " HARVESTED re-record has records_saved > 0, so the dataset's"
+    " corpus contribution is no longer zero."
 )
 
 _RECORDS_SAVED_NOTE = (
@@ -4797,13 +5205,184 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
     return entries
 
 
+# ---------------------------------------------------------------------------
+# R-16 (L-8): run lockfile + operator recovery surface.
+#
+# LOCKFILE. Two simultaneous run() instances interleaving staging writes
+# and SQLite commits was the audit's L-8 finding; the R-14 threads work
+# deliberately left the multi-PROCESS case here. The lock is a plain
+# O_CREAT|O_EXCL file next to the state DB (same volume, same lifecycle
+# as the data it guards): acquire once per run()-entry — harvest AND
+# --revise share it (both modes write the same staging tree + state DB,
+# the carried R-6 ruling), release in the run()'s finally. A second
+# instance that finds the lock logs ONE clear line naming the holder
+# (pid, mode, start time) and the lock path, and exits with code 2
+# WITHOUT doing any work. Scope, stated honestly: the lock serializes
+# runs that share the CONFIGURED state DB — the pairing the R-2 layout
+# contract assumes (one output_dir <-> one state_db, as the shipped
+# yaml carries). Two configs pointing DIFFERENT state DBs at the SAME
+# output_dir would not see each other's lock; that is a misconfiguration
+# under the layout contract, not a supported deployment.
+#
+# STALE-LOCK RECOVERY, chosen and documented: PID liveness probing is
+# NOT reliably implementable stdlib-cross-platform (os.kill(pid, 0) on
+# Windows sends a real CTRL_C_EVENT — signal 0 is CTRL_C_EVENT there —
+# which would interrupt the holder's console group instead of probing
+# it; OpenProcess via ctypes is heavier than the problem). The policy
+# is therefore AGE-based: a lock older than RUN_LOCK_STALE_AFTER_SECONDS
+# (7 days — no healthy harvest runs that long) is replaced under a
+# logged warning, and --unlock force-removes any lock (operator's call,
+# including on a live one) before the run starts.
+# ---------------------------------------------------------------------------
+RUN_LOCK_STALE_AFTER_SECONDS = 7 * 24 * 3600
+# Exit code for "the run lock is held" — distinct from 1 (a category
+# failed) so scripts can tell "did not run at all" from "ran, partially".
+RUN_EXIT_LOCKED = 2
+
+
+def _run_lock_path(global_cfg: Dict[str, Any]) -> Path:
+    """Lock file location: <state_db>.lock, beside the DB it guards."""
+    db_path = Path(global_cfg["state_db"])
+    return db_path.with_name(db_path.name + ".lock")
+
+
+def _read_run_lock(path: Path) -> Dict[str, Any]:
+    """Tolerant lock-content read; {} on missing/garbage (diagnostic only)."""
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _acquire_run_lock(path: Path, mode: str) -> bool:
+    """
+    Creates the run lock atomically. True = acquired (caller MUST
+    release via _release_run_lock in a finally); False = held by
+    another run (the clear refusal line is already logged).
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            age_seconds = datetime.now(timezone.utc).timestamp() - path.stat().st_mtime
+        except OSError:
+            age_seconds = 0.0
+        if age_seconds > RUN_LOCK_STALE_AFTER_SECONDS:
+            holder = _read_run_lock(path)
+            LOG.warning(
+                f"replacing run lock older than"
+                f" {RUN_LOCK_STALE_AFTER_SECONDS // 3600}h"
+                f" (age {age_seconds / 3600:.1f}h, holder pid"
+                f" {holder.get('pid', '?')}): {path}"
+            )
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        holder = _read_run_lock(path)
+        LOG.error(
+            f"another harvester run holds the lock"
+            f" (mode {holder.get('mode', '?')}, pid {holder.get('pid', '?')},"
+            f" started {holder.get('started_at', '?')}); lock file: {path}."
+            f" If no such run is alive, delete the file or rerun with --unlock."
+            f" This instance exits without doing any work."
+        )
+        return False
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(
+            {
+                "pid": os.getpid(),
+                "started_at": datetime.now(timezone.utc).isoformat(),
+                "mode": mode,
+            },
+            fh,
+        )
+        fh.flush()
+        os.fsync(fh.fileno())
+    return True
+
+
+def _release_run_lock(path: Path) -> None:
+    """Removes the run lock; a missing file is fine (external --unlock)."""
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# R-16 operator recovery (carried R-3/R-5/R-8/R-13): the DELETE-row /
+# cache-row levers the taxonomy block documents, as one-command CLI
+# actions. All are offline state-DB operations (no Hub, no LLM) and all
+# acquire the run lock — they mutate the same DB a live run would.
+# DEAD-LETTER ROWS: YIELD_EXHAUSTED / ERROR_EXHAUSTED / EMPTY_DATASET /
+# LICENSE_BLOCKED rows are skipped until the upstream version changes;
+# --recover deletes the row(s) so needs_harvest returns True again
+# (deleting a row never deletes staging — recovery is idempotent and
+# never loses corpus content; the next harvest re-runs the dataset,
+# rewrites the current version's staging, and compaction rebuilds the
+# corpus from staging). CACHE ROWS: --clear-schema-cache deletes
+# schema_map_cache rows (the only way to force a re-judge of a sticky
+# cached verdict, rejections included); --no-schema-cache bypasses
+# cache READS for one harvest run while still STORING fresh verdicts
+# (healing any poisoned row). The optional license BACKFILL for pre-R-8
+# NULL rows is deliberately NOT a CLI action: it would need live Hub
+# round-trips per row (expand=cardData) that this offline surface
+# cannot test; the column populates naturally on each row's next
+# re-recording (see _ensure_license_column), which is the documented
+# recovery path.
+# ---------------------------------------------------------------------------
+_RECOVERY_DEAD_LETTER_STATUSES = (
+    "YIELD_EXHAUSTED",
+    "ERROR_EXHAUSTED",
+    "EMPTY_DATASET",
+    "LICENSE_BLOCKED",
+)
+
+
+def _recovery_delete_dataset_rows(state_db: HarvesterStateDB, dataset_id: str, categories: List[str]) -> int:
+    """--recover: delete the dataset's state rows (idempotent); returns rows deleted."""
+    deleted = 0
+    for cat in categories:
+        cur = state_db.conn.execute(
+            "DELETE FROM harvested_datasets WHERE dataset_id=? AND category=?",
+            (dataset_id, cat),
+        )
+        deleted += cur.rowcount
+    state_db.conn.commit()
+    return deleted
+
+
+def _recovery_clear_schema_cache(
+    state_db: HarvesterStateDB, categories: List[str], dataset_id: Optional[str]
+) -> int:
+    """--clear-schema-cache: delete cached schema-map rows; returns rows deleted."""
+    deleted = 0
+    for cat in categories:
+        if dataset_id is None:
+            cur = state_db.conn.execute("DELETE FROM schema_map_cache WHERE category=?", (cat,))
+        else:
+            cur = state_db.conn.execute(
+                "DELETE FROM schema_map_cache WHERE category=? AND dataset_id=?",
+                (cat, dataset_id),
+            )
+        deleted += cur.rowcount
+    state_db.conn.commit()
+    return deleted
+
+
 def run(argv: Optional[List[str]] = None) -> int:
     """
     R-9-hardened entry point (the pre-R-9 main() body), extended by the
-    R-6 revision mode. Returns a process-style exit code: 0 when every
-    attempted category completed, 1 when at least one category failed
-    (the manifest and stdout record which — a partial run is no longer a
-    silent success).
+    R-6 revision mode and the R-16 operator surface. Returns a
+    process-style exit code: 0 when every attempted category completed,
+    1 when at least one category failed (the manifest and the log
+    record which — a partial run is no longer a silent success), and
+    RUN_EXIT_LOCKED (2) when another run holds the lockfile and this
+    instance did no work at all.
 
     Hardening order matters: the PyYAML guard fires before any work;
     the huggingface_hub guard fires before any HARVEST work (the
@@ -4831,11 +5410,21 @@ def run(argv: Optional[List[str]] = None) -> int:
     the exactly-serial baseline. Per-category harvesting, staging
     writes, compaction, and the state DB stay on the coordinator thread
     at every worker count (the L-8/R-6 scope ruling: no interleaving of
-    staging writers is possible intra-process, and the multi-PROCESS
-    guard remains R-16's lockfile). --timeout bounds every Gemma HTTP
-    call (urlopen socket timeout); a timed-out call records a transient
+    staging writers is possible intra-process; the multi-PROCESS guard
+    is the R-16 lockfile below). --timeout is the per-call timeout in
+    seconds for every Gemma chat-completion HTTP call (the repair retry
+    gets its own equal budget); a timed-out call records a transient
     GEMMA_ERROR and the R-5 backoff applies. Both settings are recorded
     in the harvest manifest's run header.
+
+    R-16 (L-8): the whole run (harvest, revise, and every mutating
+    recovery action) runs under the run lockfile — see the lockfile
+    block above run(). R-16 recovery flags: --recover DATASET re-
+    qualifies dead-letter/blocked rows, --clear-schema-cache deletes
+    cached verdicts (optionally scoped by --dataset), --no-schema-cache
+    bypasses cache reads for one harvest run, --list-deadletters is
+    the read-only inventory, --unlock removes a (stale or otherwise)
+    lock and exits.
     """
     parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
     parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
@@ -4864,6 +5453,55 @@ def run(argv: Optional[List[str]] = None) -> int:
         " HTTP call; the repair retry gets its own equal budget"
         " (default: %(default)s).",
     )
+    parser.add_argument(
+        "--recover",
+        type=str,
+        default=None,
+        metavar="DATASET_ID",
+        help="R-16 operator recovery: delete the dataset's state rows so the next"
+        " harvest re-attempts it (re-qualifies YIELD_EXHAUSTED / ERROR_EXHAUSTED"
+        " / EMPTY_DATASET / LICENSE_BLOCKED rows; idempotent, never deletes"
+        " staging). Scope with --category (default: all categories). Exits"
+        " after the deletion; combine with nothing else.",
+    )
+    parser.add_argument(
+        "--clear-schema-cache",
+        action="store_true",
+        help="R-16 operator recovery (R-13 lever): delete cached schema-map"
+        " verdicts - the only way to force a re-judge of a sticky cached"
+        " verdict, rejections included. Scope with --category and/or --dataset"
+        " (default: every category). Exits after the deletion.",
+    )
+    parser.add_argument(
+        "--no-schema-cache",
+        action="store_true",
+        help="R-16: bypass schema-map cache READS for this harvest run (every"
+        " verdict is a fresh LLM consultation; fresh verdicts are still"
+        " STORED, healing any poisoned row). Harvest mode only; --revise"
+        " never consults the cache.",
+    )
+    parser.add_argument(
+        "--list-deadletters",
+        action="store_true",
+        help="R-16 read-only inventory: list dead-letter/blocked rows"
+        " (YIELD_EXHAUSTED / ERROR_EXHAUSTED / EMPTY_DATASET /"
+        " LICENSE_BLOCKED) with their recovery levers. Exits without"
+        " harvesting.",
+    )
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        default=None,
+        metavar="DATASET_ID",
+        help="Optional dataset scope for --clear-schema-cache.",
+    )
+    parser.add_argument(
+        "--unlock",
+        action="store_true",
+        help="R-16: remove the run lockfile and exit (operator recovery after a"
+        " crashed run left it behind - force-clears even a live lock, the"
+        " operator's call).",
+    )
     args = parser.parse_args(argv)
 
     # R-14: loud flag validation before any work — the same pre-work
@@ -4882,6 +5520,10 @@ def run(argv: Optional[List[str]] = None) -> int:
             " with `pip install PyYAML` (see requirements.txt)."
         )
 
+    # R-16 (L-4): one console handler per process, rebound to the
+    # current sys.stdout every entry (test harnesses swap the stream).
+    _configure_console_logging()
+
     cfg = validate_config(yaml.safe_load(Path(args.config).read_text(encoding="utf-8")))
     global_cfg = cfg["harvester"]
     categories = cfg["categories"]
@@ -4894,6 +5536,76 @@ def run(argv: Optional[List[str]] = None) -> int:
             f" (available: {', '.join(categories)})"
         )
     target_cats = [args.category] if args.category else list(categories.keys())
+
+    # R-16 (L-8): --unlock is a standalone maintenance action — remove
+    # the lock (if present) and exit without touching the DB.
+    if args.unlock:
+        lock_path = _run_lock_path(global_cfg)
+        if lock_path.exists():
+            lock_path.unlink()
+            LOG.info(f"Removed run lock: {lock_path}")
+        else:
+            LOG.info(f"No run lock present: {lock_path}")
+        return 0
+
+    lock_path = _run_lock_path(global_cfg)
+
+    # ------------------------- R-16 recovery actions (offline, lock-guarded)
+    if args.list_deadletters or args.recover is not None or args.clear_schema_cache:
+        mode = "recovery"
+        if not _acquire_run_lock(lock_path, mode):
+            return RUN_EXIT_LOCKED
+        try:
+            state_db = HarvesterStateDB(global_cfg["state_db"])
+            try:
+                if args.list_deadletters:
+                    placeholders = ", ".join("?" for _ in _RECOVERY_DEAD_LETTER_STATUSES)
+                    rows = state_db.conn.execute(
+                        "SELECT dataset_id, category, status, attempts, updated_at"
+                        f" FROM harvested_datasets WHERE status IN ({placeholders})"
+                        " ORDER BY category, dataset_id",
+                        _RECOVERY_DEAD_LETTER_STATUSES,
+                    ).fetchall()
+                    if not rows:
+                        LOG.info("No dead-letter/blocked rows in the state DB.")
+                    for ds_id, cat, status, attempts, updated_at in rows:
+                        LOG.info(
+                            f"DEADLETTER {ds_id} [{cat}] status={status}"
+                            f" attempts={attempts} updated_at={updated_at}"
+                            f" -> recover with: --recover {ds_id}"
+                            + (f" --category {cat}" if args.category is None else "")
+                        )
+                if args.recover is not None:
+                    deleted = _recovery_delete_dataset_rows(state_db, args.recover, target_cats)
+                    if deleted:
+                        LOG.info(
+                            f"RECOVERED {args.recover}: deleted {deleted} state row(s)"
+                            f" across {len(target_cats)} category(ies) - the next harvest"
+                            " re-attempts the dataset (staging is untouched)."
+                        )
+                    else:
+                        LOG.info(
+                            f"RECOVER {args.recover}: no state rows found in the scoped"
+                            " categories (nothing to do - recovery is idempotent)."
+                        )
+                if args.clear_schema_cache:
+                    deleted = _recovery_clear_schema_cache(state_db, target_cats, args.dataset)
+                    if deleted:
+                        LOG.info(
+                            f"Cleared {deleted} schema-map cache row(s)"
+                            + (f" for dataset {args.dataset}" if args.dataset else "")
+                            + (f" in {len(target_cats)} scoped category(ies)"
+                               if args.category else "")
+                            + " - the next eligible harvest re-judges those datasets"
+                            " with a fresh LLM consultation."
+                        )
+                    else:
+                        LOG.info("No schema-map cache rows matched the requested scope.")
+            finally:
+                state_db.close()
+        finally:
+            _release_run_lock(lock_path)
+        return 0
 
     # R-11 (M-2): wire the per-category `verifier` values into the
     # R-7 freshness strategy seam BEFORE either mode's loop — the
@@ -4920,124 +5632,176 @@ def run(argv: Optional[List[str]] = None) -> int:
     RUN_PARALLEL_SETTINGS["workers"] = args.workers
     RUN_PARALLEL_SETTINGS["llm_timeout"] = args.timeout
 
-    if args.revise:
-        # R-6: the revision stage — a corpus-maintenance mode, strictly
-        # outside the harvest loop. Offline by design: no HfApi guard,
-        # no Hub client, no LLM endpoint, no dataset streams.
+    # R-16 (carried R-11 audit (e), DEFAULT-BOTH residual): visible
+    # defaulting — a config that omits license_missing_policy proceeds
+    # under the permissive default; the operator gets one warning line
+    # (a PRESENT key, either value, never warns). Harvest mode only:
+    # --revise never consults the license gate.
+    if not args.revise and "license_missing_policy" not in global_cfg:
+        LOG.warning(
+            f"license_missing_policy absent from {args.config} — defaulting to"
+            f" '{DEFAULT_LICENSE_MISSING_POLICY}' (datasets with no published"
+            " license proceed with a license_warning; set"
+            ' license_missing_policy: "block" to gate them)'
+        )
+
+    # R-16 (L-8): acquire the run lock for BOTH modes — harvest and
+    # --revise write the same staging tree and state DB (the carried
+    # R-6 ruling). A held lock logs the refusal line and exits with
+    # RUN_EXIT_LOCKED before any work.
+    if not _acquire_run_lock(lock_path, "revise" if args.revise else "harvest"):
+        return RUN_EXIT_LOCKED
+
+    global SCHEMA_CACHE_READS_ENABLED
+    SCHEMA_CACHE_READS_ENABLED = not args.no_schema_cache
+
+    # R-16 (carried R-6 audit (c)): sweep the manifest's own crash-torn
+    # temp file — the one .tmp the per-category staging sweeps cannot
+    # see (it lives at the output root). Safe under the lock: no peer
+    # writer exists, so a .tmp here is residue of a crashed prior run.
+    manifest_tmp = Path(global_cfg["output_dir"]) / "harvest_manifest.json.tmp"
+    if manifest_tmp.exists():
+        manifest_tmp.unlink()
+        LOG.warning(f"swept crash-torn manifest temp file: {manifest_tmp.name}")
+
+    try:
+        if args.revise:
+            # R-6: the revision stage — a corpus-maintenance mode, strictly
+            # outside the harvest loop. Offline by design: no HfApi guard,
+            # no Hub client, no LLM endpoint, no dataset streams.
+            state_db = HarvesterStateDB(global_cfg["state_db"])
+            manifest = {
+                "run": {
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "config": args.config,
+                    "category_scope": list(target_cats),
+                    "mode": "revise",
+                    "harvester_version": HARVESTER_VERSION,
+                    "state_schema_version": SCHEMA_VERSION,
+                    "categories_failed": 0,
+                },
+                "categories": [],
+                "datasets": [],
+                "retention_policy": _RETENTION_POLICY_NOTE,
+                "records_saved_semantics": _RECORDS_SAVED_NOTE,
+                "scan_semantics": _SCAN_SEMANTICS_NOTE,
+            }
+            manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
+            try:
+                for cat in target_cats:
+                    try:
+                        res = revise_category(cat, global_cfg, state_db)
+                        manifest["categories"].append(res)
+                        LOG.info(f"Revised '{cat}': {res}")
+                    except Exception as exc:
+                        # Same per-category isolation contract as harvest.
+                        # R-16: sanitized single line (a crafted exception
+                        # message must not fake additional console lines).
+                        error_text = _sanitize_single_line(
+                            f"{type(exc).__name__}: {exc}", 500
+                        )
+                        manifest["categories"].append({"category": cat, "error": error_text})
+                        manifest["run"]["categories_failed"] += 1
+                        LOG.error(f"FAILED '{cat}': {error_text}")
+                    manifest["datasets"].extend(_category_manifest_entries(state_db, cat))
+                    _atomic_write_json(manifest_path, manifest)
+            finally:
+                state_db.close()
+            LOG.info(f"Saved handoff manifest -> {manifest_path}")
+            return 1 if manifest["run"]["categories_failed"] else 0
+
+        if HfApi is None:
+            raise RuntimeError("`huggingface_hub` package is required to run the live harvester.")
+
+        api = HfApi()
         state_db = HarvesterStateDB(global_cfg["state_db"])
+
         manifest = {
             "run": {
+                # Run identity: generated_at is the run START stamp, constant
+                # across the incremental rewrites below.
                 "generated_at": datetime.now(timezone.utc).isoformat(),
                 "config": args.config,
                 "category_scope": list(target_cats),
-                "mode": "revise",
+                "mode": "harvest",
                 "harvester_version": HARVESTER_VERSION,
                 "state_schema_version": SCHEMA_VERSION,
                 "categories_failed": 0,
+                # R-14 (Opt-5): the effective parallelism settings of this
+                # harvest run — self-describing speed/determinism evidence
+                # (which --workers produced this corpus). Harvest mode only:
+                # --revise is single-threaded by design and records neither.
+                "workers": args.workers,
+                "llm_timeout": args.timeout,
             },
             "categories": [],
             "datasets": [],
             "retention_policy": _RETENTION_POLICY_NOTE,
             "records_saved_semantics": _RECORDS_SAVED_NOTE,
+            "scan_semantics": _SCAN_SEMANTICS_NOTE,
         }
         manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
+
         try:
             for cat in target_cats:
                 try:
-                    res = revise_category(cat, global_cfg, state_db)
+                    res = harvest_category(cat, categories[cat], global_cfg, api, state_db)
                     manifest["categories"].append(res)
-                    print(f"Revised '{cat}': {res}")
+                    # R-12 (M-3): partial discovery failure is loud on the
+                    # console too: one or two rank sources failed while at
+                    # least one answered, so the category ran, but the
+                    # operator must see why its candidate set may be short.
+                    # All-sources-failed never reaches here — that path
+                    # raises and is handled below. R-16: the line rides the
+                    # logging migration; discovery error entries are
+                    # newline-sanitized at _describe_exception already.
+                    if res.get("discovery_errors"):
+                        LOG.warning(
+                            f"WARNING '{cat}': {len(res['discovery_errors'])} discovery"
+                            " rank source(s) failed: " + "; ".join(res["discovery_errors"])
+                        )
+                    LOG.info(f"Completed '{cat}': {res}")
                 except Exception as exc:
-                    # Same per-category isolation contract as harvest.
-                    error_text = f"{type(exc).__name__}: {exc}"[:500]
+                    # R-9 (H-5): per-category isolation — record the failure
+                    # in the manifest and keep the remaining categories
+                    # running. KeyboardInterrupt / SystemExit are
+                    # BaseExceptions and still abort the whole run.
+                    # R-16: sanitized single line (see the revise branch).
+                    error_text = _sanitize_single_line(
+                        f"{type(exc).__name__}: {exc}", 500
+                    )
                     manifest["categories"].append({"category": cat, "error": error_text})
                     manifest["run"]["categories_failed"] += 1
-                    print(f"FAILED '{cat}': {error_text}")
+                    LOG.error(f"FAILED '{cat}': {error_text}")
+                # Incremental manifest (H-5): rewrite ATOMICALLY after every
+                # attempted category, so the file on disk always reflects the
+                # completed categories even if a later category (or the
+                # process) dies mid-loop. Dataset entries are the category's
+                # state-DB rows at this moment — including datasets recorded
+                # before a mid-category failure.
                 manifest["datasets"].extend(_category_manifest_entries(state_db, cat))
                 _atomic_write_json(manifest_path, manifest)
         finally:
             state_db.close()
-        print(f"Saved handoff manifest -> {manifest_path}")
+
+        LOG.info(f"Saved handoff manifest -> {manifest_path}")
         return 1 if manifest["run"]["categories_failed"] else 0
-
-    if HfApi is None:
-        raise RuntimeError("`huggingface_hub` package is required to run the live harvester.")
-
-    api = HfApi()
-    state_db = HarvesterStateDB(global_cfg["state_db"])
-
-    manifest = {
-        "run": {
-            # Run identity: generated_at is the run START stamp, constant
-            # across the incremental rewrites below.
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "config": args.config,
-            "category_scope": list(target_cats),
-            "mode": "harvest",
-            "harvester_version": HARVESTER_VERSION,
-            "state_schema_version": SCHEMA_VERSION,
-            "categories_failed": 0,
-            # R-14 (Opt-5): the effective parallelism settings of this
-            # harvest run — self-describing speed/determinism evidence
-            # (which --workers produced this corpus). Harvest mode only:
-            # --revise is single-threaded by design and records neither.
-            "workers": args.workers,
-            "llm_timeout": args.timeout,
-        },
-        "categories": [],
-        "datasets": [],
-        "retention_policy": _RETENTION_POLICY_NOTE,
-        "records_saved_semantics": _RECORDS_SAVED_NOTE,
-    }
-    manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
-
-    try:
-        for cat in target_cats:
-            try:
-                res = harvest_category(cat, categories[cat], global_cfg, api, state_db)
-                manifest["categories"].append(res)
-                # R-12 (M-3): partial discovery failure is loud on the
-                # console too (print() stays the log surface until R-16's
-                # logging migration — R-12 fence): one or two rank sources
-                # failed while at least one answered, so the category ran,
-                # but the operator must see why its candidate set may be
-                # short. All-sources-failed never reaches here — that path
-                # raises and is handled below.
-                if res.get("discovery_errors"):
-                    print(
-                        f"WARNING '{cat}': {len(res['discovery_errors'])} discovery"
-                        " rank source(s) failed: " + "; ".join(res["discovery_errors"])
-                    )
-                print(f"Completed '{cat}': {res}")
-            except Exception as exc:
-                # R-9 (H-5): per-category isolation — record the failure
-                # in the manifest and keep the remaining categories
-                # running. KeyboardInterrupt / SystemExit are
-                # BaseExceptions and still abort the whole run.
-                error_text = f"{type(exc).__name__}: {exc}"[:500]
-                manifest["categories"].append({"category": cat, "error": error_text})
-                manifest["run"]["categories_failed"] += 1
-                print(f"FAILED '{cat}': {error_text}")
-            # Incremental manifest (H-5): rewrite ATOMICALLY after every
-            # attempted category, so the file on disk always reflects the
-            # completed categories even if a later category (or the
-            # process) dies mid-loop. Dataset entries are the category's
-            # state-DB rows at this moment — including datasets recorded
-            # before a mid-category failure.
-            manifest["datasets"].extend(_category_manifest_entries(state_db, cat))
-            _atomic_write_json(manifest_path, manifest)
     finally:
-        state_db.close()
-
-    print(f"Saved handoff manifest -> {manifest_path}")
-    return 1 if manifest["run"]["categories_failed"] else 0
+        # R-16 (L-8): release under every exit path — including the
+        # RuntimeError guards above and KeyboardInterrupt propagation
+        # (a hard SIGKILL leaves the lock behind; that is the stale/
+        # --unlock recovery path, documented at the lockfile block).
+        _release_run_lock(lock_path)
 
 
 def main() -> None:
     """
     CLI entry point (call shape unchanged from pre-R-9). The exit code
-    surfaces partial-category failure for scripting/CI: 0 = every
-    attempted category completed, 1 = at least one failed (see run()).
+    surfaces run outcomes for scripting/CI: 0 = every attempted
+    category completed (or the offline recovery action succeeded),
+    1 = at least one category failed, RUN_EXIT_LOCKED (2) = another
+    run holds the lockfile and this instance did no work at all
+    (R-16; see run()).
     """
     raise SystemExit(run())
 

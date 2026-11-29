@@ -1,0 +1,39 @@
+# command: git diff --stat c652532
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T06:11:11Z
+# elapsed_s: 0.07
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: cumulative stat vs base (may include config commits)
+# --- raw output below, unedited ---
+ .gitignore                                         |    6 +
+ PROJECT_STATE_HANDOFF.md                           |  584 +++++++++++
+ README.md                                          |   98 +-
+ REMEDIATION_PLAN.md                                |   10 +-
+ archive/2026-11-28_remediation-cycle-rig/README.md |   66 ++
+ .../agents/auditor.md                              |    0
+ .../agents/coder.md                                |    0
+ .../agents/qaqc.md                                 |    0
+ .../agents/remediation-lead.md                     |    0
+ .../commands/remediate.md                          |    0
+ .../skills/remediation-cycle/SKILL.md              |    0
+ gemma_dataset_harvester.py                         | 1072 +++++++++++++++++---
+ handoffs/R-16_auditor_handoff.md                   |  211 ++++
+ handoffs/R-16_qaqc_handoff.md                      |  303 ++++++
+ handoffs/R-16_qaqc_iter2_handoff.md                |  451 ++++++++
+ handoffs/README.md                                 |  500 +++++++++
+ handoffs/templates/auditor_handoff.md              |  128 +++
+ handoffs/templates/coder_handoff.md                |  147 +++
+ handoffs/templates/qaqc_handoff.md                 |  148 +++
+ qa_qc/cycle_log.md                                 |   30 +-
+ qa_qc/probe_findings.py                            |   28 +-
+ qa_qc/run_battery.py                               |  349 +++++++
+ qa_qc/tree_audit.py                                |  229 +++++
+ requirements.txt                                   |   13 +-
+ tests/conftest.py                                  |   50 +-
+ tests/test_remediation_r14.py                      |   53 +-
+ tests/test_remediation_r15.py                      |   43 +-
+ tests/test_remediation_r6.py                       |    2 +-
+ tests/test_remediation_r9.py                       |    8 +-
+ 29 files changed, 4315 insertions(+), 214 deletions(-)

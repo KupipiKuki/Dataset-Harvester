@@ -1,0 +1,33 @@
+# command: git status --porcelain
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T17:31:39Z
+# elapsed_s: 0.06
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: working-tree scope vs HEAD
+# --- raw output below, unedited ---
+ M .gitignore
+ M README.md
+ M gemma_dataset_harvester.py
+ M qa_qc/probe_findings.py
+ M requirements.txt
+ M tests/conftest.py
+ M tests/test_remediation_r14.py
+ M tests/test_remediation_r15.py
+ M tests/test_remediation_r6.py
+ M tests/test_remediation_r9.py
+?? .github/
+?? pyproject.toml
+?? qa_qc/reports/R-16_iter1_orchestrator_battery.py
+?? qa_qc/reports/R-16_iter1_orchestrator_verify.md
+?? qa_qc/reports/R-16_iter1_speed_samples.py
+?? qa_qc/reports/R-16_iter2_bothworld.py
+?? qa_qc/reports/R-16_iter2_evidence.py
+?? qa_qc/reports/R-16_iter2_falsify.py
+?? qa_qc/reports/R-16_iter2_firsthand_test.py
+?? qa_qc/reports/R-16_iter2_qa.md
+?? qa_qc/reports/R-16_qaqc_return.md
+?? qa_qc/reports/logs/
+?? qwen-filesystem-mcp-reference.md
+?? tests/test_remediation_r16.py

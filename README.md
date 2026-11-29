@@ -5,16 +5,108 @@ Automated local dataset discovery, deduplication, schema mapping, freshness audi
 ## Contents
 - `categories.yaml` — Declarative expert category roster (Physics, Chemistry, Biology, Electrical, Power Systems, Python, Java) and local Gemma endpoint config.
 - `gemma_dataset_harvester.py` — End-to-end harvester querying top-20 downloaded, liked, and trending HuggingFace datasets, tracking upstream `sha`/`last_modified` in SQLite, mapping columns via local Gemma, slicing Python ASTs, and writing zero-leakage `train.jsonl` / `eval.jsonl` / `quarantine.jsonl`.
-- `tests/test_harvester.py` — Self-contained mock unit test suite (with a local mock OpenAI-compatible Gemma HTTP server and mock HuggingFace API) verifying deduplication, update detection, AST slicing, quarantine routing, and leak-free splits.
+- `tests/` — Full mock test suite (no network, no `datasets` install needed): `python -m pytest tests -q`.
+- `pyproject.toml` — packaging + tested dependency ranges (see "Dependencies" below).
+- `.github/workflows/ci.yml` — GitHub Actions: pytest + pyflakes + coverage on Python 3.11/3.13, both freshness worlds, probe sentinel, parallel-speed de-flake leg.
 
 ## Quickstart
 ```bash
-pip install -r requirements.txt
-pytest tests/test_harvester.py -v
+pip install -e ".[dev]"   # runtime deps + pytest/pyflakes/coverage
+python -m pytest tests -q
 ```
+(or: `pip install -r requirements.txt` for runtime-only, then install
+pytest yourself — requirements.txt carries no dev tools since R-16.)
 
 ### Run Against Local Gemma (Ollama)
 ```bash
 ollama pull gemma3:12b
 python gemma_dataset_harvester.py --config categories.yaml --category python
 ```
+
+## Run notes (post-R-16 operational contract)
+
+**Record-size budget.** Each category's `seq_len` derives the per-record
+character budget (`max_chars = seq_len * 4`, clamped to [200, 8000]). The
+SHIPPED `categories.yaml` sets `seq_len: 256` on all seven categories, so the
+effective budget is **1024 chars per target** — a deliberate tightening from
+the pre-R-11 universal 1200 (`seq_len: 300` equivalent). Targets of 1025–1200
+chars the old budget kept are now dropped by design. If your training run
+wants the wider window back, set `seq_len: 300` per category — an OWNER config
+decision, not a code change.
+
+**Concurrent runs (lockfile).** The whole run — harvest, `--revise`, and
+every mutating recovery action — holds a run lockfile created next to the
+state DB (`<state_db>.lock`). A second instance started while one is active
+prints one clear line naming the holder (pid, mode, start time) and the lock
+path, and exits with code **2** without doing any work. Exit codes: `0` =
+every attempted category completed (or the offline action succeeded), `1` =
+at least one category failed, `2` = the lock was held. A lock left behind by
+a hard-killed run is auto-replaced once it is older than 7 days (a logged
+warning names the holder); `--unlock` removes any lock immediately and exits
+(operators' call — force-clears even a live one):
+
+```bash
+python gemma_dataset_harvester.py --unlock
+```
+
+**Operator recovery.** Dead-letter and policy-blocked rows
+(`YIELD_EXHAUSTED` / `ERROR_EXHAUSTED` / `EMPTY_DATASET` / `LICENSE_BLOCKED`)
+are skipped until the upstream version changes. One command re-qualifies a
+dataset on the same version (idempotent, never deletes staging):
+
+```bash
+python gemma_dataset_harvester.py --list-deadletters
+python gemma_dataset_harvester.py --recover org/dataset_id [--category python]
+```
+
+The schema-map cache (R-13) can outlive a verdict you want re-judged — a
+cached rejection re-serves on version bumps with unchanged columns. Two
+levers:
+
+```bash
+python gemma_dataset_harvester.py --clear-schema-cache [--dataset org/id] [--category python]
+python gemma_dataset_harvester.py --config categories.yaml --no-schema-cache   # one run, reads bypassed, fresh verdicts still stored
+```
+
+License backfill for pre-R-8 NULL rows needs live Hub round-trips, so it is
+deliberately not a CLI action: the `license` column populates naturally on
+each row's next re-recording.
+
+**Verifier spellings.** `verifier` accepts exactly the four science-flavored
+spellings `python_ast_exec`, `java_static`, `sympy_symbolic`, `factual_qa`
+(plus keyless configs defaulting per category). `sympy_symbolic` /
+`factual_qa` map to the documented **passthrough** no-op (no checker exists
+for those modalities in this pipeline); there is deliberately no literal
+`none`/`passthrough` spelling — one accepted name per concept, so an internal
+strategy name in config fails loudly with the accepted list. The resolved
+strategy per category is visible in every harvest manifest summary
+(`freshness_strategy`) alongside `max_chars`.
+
+**Probe sentinel.** `qa_qc/probe_findings.py` reproduces the original audit's
+13 defect probes. Default mode exits 0 only while every defect still
+reproduces (the pre-remediation state) — never gate CI on that. The
+regression sentinel inverts the assertion:
+
+```bash
+python qa_qc/probe_findings.py --expect-fixed   # exit 0 only if ALL 13 probes print INFO
+```
+
+CI runs exactly that. Console output is logging-based (`logging`, stdout
+handler, bare messages) — byte-comparable to the former `print()` surface.
+
+**Corpus encoding (L-5).** Record lines are written `ensure_ascii=False`;
+readers split lines only on `\r\n`/`\r`/`\n`. Non-ASCII content lands as its
+own UTF-8 bytes instead of six-character `\uXXXX` escapes, and a raw
+U+2028/U+0085 inside content is one character to every reader. Content
+hashes (split ownership, dedup) are of the record TEXT, not file bytes, so no
+split assignment ever reshuffles. Migration note: corpora harvested by
+pre-R-16 builds will byte-diff on re-materialization for non-ASCII records
+(parsed content is identical); `harvested_datasets/` held no live data at the
+change, so no migration was needed.
+
+**License policy defaulting.** The license pair
+(`license_allowlist` / `license_missing_policy`) is DEFAULT-BOTH: a config
+omitting `license_missing_policy` runs permissively (datasets with no
+published license proceed, marked with a `license_warning`) and now prints
+one startup WARNING line so the default is visible instead of silent; a
+present key never warns.

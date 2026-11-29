@@ -366,8 +366,14 @@ def test_run_category_failure_isolated_and_manifest_incremental(tmp_path, monkey
     assert snapshots[0] is None
     for idx, snap in enumerate(snapshots[1:], start=1):
         assert snap is not None
+        # R-16 mandated adaptation (documented deviation, R-12's
+        # rows_scanned precedent): the manifest gains the scan_semantics
+        # note key (R-12 audit (e) — surface rows_scanned/truncated so
+        # consumers need no docstring archaeology) at its fixed end
+        # position.
         assert list(snap) == ["run", "categories", "datasets",
-                             "retention_policy", "records_saved_semantics"]
+                             "retention_policy", "records_saved_semantics",
+                             "scan_semantics"]
         assert len(snap["categories"]) == idx
         assert isinstance(snap["retention_policy"], str)
 

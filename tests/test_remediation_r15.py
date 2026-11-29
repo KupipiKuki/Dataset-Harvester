@@ -1649,28 +1649,32 @@ def test_missing_config_file_surfaces_file_not_found(tmp_path):
         gh.run(["--config", str(tmp_path / "does-not-exist.yaml")])
 
 
-def test_non_string_category_name_current_surface_pinned(tmp_path):
-    """[carried R-11 A-1 record] the PRE-EXISTING class, documented:
-    validate_config does not type-check category NAMES (a YAML-1.1 `no:`
-    key parses as False and validates fine if its entry is well-formed),
-    so the failure surfaces later as the run()-level TypeError at
-    "', '.join(categories)". R-16 owns the optional validate_config type
-    check that would close this class for free; until then this pin
-    keeps the current surface honest."""
+def test_non_string_category_name_rejected_by_validator(tmp_path):
+    """[carried R-11 A-1 record -> R-16 closure] validate_config now
+    type-checks category NAMES: a YAML-1.1 `no:` key parses as False
+    and previously validated fine if its entry was well-formed, so the
+    failure surfaced later as the run()-level TypeError at
+    "', '.join(categories)". R-16 landed the check; this pin was
+    flipped from the old TypeError surface to the ConfigError contract
+    in the same change (the declared adaptation), and the reachability
+    half below still proves the bool key survives YAML round-trip."""
     entry = {"search_query": "q", "modality": "code"}
     cfg = {"harvester": {
         "top_k": 5, "max_samples_per_dataset": 50, "eval_holdout_ratio": 0.25,
         "output_dir": str(tmp_path / "out"), "state_db": str(tmp_path / "state.db"),
         "local_llm": {"model": "m", "base_url": "http://127.0.0.1:1/v1", "api_key": "k"},
     }, "categories": {False: dict(entry), "python": dict(entry)}}
-    assert gh.validate_config(cfg) is cfg  # the validator passes it today
+    with pytest.raises(gh.ConfigError, match="category name must be a non-empty string"):
+        gh.validate_config(cfg)  # the validator rejects it now
 
     path = tmp_path / "cfg.yaml"
     path.write_text(gh.yaml.safe_dump(cfg), encoding="utf-8")
     parsed = gh.yaml.safe_load(path.read_text(encoding="utf-8"))
     assert False in parsed["categories"]  # reachability: the bool key survives YAML
 
-    with pytest.raises(TypeError):  # ', '.join(categories) on a bool name
+    # And the run()-path failure is now the loud, named ConfigError —
+    # not the bare TypeError the pre-R-16 surface showed.
+    with pytest.raises(gh.ConfigError, match="category name"):
         gh.run(["--config", str(path), "--category", "nonexistent"])
 
 
@@ -1871,13 +1875,18 @@ def test_revise_crash_between_staging_write_and_claim_is_idempotent_on_retry(
     assert [r["full_code"] for r in gh._read_jsonl(dest)] == [revised_code]
     assert db.lookup_category_occurrence(content_sha, "python") is not None
     assert not qslot.exists()                     # the queue is empty
-    # Observed, deliberately NOT asserted (outside the RC's four
-    # criteria): the re-recording arithmetic (:2816) counts the
-    # crash-window content twice on the retry — corpus_counts saw the
-    # crashed run's staged copy and new_count counts the re-revised
-    # candidate again — so the DB row records records_saved == 2 while
-    # staging holds one record. Pre-existing edge of the unchanged
-    # formula, flagged for the record; this test does not pin it.
+    # R-16 (carried R-15 audit (a)): the re-recording arithmetic is
+    # FIXED — the retry's records_saved is recounted from the POST-
+    # staging corpus set (compaction's global first-seen rule), so the
+    # crash-window content counts ONCE even though the crashed run
+    # staged it and the retry re-revised it. Pre-fix the formula was
+    # corpus_counts (pass-start scan, saw the crashed copy) +
+    # new_count (the re-revised candidate) == 2 while staging held one
+    # record; the pin below locks the corrected present-in-corpus
+    # meaning (ratified semantics) on this exact crash-retry edge.
+    row_after = db.dataset_row("org/crashq", "python")
+    assert row_after["status"] == "HARVESTED"
+    assert row_after["records_saved"] == 1
     db.close()
 
 

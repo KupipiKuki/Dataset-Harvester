@@ -1,4 +1,13 @@
-huggingface_hub>=0.23.0
+# Runtime dependencies only (R-16 owns this file: the dev tools moved to
+# pyproject.toml's [project.optional-dependencies].dev — the R-15 audit (g)
+# ratification: coverage/pyflakes/pytest are dev-only and never runtime).
+# Ranges and their tested rationale: see pyproject.toml's decision block.
+#   huggingface_hub: dual range kept deliberately (0.x fallback machinery
+#     + both sort-key spellings are load-bearing and test-pinned; the
+#     <2.0.0 ceiling is new — a 2.x contract is covered by nothing).
+#   datasets: verified installable+importable on CPython 3.14.6
+#     (datasets 5.2.0 / pyarrow 26.0.1 cp314) — audit Appendix C closed.
+#   pyyaml: guarded import with a clear RuntimeError in run().
+huggingface_hub>=0.23.0,<2.0.0
 datasets>=2.19.0
 pyyaml>=6.0.1
-pytest>=8.0.0

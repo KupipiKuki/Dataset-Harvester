@@ -1,0 +1,13 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe -m coverage report -m
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T03:46:37Z
+# elapsed_s: 0.53
+# eol: normalized to LF (captured output emitted CRLF)
+# note: missing lines
+# --- raw output below, unedited ---
+Name                         Stmts   Miss  Cover   Missing
+----------------------------------------------------------
+gemma_dataset_harvester.py    1666     22    99%   210-211, 215-216, 220-221, 232-233, 238-239, 2687, 2725, 5253-5254, 5268-5269, 5280-5281, 5312-5313, 5806, 5810
+----------------------------------------------------------
+TOTAL                         1666     22    99%

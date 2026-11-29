@@ -1,0 +1,9 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T06:11:11Z
+# elapsed_s: 0.72
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: CI lint scope only
+# --- raw output below, unedited ---

@@ -1,0 +1,24 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe qa_qc/probe_findings.py
+# exit: 1
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T16:49:54Z
+# elapsed_s: 3.02
+# gated: False
+# eol: normalized to LF (captured output may emit CRLF)
+# note: exit 1 is the EXPECTED post-fix state
+# --- raw output below, unedited ---
+[INFO] P1a is_raw_code_file='false' (string) is truthy -> AST-slice path -> silent record loss: bool schema yields 1 record(s); string 'false' schema yields 1
+[INFO] P1b accept='false' (string) passes `if not schema_map.get('accept')` gate: parsed accept=False (must be literal False to reject)
+[INFO] P1c header_col='null' (string) -> row.get('null') -> empty-header record: choke-point header_col=None (must be None); normalize_row treats 'null' like None: True
+[INFO] P2a decorated function sliced WITHOUT its decorator (semantics change): sliced code starts: '@functools.lru_cache(maxsize=32)'
+[INFO] P2b async def functions are never harvested (only ast.FunctionDef checked): slice_python_functions(async src) == []
+[INFO] P3 substring deprecation check quarantines VALID code that merely MENTIONS 'np.bool' in a docstring: fresh=True, reasons=[]
+[INFO] P4 ask_gemma_schema_map has no ```json fence stripping; raw json.loads crashes on typical LLM output: choke point parsed fenced reply: accept=True, target_col='content'
+[INFO] P5 status 'GEMMA_ERROR' with unchanged sha -> re-attempted every run (no backoff/cap): needs_harvest=False
+[INFO] P5 status 'LOAD_ERROR' with unchanged sha -> re-attempted every run (no backoff/cap): needs_harvest=False
+[INFO] P5 status 'EMPTY_DATASET' with unchanged sha -> re-attempted every run (no backoff/cap): needs_harvest=False
+[INFO] P6 hallucinated column mapping -> HARVESTED with 0 records, then skipped forever: status/records=('SCHEMA_INVALID', 0), needs_harvest_on_rerun=True
+[INFO] P7 after SHA-change re-harvest, STALE v1 rows persist in output files (append-only, no versioning): total_records=1, stale_v1=0, records carry sha/version=True
+[INFO] P8 identical full_code with different headers lands in BOTH splits (content-hash uses header+code): header 'variant None' -> train, header 'variant 0' -> eval, same code
+
+PROBES COMPLETE: 0/13 suspected defects confirmed.

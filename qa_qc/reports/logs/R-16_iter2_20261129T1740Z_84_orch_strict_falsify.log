@@ -1,0 +1,52 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe qa_qc/reports/R-16_iter2_orchestrator_falsify.py
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T17:40:12Z
+# elapsed_s: 5.92
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: orchestrator stricter falsification (test file only, no R-16 conftest)
+# --- raw output below, unedited ---
+# worktree: C:\Users\jmc53\AppData\Local\Temp\r16-orch-falsify-20261129T174132Z at c652532
+F.FFFFFFFFFFFFFFFFFFFFF.FFFFF.                                           [100%]
+=========================== short test summary info ===========================
+PASSED tests/test_remediation_r16.py::test_logging_surface_preserves_console_lines
+PASSED tests/test_remediation_r16.py::test_reintegration_re_record_records_saved_single_record
+PASSED tests/test_remediation_r16.py::test_purge_own_tmp_branch_still_covers_crash_leftovers
+FAILED tests/test_remediation_r16.py::test_no_print_calls_in_library_code - A...
+FAILED tests/test_remediation_r16.py::test_exception_text_is_newline_sanitized_on_console_and_manifest
+FAILED tests/test_remediation_r16.py::test_describe_exception_flattens_newlines
+FAILED tests/test_remediation_r16.py::test_second_instance_against_held_lock_exits_clearly
+FAILED tests/test_remediation_r16.py::test_lock_released_after_run_and_second_run_proceeds
+FAILED tests/test_remediation_r16.py::test_stale_lock_auto_replaced_with_warning
+FAILED tests/test_remediation_r16.py::test_unlock_flag_force_removes_lock - A...
+FAILED tests/test_remediation_r16.py::test_revise_mode_shares_the_lock - Attr...
+FAILED tests/test_remediation_r16.py::test_recover_requalifies_dead_letter_rows
+FAILED tests/test_remediation_r16.py::test_recover_under_held_lock_exits_locked
+FAILED tests/test_remediation_r16.py::test_list_deadletters_inventories_rows
+FAILED tests/test_remediation_r16.py::test_clear_schema_cache_and_no_schema_cache_levers
+FAILED tests/test_remediation_r16.py::test_version_bump_zero_to_zero_never_flags_purge
+FAILED tests/test_remediation_r16.py::test_reintegration_clears_purge_flag_keeps_scan_scalars
+FAILED tests/test_remediation_r16.py::test_codemod_skips_attribute_position_qualifiers
+FAILED tests/test_remediation_r16.py::test_sweep_removes_crash_tmp_files_both_classes
+FAILED tests/test_remediation_r16.py::test_run_sweeps_crash_torn_manifest_tmp
+FAILED tests/test_remediation_r16.py::test_summary_carries_max_chars_and_freshness_strategy
+FAILED tests/test_remediation_r16.py::test_license_missing_policy_absent_warns_present_never
+FAILED tests/test_remediation_r16.py::test_parse_schema_map_reason_capped - A...
+FAILED tests/test_remediation_r16.py::test_run_owned_seams_rewritten_stickily_within_the_test
+FAILED tests/test_remediation_r16.py::test_witness_direct_caller_sees_serial_baseline_after_run
+FAILED tests/test_remediation_r16.py::test_recount_dedups_cross_file_content
+FAILED tests/test_remediation_r16.py::test_unicode_record_round_trips_staging_and_compaction
+FAILED tests/test_remediation_r16.py::test_strict_reader_and_corrupt_hygiene_newline_exact
+FAILED tests/test_remediation_r16.py::test_harvester_version_bumped - Asserti...
+FAILED tests/test_remediation_r16.py::test_dataset_revision_tmp_sweep_helper_exists
+27 failed, 3 passed in 2.03s
+
+
+# passing-at-base test ids (regression guards, not feature detectors):
+  tests/test_remediation_r16.py::test_logging_surface_preserves_console_lines
+  tests/test_remediation_r16.py::test_reintegration_re_record_records_saved_single_record
+  tests/test_remediation_r16.py::test_purge_own_tmp_branch_still_covers_crash_leftovers
+# counts: 3 passed / 27 failed
+STRICT_FALSIFY: PASS � 27 failing test(s) at c652532 (>= 6 required)
+# worktree removed: True

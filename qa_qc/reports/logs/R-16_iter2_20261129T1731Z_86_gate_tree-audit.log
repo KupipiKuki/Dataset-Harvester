@@ -1,0 +1,36 @@
+# command: python qa_qc/tree_audit.py --expect .gitignore,README.md,gemma_dataset_harvester.py,qa_qc/probe_findings.py,requirements.txt,tests/conftest.py,tests/test_remediation_r14.py,tests/test_remediation_r15.py,tests/test_remediation_r6.py,tests/test_remediation_r9.py --allow-untracked .github/,pyproject.toml,tests/test_remediation_r16.py,qa_qc/reports/ --ignore-untracked qwen-filesystem-mcp-reference.md
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T17:31:39Z
+# elapsed_s: 25.23
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: gate check: tree-audit
+# --- raw output below, unedited ---
+=== TREE AUDIT ===
+repo: O:\Data\Programming\Github\Dataset Harvester
+
+[1] SCOPE
+  tracked modified : 10 (expected 10)
+  scope: PASS
+  untracked        : 89 (all allowed)
+  untracked: PASS
+
+[2] BYTE-IDENTITY (content identity vs HEAD)
+  checked 270 tracked file(s); the only changes are the 10 declared file(s)
+  byte-identity: PASS
+  INFO: 7 pre-existing file(s) have CRLF in the working tree but are content-identical to HEAD (checkout drift, not a task change):
+    info Dataset_Harvester_planning reference.md
+    info qa_qc/reports/R-10_iter1_verify.py
+    info qa_qc/reports/R-10_iter3_verify.py
+    info qa_qc/reports/R-12_iter1_module.diff
+    info qa_qc/reports/R-13_iter1_probe_out.txt
+    info qa_qc/reports/R-13_iter1_verify_out.txt
+    info qa_qc/reports/R-9_iter1_verify.py
+
+[3] EOL (CR = 0 in every modified/untracked text file)
+  checked 99 text file(s), 0 binary skipped
+  eol: PASS
+
+=== VERDICT ===
+TREE AUDIT: PASS

@@ -6,13 +6,30 @@ BUG-CONFIRMED when the defect reproduces. No network access required.
 Run:
     python qa_qc/probe_findings.py            # from repo root
     python qa_qc/probe_findings.py <repo_dir> # explicit path
+
+Exit codes (the DEFAULT mode is the original probe semantics, kept for
+backwards compatibility with the audit-era reproduction workflow):
+    default          exit 0 only while ALL defects reproduce (the
+                     pre-remediation state); once a fix lands, a
+                     nonzero exit is the EXPECTED state. CI must never
+                     gate on this mode's exit code.
+    --expect-fixed   R-16 regression sentinel (inverted assertion):
+                     exit 0 only when ALL 13 probes print INFO — i.e.
+                     every original defect stays fixed. Any
+                     BUG-CONFIRMED line makes the run exit 1. This is
+                     the mode CI gates on (R-16 brief: "asserting all
+                     13 probes print INFO").
 """
 import json
 import sys
 import tempfile
 from pathlib import Path
 
-REPO = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[1])
+_argv = [a for a in sys.argv[1:]]
+EXPECT_FIXED = "--expect-fixed" in _argv
+if EXPECT_FIXED:
+    _argv.remove("--expect-fixed")
+REPO = _argv[0] if _argv else str(Path(__file__).resolve().parents[1])
 sys.path.insert(0, REPO)
 
 import gemma_dataset_harvester as gh  # noqa: E402
@@ -232,4 +249,13 @@ report("P8 identical full_code with different headers lands in BOTH splits (cont
 print()
 confirmed = sum(1 for _, c, _ in RESULTS if c)
 print(f"PROBES COMPLETE: {confirmed}/{len(RESULTS)} suspected defects confirmed.")
+if EXPECT_FIXED:
+    # R-16 sentinel: the remediated repo must print INFO on every probe.
+    print(
+        "SENTINEL: "
+        + ("all probes fixed (0 confirmed) - exit 0"
+           if confirmed == 0
+           else f"regression - {confirmed} probe(s) re-confirmed - exit 1")
+    )
+    sys.exit(0 if confirmed == 0 else 1)
 sys.exit(0 if confirmed == len(RESULTS) else 1)

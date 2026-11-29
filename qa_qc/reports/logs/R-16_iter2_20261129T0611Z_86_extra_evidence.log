@@ -1,0 +1,136 @@
+# command: python qa_qc/reports/R-16_iter2_evidence.py
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T06:11:11Z
+# elapsed_s: 0.84
+# gated: False
+# eol: normalized to LF (captured output may emit CRLF)
+# note: extra check: evidence
+# --- raw output below, unedited ---
+=== R-16 iter2 disposition evidence ===
+
+## D1 module line count: 5810
+## D1 candidate split-plan docs (filename or 'split' heading):
+  handoffs\R-16_auditor_handoff.md  (name=False, text=True)
+  handoffs\R-16_qaqc_handoff.md  (name=False, text=True)
+  handoffs\R-16_qaqc_iter2_handoff.md  (name=False, text=True)
+  PROJECT_STATE_HANDOFF.md  (name=False, text=True)
+  qa_qc\cycle_log.md  (name=False, text=True)
+  qa_qc\reports\R-16_qaqc_return.md  (name=False, text=True)
+  REMEDIATION_PLAN.md  (name=False, text=True)
+
+## D2 L-7 server lifecycle: tests\test_harvester.py  /server_close|shutdown|serve_forever|HTTPServer/
+  tests\test_harvester.py:15: from http.server import BaseHTTPRequestHandler, HTTPServer
+  tests\test_harvester.py:131: server = HTTPServer(("127.0.0.1", 0), MockGemmaHandler)
+  tests\test_harvester.py:133: thread = threading.Thread(target=server.serve_forever, daemon=True)
+  tests\test_harvester.py:218: server.shutdown()
+
+## D3 probe assert-statement lines: 1 -> [50]
+## D3 git diff -U0 -- qa_qc/probe_findings.py:
+diff --git a/qa_qc/probe_findings.py b/qa_qc/probe_findings.py
+index e8fc411..f64d650 100644
+--- a/qa_qc/probe_findings.py
++++ b/qa_qc/probe_findings.py
+@@ -8,0 +9,13 @@ Run:
++
++Exit codes (the DEFAULT mode is the original probe semantics, kept for
++backwards compatibility with the audit-era reproduction workflow):
++    default          exit 0 only while ALL defects reproduce (the
++                     pre-remediation state); once a fix lands, a
++                     nonzero exit is the EXPECTED state. CI must never
++                     gate on this mode's exit code.
++    --expect-fixed   R-16 regression sentinel (inverted assertion):
++                     exit 0 only when ALL 13 probes print INFO — i.e.
++                     every original defect stays fixed. Any
++                     BUG-CONFIRMED line makes the run exit 1. This is
++                     the mode CI gates on (R-16 brief: "asserting all
++                     13 probes print INFO").
+@@ -15 +28,5 @@ from pathlib import Path
+-REPO = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[1])
++_argv = [a for a in sys.argv[1:]]
++EXPECT_FIXED = "--expect-fixed" in _argv
++if EXPECT_FIXED:
++    _argv.remove("--expect-fixed")
++REPO = _argv[0] if _argv else str(Path(__file__).resolve().parents[1])
+@@ -234,0 +252,9 @@ print(f"PROBES COMPLETE: {confirmed}/{len(RESULTS)} suspected defects confirmed.
++if EXPECT_FIXED:
++    # R-16 sentinel: the remediated repo must print INFO on every probe.
++    print(
++        "SENTINEL: "
++        + ("all probes fixed (0 confirmed) - exit 0"
++           if confirmed == 0
++           else f"regression - {confirmed} probe(s) re-confirmed - exit 1")
++    )
++    sys.exit(0 if confirmed == 0 else 1)
+
+## D3 removed (-) lines: 1
+  -REPO = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[1])
+
+## D4 tests referencing the sentinel mode:
+  (no test pins --expect-fixed exit semantics)
+
+## D5 pyproject.toml datasets / CPython record:
+  pyproject.toml:11: #   fallbacks (fetch_top_datasets' retry, R-12's widened expand-fallback
+  pyproject.toml:14: #   (2026-11-27): list_datasets(expand=["cardData", ...]) works, the
+  pyproject.toml:23: # datasets ">=2.19.0" � AUDIT APPENDIX C ANOMALY RESOLVED (2026-11-28):
+  pyproject.toml:24: #   `pip install datasets` on CPython 3.14.6 succeeds and imports �
+  pyproject.toml:25: #   datasets 5.2.0 with pyarrow 26.0.1 (cp314 wheels). The audit-time
+  pyproject.toml:28: #   Python. The 2.19.0 floor stays (the task row's range; older Pythons
+  pyproject.toml:29: #   resolve older datasets). On 3.14 the practical floor is 5.2.0 (the
+  pyproject.toml:30: #   first line with cp314 pyarrow wheels); no ceiling is pinned � the
+  pyproject.toml:38: # Python ">=3.11" � the CI matrix exercises 3.11 / 3.13 / 3.14-current.
+  pyproject.toml:40: #   slicer pins assume; 3.14 is the development/verification CPython of
+  pyproject.toml:41: #   this cycle (3.14.6) and the release the f-string-internal codemod
+  pyproject.toml:63: "datasets>=2.19.0",
+
+## D6 shipped --timeout help argument:
+  gemma_dataset_harvester.py:1354: # "per-call timeout"), applied as urlopen's socket timeout � a
+  gemma_dataset_harvester.py:3854: result; ANY other failure � transport, HTTP, the per-call timeout
+  gemma_dataset_harvester.py:4336: # The per-call timeout surfaces here too: a timed-out Gemma
+  gemma_dataset_harvester.py:5414: is the R-16 lockfile below). --timeout is the per-call timeout in
+  gemma_dataset_harvester.py:5452: help="R-14: per-call timeout in seconds for every Gemma chat-completion"
+
+## D6 timeout implementation sites: gemma_dataset_harvester.py  /urlopen|timeout\s*=|GEMMA_TIMEOUT_SECONDS|socket\.settimeout/
+  gemma_dataset_harvester.py:151: pre-R-14 hardcoded value) � applied as urlopen's
+  gemma_dataset_harvester.py:690: # GEMMA_TIMEOUT_SECONDS: the per-call HTTP timeout for every Gemma
+  gemma_dataset_harvester.py:692: # urlopen(timeout=...), i.e. the socket-level timeout, which bounds
+  gemma_dataset_harvester.py:697: # 60 at the urlopen site; hoisting it to a named default is
+  gemma_dataset_harvester.py:707: GEMMA_TIMEOUT_SECONDS = 60.0
+  gemma_dataset_harvester.py:780: "llm_timeout": GEMMA_TIMEOUT_SECONDS,
+  gemma_dataset_harvester.py:1351: timeout: float = GEMMA_TIMEOUT_SECONDS,
+  gemma_dataset_harvester.py:1354: # "per-call timeout"), applied as urlopen's socket timeout � a
+  gemma_dataset_harvester.py:1392: with urllib.request.urlopen(req, timeout=timeout) as resp:
+  gemma_dataset_harvester.py:1405: timeout: float = GEMMA_TIMEOUT_SECONDS,
+  gemma_dataset_harvester.py:1417: model, base_url, api_key, [system_msg, {"role": "user", "content": user_msg}], timeout=timeout
+  gemma_dataset_harvester.py:1431: model, base_url, api_key, [system_msg, {"role": "user", "content": repair_msg}], timeout=timeout
+  gemma_dataset_harvester.py:3550: Boundedness, stated honestly: the LLM jobs carry urlopen's
+  gemma_dataset_harvester.py:3551: PER-SOCKET-OPERATION timeout (GEMMA_TIMEOUT_SECONDS / --timeout) �
+  gemma_dataset_harvester.py:3570: urlopen site) can stall it indefinitely. No future-level
+  gemma_dataset_harvester.py:3855: raising at the urlopen socket layer � becomes ("GEMMA_ERROR",
+  gemma_dataset_harvester.py:3868: timeout=llm_timeout,
+  gemma_dataset_harvester.py:3903: resolved_llm_timeout = (
+  gemma_dataset_harvester.py:5451: default=GEMMA_TIMEOUT_SECONDS,
+
+## D7 tests referencing DB-order / physical-order / grep-acceptance pins:
+  tests\test_remediation_r11.py:21: - Grep acceptance as a permanent pin: every key in the shipped
+  tests\test_remediation_r11.py:959: # ============================================ grep acceptance (permanent)
+  tests\test_remediation_r11.py:962: # ---- R-15 (carried G3): the live-read half of the grep acceptance is
+  tests\test_remediation_r11.py:1072: "R-11 grep acceptance: every key must be read by code or removed"
+  tests\test_remediation_r14.py:32: PHYSICAL row order (SELECT rowid, *, NO sorting � auditor iter-3
+  tests\test_remediation_r14.py:34: order-insensitive multiset, while this header claimed INCLUDING
+  tests\test_remediation_r14.py:38: surface, the state DB included: the rowid sequence pins the module's
+  tests\test_remediation_r14.py:43: order, so the pin is non-vacuous). Physical-order feasibility was
+  tests\test_remediation_r14.py:46: tables' rowid sequences agree between the legs in BOTH the
+  tests\test_remediation_r14.py:1062: matrix, so the state-DB physical-order comparison exercises the
+  tests\test_remediation_r14.py:1205: SELECT rowid, * per table, NO sorting, times stripped � modulo only
+  tests\test_remediation_r14.py:1206: the run-stamp time fields. The physical-order DB comparison makes
+  tests\test_remediation_r14.py:1208: comparison sorted each table, i.e. an order-insensitive multiset),
+  tests\test_remediation_r14.py:1210: grouping: the rowid sequence is phase-grouped (LICENSE_BLOCKED
+  tests\test_remediation_r14.py:1216: probe.py: all five tables' rowid sequences agree between the legs
+  tests\test_remediation_r14.py:1273: # matrix, so the physical-order comparison below genuinely covers
+  tests\test_remediation_r14.py:1285: # State DB: every table identical in PHYSICAL (rowid) row order,
+  tests\test_remediation_r14.py:1286: # modulo time columns � RC3(a): NO sorting; the rowid sequence
+  tests\test_remediation_r14.py:1295: rows = conn.execute(f"SELECT rowid, * FROM {table}").fetchall()
+  tests\test_remediation_r14.py:1309: f"(physical rowid order; first divergence: "
+
+=== end evidence (exit 0; informational) ===

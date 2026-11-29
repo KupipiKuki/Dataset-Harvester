@@ -1,0 +1,84 @@
+# R-16 (L-2 / Opt-10): packaging + tested dependency ranges.
+#
+# DECISIONS, recorded where an operator would look:
+#
+# huggingface_hub ">=0.23.0,<2.0.0" — DUAL RANGE, KEPT DELIBERATELY.
+#   The audit's L-2 finding was not "drop 0.x"; it was "the unpinned
+#   range spans the 0.x->1.x sort-key contract change and nothing pins
+#   that knowledge". The cycle's answer was engineering, not a floor
+#   raise: the 1.x snake_case sort key ("trending_score") and the 0.x
+#   camelCase spelling ("trendingScore") are BOTH carried with tested
+#   fallbacks (fetch_top_datasets' retry, R-12's widened expand-fallback
+#   predicate), pinned by the hub-1.33-contract doubles in
+#   tests/test_remediation_r15.py. Verified LIVE on hub 1.33.0
+#   (2026-11-27): list_datasets(expand=["cardData", ...]) works, the
+#   unsupported expand=["license"] answers a server 400 handled by the
+#   BadRequestError fallback. The 0.x path is DOUBLE-tested (TypeError
+#   fallback + camelCase spelling), not live-tested — no 0.x environment
+#   exists in this cycle; deployments are recommended to run 1.x, where
+#   the license enrichment (R-8) is active rather than degraded to the
+#   license_missing_policy. The <2.0.0 ceiling is the honest bound: a
+#   2.x contract change is not covered by any test or fallback.
+#
+# datasets ">=2.19.0" — AUDIT APPENDIX C ANOMALY RESOLVED (2026-11-28):
+#   `pip install datasets` on CPython 3.14.6 succeeds and imports —
+#   datasets 5.2.0 with pyarrow 26.0.1 (cp314 wheels). The audit-time
+#   "not installed / verify compatibility" note is closed: the
+#   harvester's live-path requirement is importable on the target
+#   Python. The 2.19.0 floor stays (the task row's range; older Pythons
+#   resolve older datasets). On 3.14 the practical floor is 5.2.0 (the
+#   first line with cp314 pyarrow wheels); no ceiling is pinned — the
+#   harvester consumes only load_dataset(split=..., streaming=True),
+#   a stable API across the 2.x-5.x span, and every test runs on
+#   injected loaders (the package is never imported by the suite).
+#
+# PyYAML ">=6.0.1" — installed-and-tested 6.0.3; run() guards the import
+#   with a clear RuntimeError, so an absent PyYAML degrades loudly.
+#
+# Python ">=3.11" — the CI matrix exercises 3.11 / 3.13 / 3.14-current.
+#   3.11 is the tokenizer-behavior floor the R-6 codemod and R-10
+#   slicer pins assume; 3.14 is the development/verification CPython of
+#   this cycle (3.14.6) and the release the f-string-internal codemod
+#   behavior was measured on.
+#
+# Dev-only tools (R-15 audit (g) ratification): pytest / pyflakes /
+#   coverage live HERE, not in requirements.txt (runtime-only file).
+#   coverage 7.17.5 is the verified dev version; the >=85% gate is a CI
+#   measurement, not a runtime need.
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gemma-dataset-harvester"
+version = "0.9.0"
+description = "Gemma-driven HuggingFace dataset harvester for NCM specialist training corpora (versioned staging, leak-free splits, freshness auditing, revision stage)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "NCM Specialist Roster" }]
+dependencies = [
+    "huggingface_hub>=0.23.0,<2.0.0",
+    "datasets>=2.19.0",
+    "PyYAML>=6.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pyflakes>=3.0.0",
+    "coverage>=7.6.0",
+]
+
+[project.scripts]
+# Optional console entry point (R-16 task row: "console entry point
+# optional — your call"): same main() as `python -m
+# gemma_dataset_harvester`, exit codes 0/1/2 (2 = run lock held).
+gemma-harvester = "gemma_dataset_harvester:main"
+
+[tool.setuptools]
+py-modules = ["gemma_dataset_harvester"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

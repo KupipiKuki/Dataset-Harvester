@@ -1,0 +1,243 @@
+{
+  "environment": {
+    "task": "R-16",
+    "iteration": 2,
+    "utc": "2026-11-29T17:31:39Z",
+    "python": "3.14.6",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "repo": "O:\\Data\\Programming\\Github\\Dataset Harvester",
+    "head": "e8fd64e",
+    "base_commit": "c652532",
+    "coverage_run": true
+  },
+  "logs": [
+    {
+      "slug": "pytest",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_01_pytest.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m pytest tests -q",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 66.23,
+      "sha256": "7a36b6777849bf9e3b673352df3f0411dd1374baa2e7691908416d365f22b20c",
+      "note": "full suite",
+      "key": "609 passed, 1 skipped in 62.50s (0:01:02)"
+    },
+    {
+      "slug": "pyflakes",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_02_pyflakes.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 0.81,
+      "sha256": "af2d36058879d040c161180ee752362a3c2d4d1e463d67c3acbefeef22bd71bd",
+      "note": "CI lint scope only",
+      "key": "(no output)"
+    },
+    {
+      "slug": "probes-default",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_03_probes-default.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' qa_qc/probe_findings.py",
+      "exit": 1,
+      "gated": false,
+      "elapsed_s": 2.69,
+      "sha256": "31f760180948d45ab294d27bfae2edbc523e7b5ef13eecc98009fd3c4c6e31df",
+      "note": "exit 1 is the EXPECTED post-fix state",
+      "key": "PROBES COMPLETE: 0/13 suspected defects confirmed."
+    },
+    {
+      "slug": "probes-sentinel",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_04_probes-sentinel.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' qa_qc/probe_findings.py --expect-fixed",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 2.68,
+      "sha256": "a8772cc542f30f2feaf1ec0b4d6f11eba00bfff783076441dcec70589d158745",
+      "note": "the only CI-safe probe mode",
+      "key": "SENTINEL: all probes fixed (0 confirmed) - exit 0"
+    },
+    {
+      "slug": "help",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_05_help.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' gemma_dataset_harvester.py --help",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 2.45,
+      "sha256": "7df1f9726809fd4eb08a397030c66398ffd5ef660d60006c184d62cfa393474b",
+      "note": "CLI surface",
+      "key": "usage: gemma_dataset_harvester.py [-h] [--config CONFIG] [--category CATEGORY]"
+    },
+    {
+      "slug": "scope",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_06_scope.log",
+      "command": "git status --porcelain",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 0.06,
+      "sha256": "17a6214d394ce717b15dce696c1580181d1f1aaee02ca17b6471884b29ac5d9b",
+      "note": "working-tree scope vs HEAD",
+      "key": "M .gitignore"
+    },
+    {
+      "slug": "diff-head",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_07_diff-head.log",
+      "command": "git diff --stat",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 0.06,
+      "sha256": "3a6fa256357bf36f085aadd206cdb4e117afe1b75a659744b411a4dddc7721da",
+      "note": "task change set only",
+      "key": "10 files changed, 1165 insertions(+), 208 deletions(-)"
+    },
+    {
+      "slug": "diff-base",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_08_diff-base.log",
+      "command": "git diff --stat c652532",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 0.08,
+      "sha256": "845548dc9c746ef80aa2baf2c53c6a9e223f99dcbe232d80e360d127d71ffc0e",
+      "note": "cumulative stat vs base (may include config commits)",
+      "key": "29 files changed, 4315 insertions(+), 214 deletions(-)"
+    },
+    {
+      "slug": "coverage-run",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_09_coverage-run.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m coverage run --source=gemma_dataset_harvester -m pytest tests -q",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 66.03,
+      "sha256": "2079a3e99af0f3d790b83d1ea968cad065cf1b0cc71c11951981a5127723ea19",
+      "note": "second suite run under the tracer",
+      "key": "609 passed, 1 skipped in 61.26s (0:01:01)"
+    },
+    {
+      "slug": "coverage-report",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_10_coverage-report.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m coverage report -m",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 0.43,
+      "sha256": "89e1b1167f01cc04a95c7ad13b0417e4c2b25a4f82a76efb4cdc6da548d6f97c",
+      "note": "missing lines",
+      "key": "TOTAL                         1666     22    99%"
+    },
+    {
+      "slug": "speed1",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_51_speed1.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 0,
+      "gated": false,
+      "elapsed_s": 28.74,
+      "sha256": "468fc95739b12034e5d37609558e6303372bb4e5b4e8c72a710a45a6b400e8eb",
+      "note": "speed-leg sample 1/3",
+      "key": "R-14 sim: serial 19.20s vs parallel 5.93s -> ratio 3.24x (28 LLM calls @ 550ms, workers=4)"
+    },
+    {
+      "slug": "speed2",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_52_speed2.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 0,
+      "gated": false,
+      "elapsed_s": 29.4,
+      "sha256": "a23251a436e1e8486300a29b1a913f393def0068de7cb901d6f500b5770ba4d8",
+      "note": "speed-leg sample 2/3",
+      "key": "R-14 sim: serial 19.01s vs parallel 6.06s -> ratio 3.14x (28 LLM calls @ 550ms, workers=4)"
+    },
+    {
+      "slug": "speed3",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_53_speed3.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 0,
+      "gated": false,
+      "elapsed_s": 29.62,
+      "sha256": "e8fdc5867324252f3bee7ae353790c09b9eb9c3bd697bf61050da2116ac0ef25",
+      "note": "speed-leg sample 3/3",
+      "key": "R-14 sim: serial 19.12s vs parallel 6.03s -> ratio 3.17x (28 LLM calls @ 550ms, workers=4)"
+    },
+    {
+      "slug": "base_speed1",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_61_base_speed1.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 0,
+      "gated": false,
+      "elapsed_s": 28.79,
+      "sha256": "1899b687f4a8995d64e885deb5f9cc0935af0e9f1b454eee11a2ed3341e8e187",
+      "note": "speed-leg sample 1/3 at c652532 (worktree)",
+      "key": "R-14 sim: serial 19.05s vs parallel 6.06s -> ratio 3.14x (28 LLM calls @ 550ms, workers=4)"
+    },
+    {
+      "slug": "base_speed2",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_62_base_speed2.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 0,
+      "gated": false,
+      "elapsed_s": 28.52,
+      "sha256": "6817c3032b38d53486fc2d440cdc8adb777e21de5a051e1661578efcf3fa60d6",
+      "note": "speed-leg sample 2/3 at c652532 (worktree)",
+      "key": "R-14 sim: serial 19.10s vs parallel 6.07s -> ratio 3.15x (28 LLM calls @ 550ms, workers=4)"
+    },
+    {
+      "slug": "base_speed3",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_63_base_speed3.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 0,
+      "gated": false,
+      "elapsed_s": 28.46,
+      "sha256": "2f90838f2906c608e6ab7100a0ef747a11019b764fb5e79ada23d35a5170cf75",
+      "note": "speed-leg sample 3/3 at c652532 (worktree)",
+      "key": "R-14 sim: serial 19.13s vs parallel 6.03s -> ratio 3.17x (28 LLM calls @ 550ms, workers=4)"
+    },
+    {
+      "slug": "gate_tree-audit",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_86_gate_tree-audit.log",
+      "command": "python qa_qc/tree_audit.py --expect .gitignore,README.md,gemma_dataset_harvester.py,qa_qc/probe_findings.py,requirements.txt,tests/conftest.py,tests/test_remediation_r14.py,tests/test_remediation_r15.py,tests/test_remediation_r6.py,tests/test_remediation_r9.py --allow-untracked .github/,pyproject.toml,tests/test_remediation_r16.py,qa_qc/reports/ --ignore-untracked qwen-filesystem-mcp-reference.md",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 25.23,
+      "sha256": "5b3cbf7f767848f9a51b1279babc92d3caa193b7ad78cbf24b88d7b5818aa426",
+      "note": "gate check: tree-audit",
+      "key": "=== TREE AUDIT ==="
+    }
+  ],
+  "speed_leg": [
+    {
+      "n": 1,
+      "exit": 0,
+      "ratio": 3.24,
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_51_speed1.log"
+    },
+    {
+      "n": 2,
+      "exit": 0,
+      "ratio": 3.14,
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_52_speed2.log"
+    },
+    {
+      "n": 3,
+      "exit": 0,
+      "ratio": 3.17,
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_53_speed3.log"
+    }
+  ],
+  "base_speed_leg": [
+    {
+      "n": 1,
+      "exit": 0,
+      "ratio": 3.14,
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_61_base_speed1.log"
+    },
+    {
+      "n": 2,
+      "exit": 0,
+      "ratio": 3.15,
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_62_base_speed2.log"
+    },
+    {
+      "n": 3,
+      "exit": 0,
+      "ratio": 3.17,
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1731Z_63_base_speed3.log"
+    }
+  ]
+}

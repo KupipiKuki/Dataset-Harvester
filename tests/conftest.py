@@ -58,6 +58,15 @@ def pytest_configure(config: pytest.Config) -> None:
         "external dataset_freshness_auditor world (conftest skips its "
         "built-in-world flag pin; the test injects its own doubles).",
     )
+    # R-16 (auditor R-14 CI item): the parallel-speed leg's de-flake
+    # marker. Nothing in the suite selects with it by default — CI runs
+    # the timing-sensitive leg via `-m parallel_speed` in a best-of-3
+    # job; registered here so that selection never warns.
+    config.addinivalue_line(
+        "markers",
+        "parallel_speed: the R-14 wall-clock speedup test (timing-"
+        "sensitive; CI runs it in a best-of-3 de-flake leg).",
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -72,11 +81,48 @@ def _pin_builtin_freshness_world(request: pytest.FixtureRequest):
     fixture, NOT by the shared function-scoped `monkeypatch` fixture —
     a test calling its own monkeypatch.undo() (an existing idiom in
     this suite) releases only its own patches and cannot re-open the
-    external-hook world. The only way out of the built-in world is the
-    freshness_auditor_world marker. Pinned by
+    external-hook world. The only SUPPORTED opt-out is the
+    freshness_auditor_world marker (a test-local setattr on the module
+    attribute is always possible, of course — it is simply that test's
+    own responsibility, and the pin re-arms on the next test). Pinned by
     test_builtin_world_pin_survives_test_local_monkeypatch_undo."""
     if request.node.get_closest_marker("freshness_auditor_world") is not None:
         return
     mp = pytest.MonkeyPatch()
     mp.setattr(gh, "HAS_FRESHNESS_AUDITOR", False)
     request.addfinalizer(mp.undo)
+
+
+@pytest.fixture(autouse=True)
+def _restore_run_owned_seams():
+    """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+    of BOTH run()-owned process-global seams — RUN_PARALLEL_SETTINGS
+    (rewritten by run() once per entry from the CLI flags) and
+    FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+    — plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+    same run()-only-writer shape). Closes the r12/r13
+    FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+    generally, for EVERY file and every ordering: a test that calls
+    run(--workers 4) leaves the process globals exactly as it found
+    them, so a LATER direct harvest_category / fetch_top_datasets call
+    that omits the workers argument resolves to the import-time serial
+    baseline instead of silently inheriting the previous test's flags.
+
+    Restores by clear()+update() (dicts) and direct assignment (bool),
+    landing LAST in teardown: module-local seam fixtures (r14/r15's
+    own) restore first, this conftest fixture takes the final word, so
+    the suite-visible state after every test is the setup snapshot.
+    Pinned permanently by the cross-file witness pair in
+    tests/test_remediation_r16.py: a real run(--workers 4,
+    verifier-carrying config) followed by a direct-caller test that
+    asserts the import-time baseline and observes no pool."""
+    parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+    freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+    cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+    yield
+    gh.RUN_PARALLEL_SETTINGS.clear()
+    gh.RUN_PARALLEL_SETTINGS.update(parallel_snapshot)
+    gh.FRESHNESS_STRATEGIES.clear()
+    gh.FRESHNESS_STRATEGIES.update(freshness_snapshot)
+    if gh.SCHEMA_CACHE_READS_ENABLED != cache_reads_snapshot:
+        gh.SCHEMA_CACHE_READS_ENABLED = cache_reads_snapshot

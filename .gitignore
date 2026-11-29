@@ -3,3 +3,9 @@ __pycache__/
 *.db
 harvested_datasets/
 .pytest_cache/
+# R-16: dev-tool artifacts (coverage data file — dev-only tool, never
+# runtime; the R-15 audit (g) ratification) and CI-scratch dirs.
+.coverage
+coverage/
+stub-site/
+*.egg-info/

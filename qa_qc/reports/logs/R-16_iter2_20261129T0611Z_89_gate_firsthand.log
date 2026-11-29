@@ -1,0 +1,166 @@
+# command: python -m pytest qa_qc/reports/R-16_iter2_firsthand_test.py -q -rA --import-mode=importlib -p no:cacheprovider
+# exit: 1
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T06:11:11Z
+# elapsed_s: 6.11
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: gate check: firsthand
+# --- raw output below, unedited ---
+...F...F....                                                             [100%]
+================================== FAILURES ===================================
+___________ test_recover_preserves_staging_bytes_and_is_idempotent ____________
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-664/test_recover_preserves_staging0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001F47FA05C70>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001F47FB68E10>
+
+    def test_recover_preserves_staging_bytes_and_is_idempotent(tmp_path, monkeypatch, capsys):
+        items = [_DS("org/dead", "sha1", "2026-01-01", card_data={"license": "mit"})]
+        streams = {"org/dead": [{"content": STALE_ITERITEMS}]}
+        cfg = _global_cfg(tmp_path, "recbytes")
+        cfg_path = _write_config(tmp_path, cfg)
+        _drive_to_yield_exhausted(cfg_path, monkeypatch, items, streams)
+        assert _db_row(cfg_path, "org/dead")["status"] == "YIELD_EXHAUSTED"
+    
+        staging_root = tmp_path / "out-recbytes" / "python" / "staging"
+        before = _tree_hashes(staging_root)
+>       assert before, "expected quarantine staging to exist"
+E       AssertionError: expected quarantine staging to exist
+E       assert {}
+
+qa_qc\reports\R-16_iter2_firsthand_test.py:227: AssertionError
+---------------------------- Captured stdout call -----------------------------
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_recover_preserves_staging0\out-recbytes\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_recover_preserves_staging0\out-recbytes\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 1, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_recover_preserves_staging0\out-recbytes\harvest_manifest.json
+------------------------------ Captured log call ------------------------------
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_recover_preserves_staging0\out-recbytes\harvest_manifest.json
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_recover_preserves_staging0\out-recbytes\harvest_manifest.json
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 1, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_recover_preserves_staging0\out-recbytes\harvest_manifest.json
+___________ test_sweep_removes_torn_tmp_but_preserves_live_staging ____________
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-664/test_sweep_removes_torn_tmp_bu0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001F47FB70F70>
+
+    def test_sweep_removes_torn_tmp_but_preserves_live_staging(tmp_path, monkeypatch):
+        items = [_DS("org/sw", "sha1", "2026-01-01", card_data={"license": "mit"})]
+        streams = {"org/sw": [{"content": CODE_A}]}
+        cfg = _global_cfg(tmp_path, "sweeplive")
+        _patch_harvest(monkeypatch, items, streams, RAW_MAP)
+    
+        out_dir = tmp_path / "out-sweeplive" / "python"
+        staging = out_dir / "staging"
+        quarantine = staging / "quarantine"
+        quarantine.mkdir(parents=True)
+        live = staging / "live__deadbeef00@sha-live.jsonl"
+        live.write_text(json.dumps({"source_dataset": "org/live", "full_code": CODE_A,
+                                    "sha": "sha-live", "harvested_at": "t"}) + "\n", encoding="utf-8")
+        live_bytes = live.read_bytes()
+        (staging / "stem__deadbeef01@sha-old.jsonl.tmp").write_text("{torn", encoding="utf-8")
+        (quarantine / "stem__deadbeef02@sha-old.jsonl.tmp").write_text("{torn", encoding="utf-8")
+        (quarantine / "stem__deadbeef03@sha-old.jsonl.corrupt.tmp").write_text("torn", encoding="utf-8")
+    
+        db = HarvesterStateDB(cfg["state_db"])
+        try:
+            harvest_category("python", {"search_query": "q", "modality": "code"}, cfg, _API(items), db,
+                             dataset_loader=lambda ds_id, split="train", streaming=True: iter(list(streams[ds_id])))
+        finally:
+            db.close()
+    
+        assert list(staging.glob("*.tmp")) == []
+        assert list(quarantine.glob("*.tmp")) == []
+>       assert live.exists() and live.read_bytes() == live_bytes  # LIVE file untouched
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: assert (False)
+E        +  where False = exists()
+E        +    where exists = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-664/test_sweep_removes_torn_tmp_bu0/out-sweeplive/python/staging/live__deadbeef00@sha-live.jsonl').exists
+
+qa_qc\reports\R-16_iter2_firsthand_test.py:328: AssertionError
+=================================== PASSES ====================================
+___________________ test_lock_released_on_failure_exit_path ___________________
+---------------------------- Captured stdout call -----------------------------
+FAILED 'python': RuntimeError: all rank sources failed (downloads: RuntimeError: 429 outage; likes: RuntimeError: 429 outage; trending_score: RuntimeError: 429 outage)
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_lock_released_on_failure_0\out-failrel\harvest_manifest.json
+------------------------------ Captured log call ------------------------------
+ERROR    gemma_dataset_harvester:gemma_dataset_harvester.py:5775 FAILED 'python': RuntimeError: all rank sources failed (downloads: RuntimeError: 429 outage; likes: RuntimeError: 429 outage; trending_score: RuntimeError: 429 outage)
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_lock_released_on_failure_0\out-failrel\harvest_manifest.json
+_________________ test_fresh_lock_with_dead_pid_still_refuses _________________
+---------------------------- Captured stdout call -----------------------------
+another harvester run holds the lock (mode harvest, pid 999999, started 2026-11-29T00:00:00+00:00); lock file: C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_fresh_lock_with_dead_pid_0\state-deadpid.db.lock. If no such run is alive, delete the file or rerun with --unlock. This instance exits without doing any work.
+------------------------------ Captured log call ------------------------------
+ERROR    gemma_dataset_harvester:gemma_dataset_harvester.py:5286 another harvester run holds the lock (mode harvest, pid 999999, started 2026-11-29T00:00:00+00:00); lock file: C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_fresh_lock_with_dead_pid_0\state-deadpid.db.lock. If no such run is alive, delete the file or rerun with --unlock. This instance exits without doing any work.
+____________________________ test_exit_code_matrix ____________________________
+---------------------------- Captured stdout call -----------------------------
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_exit_code_matrix0\out-ok\harvest_manifest.json
+another harvester run holds the lock (mode harvest, pid 7, started ?); lock file: C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_exit_code_matrix0\state-held.db.lock. If no such run is alive, delete the file or rerun with --unlock. This instance exits without doing any work.
+Removed run lock: C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_exit_code_matrix0\state-unl.db.lock
+No run lock present: C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_exit_code_matrix0\state-unl.db.lock
+RECOVER org/none: no state rows found in the scoped categories (nothing to do - recovery is idempotent).
+No dead-letter/blocked rows in the state DB.
+------------------------------ Captured log call ------------------------------
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_exit_code_matrix0\out-ok\harvest_manifest.json
+ERROR    gemma_dataset_harvester:gemma_dataset_harvester.py:5286 another harvester run holds the lock (mode harvest, pid 7, started ?); lock file: C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_exit_code_matrix0\state-held.db.lock. If no such run is alive, delete the file or rerun with --unlock. This instance exits without doing any work.
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5546 Removed run lock: C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_exit_code_matrix0\state-unl.db.lock
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5548 No run lock present: C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_exit_code_matrix0\state-unl.db.lock
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5587 RECOVER org/none: no state rows found in the scoped categories (nothing to do - recovery is idempotent).
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5570 No dead-letter/blocked rows in the state DB.
+______________ test_readonly_recovery_ops_preserve_staging_bytes ______________
+---------------------------- Captured stdout call -----------------------------
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_readonly_recovery_ops_pre0\out-ro\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_readonly_recovery_ops_pre0\out-ro\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 1, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_readonly_recovery_ops_pre0\out-ro\harvest_manifest.json
+DEADLETTER org/dead [python] status=YIELD_EXHAUSTED attempts=3 updated_at=2026-11-29T06:17:18.905652+00:00 -> recover with: --recover org/dead --category python
+Cleared 1 schema-map cache row(s) - the next eligible harvest re-judges those datasets with a fresh LLM consultation.
+------------------------------ Captured log call ------------------------------
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_readonly_recovery_ops_pre0\out-ro\harvest_manifest.json
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_readonly_recovery_ops_pre0\out-ro\harvest_manifest.json
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 1, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_readonly_recovery_ops_pre0\out-ro\harvest_manifest.json
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5572 DEADLETTER org/dead [python] status=YIELD_EXHAUSTED attempts=3 updated_at=2026-11-29T06:17:18.905652+00:00 -> recover with: --recover org/dead --category python
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5594 Cleared 1 schema-map cache row(s) - the next eligible harvest re-judges those datasets with a fresh LLM consultation.
+____________ test_zero_to_zero_via_rejection_v1_never_flags_purge _____________
+---------------------------- Captured stdout call -----------------------------
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 1, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_zero_to_zero_via_rejectio0\out-rejz2z\harvest_manifest.json
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_zero_to_zero_via_rejectio0\out-rejz2z\harvest_manifest.json
+------------------------------ Captured log call ------------------------------
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 1, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_zero_to_zero_via_rejectio0\out-rejz2z\harvest_manifest.json
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_zero_to_zero_via_rejectio0\out-rejz2z\harvest_manifest.json
+_________________________ test_seam_sticky_within_run _________________________
+---------------------------- Captured stdout call -----------------------------
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'passthrough'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_seam_sticky_within_run0\out-w4\harvest_manifest.json
+------------------------------ Captured log call ------------------------------
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5763 Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 1, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'passthrough'}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5787 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-664\test_seam_sticky_within_run0\out-w4\harvest_manifest.json
+=========================== short test summary info ===========================
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_lock_released_on_failure_exit_path
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_fresh_lock_with_dead_pid_still_refuses
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_exit_code_matrix
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_readonly_recovery_ops_preserve_staging_bytes
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_zero_to_zero_via_rejection_v1_never_flags_purge
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_codemod_skips_deeper_attribute_chains
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_u2029_record_round_trips_staging_and_compaction
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_records_saved_dedup_three_sharing_datasets
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_seam_sticky_within_run
+PASSED qa_qc/reports/R-16_iter2_firsthand_test.py::test_seam_witness_direct_caller_sees_serial_baseline
+FAILED qa_qc/reports/R-16_iter2_firsthand_test.py::test_recover_preserves_staging_bytes_and_is_idempotent
+FAILED qa_qc/reports/R-16_iter2_firsthand_test.py::test_sweep_removes_torn_tmp_but_preserves_live_staging
+2 failed, 10 passed in 4.13s

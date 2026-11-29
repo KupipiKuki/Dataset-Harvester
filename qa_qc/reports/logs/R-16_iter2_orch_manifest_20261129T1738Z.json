@@ -1,0 +1,56 @@
+{
+  "environment": {
+    "task": "R-16",
+    "iteration": 2,
+    "utc": "2026-11-29T17:38:30Z",
+    "python": "3.14.6",
+    "repo": "O:\\Data\\Programming\\Github\\Dataset Harvester",
+    "role": "orchestrator"
+  },
+  "logs": [
+    {
+      "slug": "orch_firsthand",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1738Z_81_orch_firsthand.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' qa_qc/reports/R-16_iter2_firsthand_test.py",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 2.27,
+      "sha256": "d4394c9dba5cd3129e3540baabe491a13a61bf7c9cf177dbfa180768623374bd",
+      "note": "orchestrator re-run: QAQC firsthand suite",
+      "key": "(no output)"
+    },
+    {
+      "slug": "orch_falsify",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1738Z_82_orch_falsify.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' qa_qc/reports/R-16_iter2_falsify.py",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 4.32,
+      "sha256": "c367b0eb5325f54202ef4eeff7600a91621ca342c5d448b321ee642cb1829e19",
+      "note": "orchestrator re-run: QAQC falsification (conftest method)",
+      "key": "# worktree: C:\\Users\\jmc53\\AppData\\Local\\Temp\\r16-iter2-falsify-20261129T173833Z at c652532"
+    },
+    {
+      "slug": "orch_bothworld",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1738Z_83_orch_bothworld.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' qa_qc/reports/R-16_iter2_bothworld.py",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 67.78,
+      "sha256": "0aa6bd07a40361c3748ab47a27dbb49f66a5c203c40a6510bbc1b26393ce0be3",
+      "note": "orchestrator re-run: both-world stub battery",
+      "key": "IMPORT-TIME FLAG: True"
+    },
+    {
+      "slug": "orch_strict_falsify",
+      "log": "qa_qc/reports/logs/R-16_iter2_20261129T1738Z_84_orch_strict_falsify.log",
+      "command": "'C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe' qa_qc/reports/R-16_iter2_orchestrator_falsify.py",
+      "exit": 0,
+      "gated": true,
+      "elapsed_s": 6.27,
+      "sha256": "b03dc020ada068130fd6c9d7d641bb493e9fcf0486a8c875d2c3316e96f55a20",
+      "note": "orchestrator stricter falsification (test file only, no R-16 conftest)",
+      "key": "# worktree: C:\\Users\\jmc53\\AppData\\Local\\Temp\\r16-orch-falsify-20261129T173945Z at c652532"
+    }
+  ]
+}

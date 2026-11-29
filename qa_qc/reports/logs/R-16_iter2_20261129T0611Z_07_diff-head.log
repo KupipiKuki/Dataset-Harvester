@@ -1,0 +1,20 @@
+# command: git diff --stat
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T06:11:11Z
+# elapsed_s: 0.06
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: task change set only
+# --- raw output below, unedited ---
+ .gitignore                    |    6 +
+ README.md                     |   98 +++-
+ gemma_dataset_harvester.py    | 1072 +++++++++++++++++++++++++++++++++++------
+ qa_qc/probe_findings.py       |   28 +-
+ requirements.txt              |   13 +-
+ tests/conftest.py             |   50 +-
+ tests/test_remediation_r14.py |   53 +-
+ tests/test_remediation_r15.py |   43 +-
+ tests/test_remediation_r6.py  |    2 +-
+ tests/test_remediation_r9.py  |    8 +-
+ 10 files changed, 1165 insertions(+), 208 deletions(-)

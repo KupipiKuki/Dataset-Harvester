@@ -1,0 +1,118 @@
+{
+  "environment": {
+    "utc": "2026-11-29T03:46:37Z",
+    "python": "3.14.6",
+    "executable": "C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cwd": "O:\\Data\\Programming\\Github\\Dataset Harvester",
+    "base_commit": "c652532",
+    "head": "b80bc07"
+  },
+  "logs": [
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_01_pytest.log",
+      "command": "C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe -m pytest tests -q",
+      "exit": 0,
+      "elapsed_s": 77.34,
+      "sha256": "d824aedf473e53bccdd34477620543861d040caeda1ca47ae1739253b492c9a3",
+      "note": "full suite, plain run"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_02_pyflakes.log",
+      "command": "C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py",
+      "exit": 0,
+      "elapsed_s": 0.85,
+      "sha256": "096744b483e7b6c184d94b315698da3e951f68fe6111a47fcf08d96dab716b5b",
+      "note": "CI lint scope only"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_03_probes_default.log",
+      "command": "C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe qa_qc/probe_findings.py",
+      "exit": 1,
+      "elapsed_s": 2.86,
+      "sha256": "8a17f8d1141a186d48698f99a8e1244619770e0869f319ad8cd04c52ecf4f68c",
+      "note": "audit-era semantics; exit 1 is the EXPECTED post-fix state"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_04_probes_sentinel.log",
+      "command": "C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe qa_qc/probe_findings.py --expect-fixed",
+      "exit": 0,
+      "elapsed_s": 2.83,
+      "sha256": "cd51e0d32bfa00a27906135925910c9bee88621a8da910746b1230711d261a8b",
+      "note": "the only CI-safe probe mode"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_05_help.log",
+      "command": "C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe gemma_dataset_harvester.py --help",
+      "exit": 0,
+      "elapsed_s": 2.96,
+      "sha256": "806b5c75ddb4fe510f7e98d924cbff894385973ee08e393f83a795ee2515bcb3",
+      "note": "CLI surface"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_06_scope.log",
+      "command": "git status --porcelain",
+      "exit": 0,
+      "elapsed_s": 0.07,
+      "sha256": "78785379243d076b7209f2ea4ec9cd4f6d3dafe851c345b1bad6d4bb1abcdaab",
+      "note": "working-tree scope vs HEAD"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_07_diff_stat_base.log",
+      "command": "git diff --stat c652532",
+      "exit": 0,
+      "elapsed_s": 0.09,
+      "sha256": "92845ddbb75c5015da430a4ff114b196351c9eb18bc0060f0b5130fbdec70c0b",
+      "note": "cumulative stat vs the R-16 base commit (includes workflow commits)"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_08_diff_stat_head.log",
+      "command": "git diff --stat",
+      "exit": 0,
+      "elapsed_s": 0.05,
+      "sha256": "624b86a31f4c6b208350d6561ab7838578ce5b037a42699237628867575321c2",
+      "note": "R-16 change set only (uncommitted vs HEAD)"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_09_coverage_run.log",
+      "command": "C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe -m coverage run --source=gemma_dataset_harvester -m pytest tests -q",
+      "exit": 0,
+      "elapsed_s": 71.76,
+      "sha256": "08aa0dcc348274bed00648fe315b6d1f7b84cc8b4af9df07d304732a0dfdb6ee",
+      "note": "second suite run under the coverage tracer"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_10_coverage_report.log",
+      "command": "C:\\Users\\jmc53\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe -m coverage report -m",
+      "exit": 0,
+      "elapsed_s": 0.53,
+      "sha256": "3dac61229d32e4006a0dee0e1c4a5f1dbcdee1c6d1fd4f6a9a8ae673a56b6cf6",
+      "note": "missing lines"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_11_speed_sample1.log",
+      "command": "python -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 1,
+      "elapsed_s": null,
+      "sha256": "7fcc5d498b692c414b7fb38849b82ae9db5c1eaa8d1aabb13f62d6d545564342",
+      "note": "speed-leg sample: serial 19.18s, parallel 8.40s, ratio 2.28x"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_11_speed_sample2.log",
+      "command": "python -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 0,
+      "elapsed_s": null,
+      "sha256": "cdbd85a6c202d2a53a8a98d890178789b58c5b8eeb900a1bfcd5aa9350930980",
+      "note": "speed-leg sample: serial 19.15s, parallel 6.06s, ratio 3.16x"
+    },
+    {
+      "log": "qa_qc/reports/logs/R-16_iter1_11_speed_sample3.log",
+      "command": "python -m pytest tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup -q -s",
+      "exit": 0,
+      "elapsed_s": null,
+      "sha256": "bf899a726444651ba422a4208b586bce25273709c84ec2b93e447f7412f53816",
+      "note": "speed-leg sample: serial 19.17s, parallel 6.06s, ratio 3.16x"
+    }
+  ]
+}

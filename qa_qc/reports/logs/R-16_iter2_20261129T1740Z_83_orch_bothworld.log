@@ -1,0 +1,23 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe qa_qc/reports/R-16_iter2_bothworld.py
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T17:40:12Z
+# elapsed_s: 69.62
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: orchestrator re-run: both-world stub battery
+# --- raw output below, unedited ---
+IMPORT-TIME FLAG: True
+........................................................................ [ 11%]
+........................................................................ [ 23%]
+........................................................................ [ 35%]
+........................................................................ [ 47%]
+........................................................................ [ 59%]
+........................................................................ [ 70%]
+........................................................................ [ 82%]
+........................................................................ [ 94%]
+..................................                                       [100%]
+610 passed in 61.24s (0:01:01)
+
+# stub-world pytest exit: 0
+BOTHWORLD: PASS � suite green WITH stub dataset_freshness_auditor importable

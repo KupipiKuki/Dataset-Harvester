@@ -1,0 +1,1026 @@
+# command: C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe qa_qc/reports/R-16_iter2_falsify.py
+# exit: 0
+# cwd: O:\Data\Programming\Github\Dataset Harvester
+# utc: 2026-11-29T17:40:12Z
+# elapsed_s: 4.51
+# gated: True
+# eol: normalized to LF (captured output may emit CRLF)
+# note: orchestrator re-run: QAQC falsification (conftest method)
+# --- raw output below, unedited ---
+# worktree: C:\Users\jmc53\AppData\Local\Temp\r16-iter2-falsify-20261129T174017Z at c652532
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE                                           [100%]
+=================================== ERRORS ====================================
+____________ ERROR at setup of test_no_print_calls_in_library_code ____________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_______ ERROR at setup of test_logging_surface_preserves_console_lines ________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_ ERROR at setup of test_exception_text_is_newline_sanitized_on_console_and_manifest _
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_________ ERROR at setup of test_describe_exception_flattens_newlines _________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+___ ERROR at setup of test_second_instance_against_held_lock_exits_clearly ____
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+___ ERROR at setup of test_lock_released_after_run_and_second_run_proceeds ____
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+________ ERROR at setup of test_stale_lock_auto_replaced_with_warning _________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+____________ ERROR at setup of test_unlock_flag_force_removes_lock ____________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_____________ ERROR at setup of test_revise_mode_shares_the_lock ______________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_________ ERROR at setup of test_recover_requalifies_dead_letter_rows _________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_________ ERROR at setup of test_recover_under_held_lock_exits_locked _________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+__________ ERROR at setup of test_list_deadletters_inventories_rows ___________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+____ ERROR at setup of test_clear_schema_cache_and_no_schema_cache_levers _____
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_____ ERROR at setup of test_version_bump_zero_to_zero_never_flags_purge ______
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+__ ERROR at setup of test_reintegration_clears_purge_flag_keeps_scan_scalars __
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_____ ERROR at setup of test_codemod_skips_attribute_position_qualifiers ______
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+______ ERROR at setup of test_sweep_removes_crash_tmp_files_both_classes ______
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+__________ ERROR at setup of test_run_sweeps_crash_torn_manifest_tmp __________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+___ ERROR at setup of test_summary_carries_max_chars_and_freshness_strategy ___
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+__ ERROR at setup of test_license_missing_policy_absent_warns_present_never ___
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+____________ ERROR at setup of test_parse_schema_map_reason_capped ____________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+__ ERROR at setup of test_run_owned_seams_rewritten_stickily_within_the_test __
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_ ERROR at setup of test_witness_direct_caller_sees_serial_baseline_after_run _
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_ ERROR at setup of test_reintegration_re_record_records_saved_single_record __
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+__________ ERROR at setup of test_recount_dedups_cross_file_content ___________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+__ ERROR at setup of test_unicode_record_round_trips_staging_and_compaction ___
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+___ ERROR at setup of test_strict_reader_and_corrupt_hygiene_newline_exact ____
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_______________ ERROR at setup of test_harvester_version_bumped _______________
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+_______ ERROR at setup of test_dataset_revision_tmp_sweep_helper_exists _______
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+__ ERROR at setup of test_purge_own_tmp_branch_still_covers_crash_leftovers ___
+
+    @pytest.fixture(autouse=True)
+    def _restore_run_owned_seams():
+        """R-16 (carried R-14 audit (a), BINDING): suite-wide snapshot/restore
+        of BOTH run()-owned process-global seams � RUN_PARALLEL_SETTINGS
+        (rewritten by run() once per entry from the CLI flags) and
+        FRESHNESS_STRATEGIES (rewired by run()'s _apply_verifier_strategies)
+        � plus the R-16 cache-bypass switch SCHEMA_CACHE_READS_ENABLED (the
+        same run()-only-writer shape). Closes the r12/r13
+        FRESHNESS_STRATEGIES dirty-table leak and the seam-leak class
+        generally, for EVERY file and every ordering: a test that calls
+        run(--workers 4) leaves the process globals exactly as it found
+        them, so a LATER direct harvest_category / fetch_top_datasets call
+        that omits the workers argument resolves to the import-time serial
+        baseline instead of silently inheriting the previous test's flags.
+    
+        Restores by clear()+update() (dicts) and direct assignment (bool),
+        landing LAST in teardown: module-local seam fixtures (r14/r15's
+        own) restore first, this conftest fixture takes the final word, so
+        the suite-visible state after every test is the setup snapshot.
+        Pinned permanently by the cross-file witness pair in
+        tests/test_remediation_r16.py: a real run(--workers 4,
+        verifier-carrying config) followed by a direct-caller test that
+        asserts the import-time baseline and observes no pool."""
+        parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
+        freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
+>       cache_reads_snapshot = gh.SCHEMA_CACHE_READS_ENABLED
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'gemma_dataset_harvester' has no attribute 'SCHEMA_CACHE_READS_ENABLED'
+
+tests\conftest.py:121: AttributeError
+=========================== short test summary info ===========================
+ERROR tests/test_remediation_r16.py::test_no_print_calls_in_library_code - At...
+ERROR tests/test_remediation_r16.py::test_logging_surface_preserves_console_lines
+ERROR tests/test_remediation_r16.py::test_exception_text_is_newline_sanitized_on_console_and_manifest
+ERROR tests/test_remediation_r16.py::test_describe_exception_flattens_newlines
+ERROR tests/test_remediation_r16.py::test_second_instance_against_held_lock_exits_clearly
+ERROR tests/test_remediation_r16.py::test_lock_released_after_run_and_second_run_proceeds
+ERROR tests/test_remediation_r16.py::test_stale_lock_auto_replaced_with_warning
+ERROR tests/test_remediation_r16.py::test_unlock_flag_force_removes_lock - At...
+ERROR tests/test_remediation_r16.py::test_revise_mode_shares_the_lock - Attri...
+ERROR tests/test_remediation_r16.py::test_recover_requalifies_dead_letter_rows
+ERROR tests/test_remediation_r16.py::test_recover_under_held_lock_exits_locked
+ERROR tests/test_remediation_r16.py::test_list_deadletters_inventories_rows
+ERROR tests/test_remediation_r16.py::test_clear_schema_cache_and_no_schema_cache_levers
+ERROR tests/test_remediation_r16.py::test_version_bump_zero_to_zero_never_flags_purge
+ERROR tests/test_remediation_r16.py::test_reintegration_clears_purge_flag_keeps_scan_scalars
+ERROR tests/test_remediation_r16.py::test_codemod_skips_attribute_position_qualifiers
+ERROR tests/test_remediation_r16.py::test_sweep_removes_crash_tmp_files_both_classes
+ERROR tests/test_remediation_r16.py::test_run_sweeps_crash_torn_manifest_tmp
+ERROR tests/test_remediation_r16.py::test_summary_carries_max_chars_and_freshness_strategy
+ERROR tests/test_remediation_r16.py::test_license_missing_policy_absent_warns_present_never
+ERROR tests/test_remediation_r16.py::test_parse_schema_map_reason_capped - At...
+ERROR tests/test_remediation_r16.py::test_run_owned_seams_rewritten_stickily_within_the_test
+ERROR tests/test_remediation_r16.py::test_witness_direct_caller_sees_serial_baseline_after_run
+ERROR tests/test_remediation_r16.py::test_reintegration_re_record_records_saved_single_record
+ERROR tests/test_remediation_r16.py::test_recount_dedups_cross_file_content
+ERROR tests/test_remediation_r16.py::test_unicode_record_round_trips_staging_and_compaction
+ERROR tests/test_remediation_r16.py::test_strict_reader_and_corrupt_hygiene_newline_exact
+ERROR tests/test_remediation_r16.py::test_harvester_version_bumped - Attribut...
+ERROR tests/test_remediation_r16.py::test_dataset_revision_tmp_sweep_helper_exists
+ERROR tests/test_remediation_r16.py::test_purge_own_tmp_branch_still_covers_crash_leftovers
+30 errors in 0.78s
+
+--- stderr ---
+
+
+# ---- falsification verdict ----
+# pytest exit: 1
+# counts: 0 passed / 0 failed / 30 error
+# granular failed+error ids: 30
+#   tests/test_remediation_r16.py::test_no_print_calls_in_library_code
+#   tests/test_remediation_r16.py::test_logging_surface_preserves_console_lines
+#   tests/test_remediation_r16.py::test_exception_text_is_newline_sanitized_on_console_and_manifest
+#   tests/test_remediation_r16.py::test_describe_exception_flattens_newlines
+#   tests/test_remediation_r16.py::test_second_instance_against_held_lock_exits_clearly
+#   tests/test_remediation_r16.py::test_lock_released_after_run_and_second_run_proceeds
+#   tests/test_remediation_r16.py::test_stale_lock_auto_replaced_with_warning
+#   tests/test_remediation_r16.py::test_unlock_flag_force_removes_lock
+#   tests/test_remediation_r16.py::test_revise_mode_shares_the_lock
+#   tests/test_remediation_r16.py::test_recover_requalifies_dead_letter_rows
+#   tests/test_remediation_r16.py::test_recover_under_held_lock_exits_locked
+#   tests/test_remediation_r16.py::test_list_deadletters_inventories_rows
+FALSIFY: PASS � 30 granular failures/errors at c652532 (>= 6 required)
+# worktree removed: True

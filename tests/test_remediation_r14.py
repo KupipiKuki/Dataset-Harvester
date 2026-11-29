@@ -178,35 +178,33 @@ def _hermetic_run_owned_seams():
     workers/llm_timeout silently INHERITS the previous test's flags —
     the iter-2 seam leak: after the speedup test's run(--workers 4),
     test_default_path_constructs_no_pool constructed pools ([3, 4, 4]
-    instead of []) when the two ran in that order, and in full-suite
-    order every post-r14 direct call in the other files silently took
-    the parallel path (green by ambient accident, the iter-1 F1 defect
-    class). This function-scoped autouse snapshot/restore closes the
-    whole class for THIS module in every ordering: teardown
-    clear()+update()s both dicts back to the exact snapshot taken at
-    test start (undo-robust — nothing else restores these dicts, and a
-    test-local monkeypatch.setitem/undo composes: the fixture snapshot
-    predates any test mutation and lands last in teardown). It
-    REPLACES the ad-hoc _restore_freshness_table helper the sim tests
-    previously carried (that helper covered only FRESHNESS_STRATEGIES,
-    only the two sim tests, and never RUN_PARALLEL_SETTINGS — the
-    actual leak vector).
-
-    The RUN_PARALLEL_SETTINGS half is hasattr-GUARDED so the fixture
-    is a no-op for that seam on the PRE-R-14 source (2ce1cf4), where
-    this file's two declared fence tests must still pass — the
-    falsification battery pins 20 failed / 2 passed there, and a hard
-    AttributeError in this fixture would vacuously flip the fences to
-    errors (22F/0P, a different falsification profile and a broken
-    fence property). On the shipped module the seam always exists and
-    the guard is dead code; FRESHNESS_STRATEGIES needs no guard (it
-    predates R-14 — present at 2ce1cf4)."""
-    parallel_snapshot = dict(getattr(gh, "RUN_PARALLEL_SETTINGS", {}))
+    instead of []) when the two ran in that order. Measured exposure at
+    HEAD c652532 for the pre-fixture full-suite order: 53 direct
+    harvest_category/fetch_top_datasets call sites omitting the
+    workers argument sit in files collected AFTER this one (27 in r15,
+    19 in r8, 2 in r5, 1 each in r2/r3/r4/r7/r9) — every one of them
+    silently inherited the speed test's workers=4 and ran the parallel
+    path (green by ambient accident, the iter-1 F1 defect class). This
+    function-scoped autouse snapshot/restore closes the whole class
+    for THIS module in every ordering: teardown clear()+update()s both
+    dicts back to the exact snapshot taken at test start (undo-robust —
+    nothing else restores these dicts, and a test-local
+    monkeypatch.setitem/undo composes: the fixture snapshot predates
+    any test mutation and lands last in teardown). It REPLACES the
+    ad-hoc _restore_freshness_table helper the sim tests previously
+    carried (that helper covered only FRESHNESS_STRATEGIES, only the
+    two sim tests, and never RUN_PARALLEL_SETTINGS — the actual leak
+    vector). R-16: the pre-R-14 hasattr guard on RUN_PARALLEL_SETTINGS
+    (kept so the two declared fence tests could still pass on the
+    2ce1cf4 falsification baseline) is REMOVED — the falsification
+    baseline is now post-R-14, the seam always exists, and the
+    suite-wide conftest snapshot (R-16 item 14) covers the rest of the
+    suite. On the shipped module both accesses are direct."""
+    parallel_snapshot = dict(gh.RUN_PARALLEL_SETTINGS)
     freshness_snapshot = dict(gh.FRESHNESS_STRATEGIES)
     yield
-    if hasattr(gh, "RUN_PARALLEL_SETTINGS"):
-        gh.RUN_PARALLEL_SETTINGS.clear()
-        gh.RUN_PARALLEL_SETTINGS.update(parallel_snapshot)
+    gh.RUN_PARALLEL_SETTINGS.clear()
+    gh.RUN_PARALLEL_SETTINGS.update(parallel_snapshot)
     gh.FRESHNESS_STRATEGIES.clear()
     gh.FRESHNESS_STRATEGIES.update(freshness_snapshot)
 
@@ -1135,6 +1133,7 @@ def _sim_config(tmp_path: Path, tag: str) -> str:
     )
 
 
+@pytest.mark.parallel_speed
 def test_full_seven_category_run_parallel_speedup(tmp_path, monkeypatch):
     """THE acceptance clause: a full 7-category run through the REAL
     run() machinery (shipped-yaml verifier semantics), serial
