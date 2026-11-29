@@ -1,0 +1,76 @@
+# Production config — per-category record budget (owner decision 2026-11-29).
+#
+# Derived from categories.yaml. The SHIPPED template stays at seq_len: 256
+# (1024 chars) on every category so the R-11 disclosure pin
+# (tests/test_remediation_r11.py:303) remains true. This profile is the
+# operator's actual run: code categories get seq_len: 300 -> 1200 chars;
+# the QA categories stay at 256 -> 1024 chars.
+#
+# Keep this file in sync when categories.yaml changes. Run with:
+#   python gemma_dataset_harvester.py --config configs/production_categories.yaml
+
+harvester:
+  top_k: 20
+  max_samples_per_dataset: 500
+  eval_holdout_ratio: 0.10
+  output_dir: "./harvested_datasets"
+  state_db: "./harvester_state.db"
+
+  # Owner-confirmed 2026-11-29: NC/ND excluded; permissive, cc-by and cc-by-sa
+  # accepted; missing licence defaults to allow with a warning.
+  license_allowlist:
+    - "mit"
+    - "apache-2.0"
+    - "bsd-*"
+    - "cc-by"
+    - "cc-by-3.0"
+    - "cc-by-4.0"
+    - "cc-by-sa"
+    - "cc-by-sa-*"
+    - "cc0-*"
+    - "public-domain"
+    - "unlicense"
+    - "other"
+  license_missing_policy: "allow"
+
+  local_llm:
+    model: "gemma3:12b"
+    base_url: "http://localhost:11434/v1"
+    api_key: "local-no-key"
+
+categories:
+  physics:
+    search_query: "physics"
+    modality: "science_qa"
+    seq_len: 256          # 1024 chars
+    verifier: "sympy_symbolic"
+  chemistry:
+    search_query: "chemistry"
+    modality: "science_qa"
+    seq_len: 256          # 1024 chars
+    verifier: "sympy_symbolic"
+  biology:
+    search_query: "biology"
+    modality: "science_qa"
+    seq_len: 256          # 1024 chars
+    verifier: "factual_qa"
+  electrical:
+    search_query: "electrical engineering circuits"
+    modality: "science_qa"
+    seq_len: 256          # 1024 chars
+    verifier: "sympy_symbolic"
+  power_systems:
+    search_query: "power systems grid"
+    modality: "code_or_qa"
+    seq_len: 300          # 1200 chars (code)
+    verifier: "python_ast_exec"
+  python:
+    search_query: "python code"
+    modality: "code"
+    seq_len: 300          # 1200 chars (code)
+    verifier: "python_ast_exec"
+  java:
+    search_query: "java code"
+    modality: "code"
+    seq_len: 300          # 1200 chars (code)
+    verifier: "java_static"

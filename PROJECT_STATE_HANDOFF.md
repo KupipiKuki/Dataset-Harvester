@@ -398,15 +398,21 @@ See §8. The main candidates: run a first live harvest, decide the record budget
 
 ---
 
-## 8. Owner decisions (not agent decisions)
+## 8. Owner decisions — resolved 2026-11-29
 
-1. **Record budget.** Shipped `seq_len: 256` → 1024 chars/target, deliberately tighter than the old 1200. Restore 1200 by setting `seq_len: 300` per category (config only).
-2. **Module split.** 5,810 lines. Split (revision stage / observability / state DB) or accept with rationale.
-3. **First live harvest.** Recommend a single small category against the local Gemma endpoint before a full run, to validate the real-network path end to end.
-4. **External auditor package.** Installing `dataset_freshness_auditor` enables the real green-with-auditor leg and the real revision-hook contract.
-5. **Near-duplicate policy.** MinHash/paraphrase detection was audit-optional; decide whether corpus quality needs it.
-6. **License posture re-check.** The narrowed default is recorded and pinned; revisit if the deployment's compliance posture changes (one-line config edit).
-7. **Repo hosting.** No remote is configured; CI activates only after a push.
+| # | Decision | Resolution | Where it lives |
+|---|---|---|---|
+| 1 | Record budget | **Per-category**: code (python, java, power_systems) at `seq_len: 300` → **1200 chars**; QA (physics, chemistry, biology, electrical) at 256 → **1024 chars** | `configs/production_categories.yaml`; the shipped `categories.yaml` stays 256/1024 so the R-11 disclosure pin stays true |
+| 2 | Module split | **Accept the plan and defer the split** until after live validation | `MODULE_SPLIT_PLAN.md` |
+| 3 | First live harvest | **Python only, small** (`top_k: 3`, max 50) via the smoke config; promote only after it is clean | `live/README.md`, `live/smoke_categories.yaml` |
+| 4 | External auditor package | **Keep the stub.** The built-in Python AST freshness check covers the live code path; the external `dataset_freshness_auditor` is an optional hook and would have to be built to the documented contract. Java has no built-in fallback (A-1 #2) | `docs/FRESHNESS_AUDITOR_CONTRACT.md` |
+| 5 | Near-duplicate policy | **Defer MinHash** until a real corpus exists; exact-content dedup (R-4) stays | A-1 #1 |
+| 6 | License posture | **Confirmed unchanged**: NC/ND excluded; permissive/cc-by/cc-by-sa accepted; missing → allow + warning | `categories.yaml`, `configs/production_categories.yaml` |
+| 7 | Repo hosting / CI | Local repository exists; **remote pending owner** (they will create it and update). Activation checklist ready | `CI_ACTIVATION.md` |
+
+Still open after the live validation: the module split execution, MinHash (if the
+corpus warrants it), the external auditor package (if external audit/revise is
+needed), and the speed-leg residual (A-1 #9).
 
 ---
 

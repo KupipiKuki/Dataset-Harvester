@@ -7,7 +7,7 @@ Automated local dataset discovery, deduplication, schema mapping, freshness audi
 - `gemma_dataset_harvester.py` — End-to-end harvester querying top-20 downloaded, liked, and trending HuggingFace datasets, tracking upstream `sha`/`last_modified` in SQLite, mapping columns via local Gemma, slicing Python ASTs, and writing zero-leakage `train.jsonl` / `eval.jsonl` / `quarantine.jsonl`.
 - `tests/` — Full mock test suite (no network, no `datasets` install needed): `python -m pytest tests -q`.
 - `pyproject.toml` — packaging + tested dependency ranges (see "Dependencies" below).
-- `.github/workflows/ci.yml` — GitHub Actions: pytest + pyflakes + coverage on Python 3.11/3.13, both freshness worlds, probe sentinel, parallel-speed de-flake leg.
+- `.github/workflows/ci.yml` — GitHub Actions: pytest + pyflakes + coverage on Python 3.11/3.13/3.14, both freshness worlds, probe sentinel, parallel-speed de-flake leg.
 
 ## Quickstart
 ```bash

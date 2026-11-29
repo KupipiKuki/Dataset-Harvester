@@ -395,13 +395,28 @@ refuted — **carried to A-1**, parameters untouchable.
 9. **Speed-leg intermittent slow mode** — not reproduced in iteration 2; cause and
    tree-specificity unresolved.
 
-### 8.6 Owner decisions still open
+### 8.6 Owner decisions — resolved 2026-11-29
 
-Record budget (`seq_len` 256 → 1024; restore 1200 with `seq_len: 300`); module split
-(deferred); first scoped live harvest; install the real `dataset_freshness_auditor`
-package for the green-with-auditor CI leg; near-duplicate policy; license-posture
-re-check if the deployment's compliance posture changes; add a git remote and activate
-CI.
+- **Record budget:** per-category — **1200 chars for code** (python, java,
+  power_systems; `seq_len: 300`) and **1024 for QA** (`seq_len: 256`). Carried in
+  `configs/production_categories.yaml`; the shipped `categories.yaml` stays at
+  256/1024 so the R-11 disclosure pin remains true.
+- **Module split:** plan accepted (`MODULE_SPLIT_PLAN.md`); execution deferred until
+  after live validation.
+- **First live harvest:** python-only smoke via `live/smoke_categories.yaml`, then
+  promote with `configs/production_categories.yaml`.
+- **External auditor package:** keep the stub. The built-in Python AST freshness
+  check covers the live code path; the optional external contract is documented in
+  `docs/FRESHNESS_AUDITOR_CONTRACT.md`. Java has no built-in fallback (residual 2).
+- **Near-duplicate policy:** defer MinHash until a real corpus exists; exact-content
+  dedup (R-4) stands.
+- **License posture:** confirmed unchanged (NC/ND excluded; missing → allow + warning).
+- **CI / remote:** the local repository exists; the remote is pending the owner.
+  Activation checklist: `CI_ACTIVATION.md`.
+
+Remaining after the live validation: split execution, MinHash (if the corpus
+warrants it), the external auditor package (if external audit/revise is needed),
+and the speed-leg residual (#9).
 
 ### 8.7 Closure evidence
 
@@ -411,7 +426,8 @@ CI.
   `qa_qc/reports/logs/`.
 - Final gate: **609 passed, 1 skipped**; **99%** coverage (1666 stmts / 22 missed);
   probes **0/13** (default exit 1, sentinel exit 0); tree audit PASS.
-- Auditor observations (non-blocking, 6): CI matrix runs the speed test single-shot in
-  addition to the best-of-3 job; `--list-deadletters` is not category-filtered;
-  seam/license warning precedes lock acquisition; sanitizer does not strip ANSI;
-  README CI-matrix wording lags `ci.yml`; and a handoff typo, now corrected.
+- Auditor observations (6): **(1) CI matrix also ran the speed test single-shot —
+  fixed** (`-m "not parallel_speed"` in both matrix legs); (2) `--list-deadletters`
+  is not category-filtered — open; (3) seam/license warning precedes lock acquisition
+  — open; (4) sanitizer does not strip ANSI — open; **(5) README CI-matrix wording —
+  fixed** (now 3.11/3.13/3.14); **(6) handoff typo — fixed**.

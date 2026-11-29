@@ -70,12 +70,12 @@ jobs:
         run: python qa_qc/probe_findings.py --expect-fixed
       - name: Default leg - pytest with coverage (gate >= 85%)
         run: |
-          python -m coverage run --source=gemma_dataset_harvester -m pytest tests -q
+          python -m coverage run --source=gemma_dataset_harvester -m pytest tests -q -m "not parallel_speed"
           python -m coverage report --fail-under=85
       - name: Auditor-importable leg - stub package on PYTHONPATH
         run: |
           python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); import test_remediation_r15 as r15; r15._write_stub_package(Path('stub-site'))"
-          PYTHONPATH=stub-site python -m pytest tests -q
+          PYTHONPATH=stub-site python -m pytest tests -q -m "not parallel_speed"
           rm -rf stub-site
       - name: Upload coverage data
         uses: actions/upload-artifact@v4
