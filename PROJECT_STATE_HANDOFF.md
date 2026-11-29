@@ -287,23 +287,31 @@ These are R-16-brief items that do **not** appear to have landed, or whose statu
 
 ### Step 1 — QAQC gate for R-16 (iteration 2)
 
-Issue `handoffs/R-16_qaqc_iter2_handoff.md` to an external QAQC model (different
-family from whoever implemented R-16). Iteration 1 (`qa_qc/reports/R-16_qaqc_return.md`)
-returned PASS but was rejected by the orchestrator as an incomplete gate; the
-reasons are enumerated in the iteration-2 handoff §4 and in
+Issue `handoffs/R-16_qaqc_iter2_handoff.md`. Because model limits force the same
+model to act as coder and QAQC, this runs under the recorded **independence
+substitution** (`handoffs/README.md` §2.1; cycle log `INDEPENDENCE SUBSTITUTION`):
+the machine runs the gate, evidence is hashed, the orchestrator re-runs, and the
+model must perform the specified adversarial cases. The owner executes every
+command (**Mode C**, chat-only verifier + human executor). Iteration 1
+(`qa_qc/reports/R-16_qaqc_return.md`) returned PASS but was rejected as an
+incomplete gate; the reasons are in the iteration-2 handoff §4 and
 `qa_qc/reports/R-16_iter1_orchestrator_verify.md`. The condensed brief:
 
-> Verify remediation task R-16 (iteration 1) in `O:\Data\Programming\Github\Dataset Harvester`. HEAD = `c652532`; tree DIRTY with the R-16 delivery (10 modified files + 3 untracked: `pyproject.toml`, `.github/workflows/ci.yml`, `tests/test_remediation_r16.py`). Write `qa_qc/reports/R-16_iter1_qa.md`; end with `VERDICT: PASS` or `VERDICT: FAIL`.
+> Verify remediation task R-16, iteration 2, in `O:\Data\Programming\Github\Dataset Harvester`. HEAD is the commit containing `handoffs/R-16_qaqc_iter2_handoff.md`; tree DIRTY with the R-16 delivery (10 modified files; new `.github/`, `pyproject.toml`, `tests/test_remediation_r16.py`). Write `qa_qc/reports/R-16_iter2_qa.md`; end with `VERDICT: PASS` or `VERDICT: FAIL`.
 >
-> Task row and acceptance criteria: `AUDIT_REPORT.md` §6 R-16. Binding brief: `REMEDIATION_PLAN.md` §3 R-16 (all carried bullets) and `qa_qc/cycle_log.md` R-6/R-8/R-10/R-11/R-12/R-13/R-14/R-15 carried lists.
+> One command runs the battery, writes hashed logs + a manifest, and prints a digest:
+> `python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532 --speed 3`.
+> Add `--extra "tree-audit=python qa_qc/tree_audit.py --expect ... --allow-untracked ... --ignore-untracked ..."` for the scope/byte-identity/EOL gate (exact arguments in handoff §5.1).
 >
-> Mandatory battery: full pytest (expect 609 + any new, 1 skip); pyflakes on `gemma_dataset_harvester.py tests qa_qc/probe_findings.py` (exit 0); probe default (0/13, exit 1) and `--expect-fixed` (exit 0); byte-identity of all suites not in the expected change list; EOL audit (CR=0 for every modified file, `git hash-object` == LF blob, `git diff --numstat` semantic scale); scope check.
+> Task row and acceptance criteria: `AUDIT_REPORT.md` §6 R-16. Binding brief: `REMEDIATION_PLAN.md` §3 R-16 and the carried lists in `qa_qc/cycle_log.md` for R-6, R-8, R-10, R-11, R-12, R-13, R-14, R-15.
 >
-> Firsthand, not trust-the-coder: reproduce the lockfile matrix (held/steal/`--unlock`/`--revise` sharing/exit 2), the recovery CLI (idempotent, never deletes staging, scoping), the `.tmp` sweep (staging + manifest + `.corrupt.tmp`), the purge-flag matrix (zero-to-zero never flags; reintegration clears; `rows_scanned`/`truncated` persist), the `ensure_ascii=False` round-trip **with the newline-exact readers** (raw U+2028 must survive as one record, not split), the codemod parity guard, and the seam witness across files.
+> Mandatory: full pytest (609 passed, 1 skipped, except the speed leg — see below); pyflakes exit 0; probes 0/13 with the default exit 1 and `--expect-fixed` exit 0; tree audit PASS; coverage ≥85% with exact missing lines; falsification of ≥6 R-16 tests against `c652532` in a worktree.
 >
-> Also rule on the seven open disposition items in `PROJECT_STATE_HANDOFF.md` §5.4 (module split plan, L-7 `server_close`, probe EOL/assertion stability, sentinel test coverage, `datasets` verification evidence, `--help` wording, DB-order grep pin).
+> Speed leg: sample **≥3 times on the R-16 tree and ≥3 on `c652532`, alternating**. Report every sample. Slow mode = parallel 8.05–8.40 s (2.28–2.37x); thin margin = 2.99x at ~6.41 s. If the slow mode reproduces at `c652532` it is environmental; if it is R-16-only, FAIL. Do **not** edit the test, the 3.0 threshold or `_SIM_LLM_MS`.
 >
-> Re-measure coverage (R-16 grew the module); report the number and missing lines. Falsify a sample of new tests against `c652532` in a worktree (never `git stash` on a dirty tree). Flag, don't fail, on judgment calls.
+> Firsthand, not trust-the-coder (all ten, executed): lockfile matrix (held/steal/`--unlock`/`--revise`/exit 2), recovery CLI (idempotent, never deletes staging, scoping), `.tmp` sweep, purge-flag matrix, `ensure_ascii=False` round-trip with the newline-exact readers (raw U+2028 survives as one record), codemod parity guard (`x.np.bool` untouched), cross-file seam witness, `records_saved` re-record, falsification, both-world battery with the stub `dataset_freshness_auditor` package.
+>
+> Rule on the seven open disposition items in `PROJECT_STATE_HANDOFF.md` §5.4, quoting the shipped text where a rationale depends on it. Flag, don't fail, on judgment calls.
 
 ### Step 2 — Auditor gate for R-16 + **final band-closure / mandate-discharge ruling**
 
@@ -364,7 +372,8 @@ See §8. The main candidates: run a first live harvest, decide the record budget
 | 10 | CI has never executed (no remote) | ops | workflow is locally validated; first push is the real test |
 | 11 | `datasets` compatibility evidence is documentary, not test-pinned | ops | pyproject records live install on 3.14.6 |
 | 12 | Coverage figure stale after R-16 | quality | re-measure in the R-16 gate |
-| 13 | **R-14 speed leg is bimodal on the R-16 tree, unimodal at `c652532`.** Base: 3.10/3.10/3.07 (parallel 6.25–6.27 s, 0/3 fail). R-16: 2.28/2.37/2.99/3.14/3.15/3.15/3.16/3.16 (parallel ~6.06 s or 8.0–8.40 s, 3/8 fail). Serial leg is stable on both (19.08–19.41 s), so this is not machine load | correctness / perf | **material, cause unidentified.** Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS`. QAQC iteration 2 must confirm or refute tree-specificity; if confirmed it returns to the coder |
+| 13 | **R-14 speed leg shows two distinct failure modes on the R-16 tree.** *Slow mode*: parallel 8.05–8.40 s (2.28/2.37x), base 6.25–6.27 s. *Thin margin*: 2.99x at 6.41 s, a normal-mode sample. Base commit: 3.10/3.10/3.07, 0/3 fail. Serial leg stable on both (19.08–19.41 s), so not machine load | correctness / perf | **material, cause unidentified.** Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS`. QAQC iteration 2 must confirm or refute tree-specificity; if confirmed it returns to the coder |
+| 14 | Seven pre-existing tracked files have CRLF in the working tree while their blobs are LF (git reports them clean; `core.autocrlf` is overridden to false locally). They are not R-16 changes | hygiene | recorded as INFO by `qa_qc/tree_audit.py`; a future repo-wide `--renormalize` is optional, not part of R-16 |
 
 ---
 
@@ -407,8 +416,16 @@ handoffs/templates/qaqc_handoff.md     -> handoffs/R-n_qaqc_handoff.md
 handoffs/templates/auditor_handoff.md  -> handoffs/R-n_auditor_handoff.md
 
 # Verification (orchestrator re-runs this on every return; local run wins)
-# If the task has a battery driver, use it — it writes logs + a sha256 manifest:
-#   python qa_qc/reports/R-<n>_iter<N>_orchestrator_battery.py
+# One command runs the whole gate, writes hashed logs + a manifest, and prints a
+# bounded digest (the Mode C paste). Use --speed N for the R-14 leg, --fast to
+# skip coverage, --extra "label=command" for bespoke checks:
+python qa_qc/run_battery.py --task R-n --iter N --base <sha> --speed 3
+# Scope + byte-identity + EOL in one command (exit 0 = pass):
+python qa_qc/tree_audit.py --expect "<comma-separated declared files>" \
+    --allow-untracked "<task new files, evidence dirs>" \
+    --ignore-untracked "<pre-existing owner files>"
+
+# The individual commands, if you want them by hand:
 python -m pytest tests -q
 python -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py
 python qa_qc/probe_findings.py --expect-fixed
@@ -428,9 +445,10 @@ git -c user.name="Remediation Cycle" -c user.email="cycle@local" commit -m "R-n:
 1. Full pytest; new tests must be substantive.
 2. pyflakes on module + tests + `qa_qc/probe_findings.py`.
 3. Probes: per-line judgement only. **Never gate on the default-mode exit code.**
-4. Byte-identity of every suite/probe/config file not in the expected change list.
+4. Byte-identity of every suite/probe/config file not in the expected change list
+   (`qa_qc/tree_audit.py`: git content identity vs HEAD, not raw bytes).
 5. Scope: exactly the expected files.
-6. **EOL audit**: CR = 0, `git hash-object` == LF blob, `git diff --numstat` semantic scale.
+6. **EOL audit**: CR = 0 in every modified/new text file (`qa_qc/tree_audit.py`).
 7. Firsthand adversarial scripts in `qa_qc/reports/` (do not trust the coder's report).
 8. Falsification against the pre-fix commit via worktree.
 9. Deviation ratification: minimal, intent-preserving, mandated by the handoff.

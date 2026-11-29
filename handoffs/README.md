@@ -138,7 +138,8 @@ Flow:
 4. The model returns the handoff return block with `MODE: C` and
    `EXECUTED_BY: human`. It may **not** claim to have run anything itself.
 5. For a bespoke check, the model supplies the script and the exact command; the
-   human runs it through `--extra`, and the result joins the same manifest.
+   human runs it through `--gate` (counts toward the exit code) or `--extra`
+   (logged only), and the result joins the same manifest.
 
 Rules:
 

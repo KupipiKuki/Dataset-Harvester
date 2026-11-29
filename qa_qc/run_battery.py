@@ -14,12 +14,17 @@ Usage
     python qa_qc/run_battery.py --task R-16 --iter 2 --fast          # skip coverage
     python qa_qc/run_battery.py --task R-16 --iter 2 --speed 3       # R-14 leg, 3 samples
     python qa_qc/run_battery.py --task R-16 --iter 2 \
-        --extra "lockfile=python qa_qc/reports/R-16_lock_probe.py"
+        --gate "tree-audit=python qa_qc/tree_audit.py --expect ..."  # gated check
+    python qa_qc/run_battery.py --task R-16 --iter 2 \
+        --extra "lockfile=python qa_qc/reports/R-16_lock_probe.py"  # informational
+
+`--gate` commands count toward the exit code; `--extra` commands are logged and
+shown in the digest but never fail the run.
 
 Output
 ------
-    qa_qc/reports/logs/<TASK>_iter<N>_<nn>_<slug>.log
-    qa_qc/reports/logs/<TASK>_iter<N>_manifest.json
+    qa_qc/reports/logs/<TASK>_iter<N>_<stamp>_<nn>_<slug>.log
+    qa_qc/reports/logs/<TASK>_iter<N>_manifest_<stamp>.json
     <digest> on stdout, between === BATTERY DIGEST === markers
 
 Exit code: 0 when every gated command passed, 1 otherwise. `probes-default` is
@@ -142,7 +147,9 @@ def failure_excerpt(body: str, limit: int = 30) -> list[str]:
             start = max(0, i - 2)
             break
     if start is None:
-        return []
+        # No recognised marker (e.g. a tool that prints its own FAIL lines):
+        # show the tail rather than nothing.
+        return lines[-limit:]
     return lines[start:start + limit]
 
 
@@ -156,7 +163,9 @@ def main() -> int:
     ap.add_argument("--speed", type=int, default=0, metavar="N",
                     help="also take N samples of the R-14 speed leg")
     ap.add_argument("--extra", action="append", default=[], metavar="LABEL=COMMAND",
-                    help="additional command to run and log (repeatable)")
+                    help="informational command to run and log (repeatable; never fails the run)")
+    ap.add_argument("--gate", action="append", default=[], metavar="LABEL=COMMAND",
+                    help="gated command to run and log (repeatable; non-zero exit fails the run)")
     args = ap.parse_args()
 
     os.makedirs(LOGDIR, exist_ok=True)
@@ -192,15 +201,19 @@ def main() -> int:
                                "log": r["log"]})
             results.append(r)
 
-    for raw in args.extra:
-        if "=" not in raw:
-            print(f"--extra ignored (expected LABEL=COMMAND): {raw}", file=sys.stderr)
-            continue
-        label, command = raw.split("=", 1)
-        r = run_step(f"extra_{label}", shlex.split(command, posix=False), False,
-                     r"^.*$", f"extra check: {label}", args.task, args.it,
-                     70 + len(results), utc, stamp)
-        results.append(r)
+    for group, gated, note_prefix in ((args.extra, False, "extra check"),
+                                      (args.gate, True, "gate check")):
+        for raw in group:
+            if "=" not in raw:
+                print(f"{note_prefix} ignored (expected LABEL=COMMAND): {raw}",
+                      file=sys.stderr)
+                continue
+            label, command = raw.split("=", 1)
+            slug = f"{'gate' if gated else 'extra'}_{label}"
+            r = run_step(slug, shlex.split(command, posix=False), gated,
+                         r"^.*$", f"{note_prefix}: {label}", args.task, args.it,
+                         70 + len(results), utc, stamp)
+            results.append(r)
 
     env = {
         "task": args.task,
