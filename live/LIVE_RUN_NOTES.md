@@ -78,3 +78,32 @@ affects yield from instruction datasets.
 Per-category budget (`max_chars 1200`), license gate (2 NC-SA blocked), manifest,
 lockfile, staging/compaction, and 51 records landed with no crash. The failure
 containment (GEMMA_ERROR per dataset, run continues) behaved exactly as designed.
+
+## 2026-11-29 — retry after the endpoint recovered (31B, 900 s)
+
+The four backoff rows were cleared from the smoke state DB (state rows only) and
+the run repeated with `--timeout 900` once `/health` was green again. The preflight
+and a JSON-mode schema call had both passed first.
+
+**Result: exit 0; 9 checked, 4 skipped (settled rows), 3 harvested this run, 145
+new records (135 train / 10 eval). Corpus now 196 records (183 train / 13 eval).**
+
+| Dataset | Retry outcome |
+|---|---|
+| `MatrixStudio/Codeforces-Python-Submissions` | **HARVESTED** — 45 saved |
+| `angie-chen55/python-github-code` | **HARVESTED** — 50 saved |
+| `tomekkorbak/python-github-code` | **HARVESTED** — 50 saved |
+| `model-metadata/code_python_files` | LOAD_ERROR — `No (supported) data files found` |
+
+Reading:
+
+- **Finding 1 is resolved as server availability, not model capability.** The same
+  three datasets that failed with `WinError 10060`/timeout completed on the retry
+  with the 31B at a 900 s budget. Keep `--timeout 600–900` on this host.
+- `model-metadata/code_python_files` is a genuinely unusable repo (no supported
+  data files). The `LOAD_ERROR` is correct and it will dead-letter normally.
+- **Finding 2 is unchanged.** 130 quarantines remain, all fenced or invalid
+  instruction code (`flytech` 103, `jtatman` 19, `iamtarun` 8);
+  `flytech/python-codes-25k` stays `HARVESTED_EMPTY`. Fence stripping is the
+  remaining production decision.
+
