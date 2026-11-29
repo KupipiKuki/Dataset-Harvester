@@ -245,6 +245,16 @@ def main() -> int:
                     shutil.rmtree(worktree, ignore_errors=True)
                     subprocess.run(["git", "worktree", "prune"], cwd=ROOT,
                                    capture_output=True)
+                    # On Windows a transient handle can leave the admin dir
+                    # (.git/worktrees/<name>) behind, which poisons later
+                    # `git worktree add` calls. Retry the delete.
+                    admin = os.path.join(ROOT, ".git", "worktrees",
+                                         os.path.basename(worktree))
+                    for _ in range(6):
+                        if not os.path.exists(admin):
+                            break
+                        shutil.rmtree(admin, ignore_errors=True)
+                        time.sleep(0.4)
 
     for group, gated, note_prefix in ((args.extra, False, "extra check"),
                                       (args.gate, True, "gate check")):
