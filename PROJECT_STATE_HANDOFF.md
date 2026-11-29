@@ -54,10 +54,12 @@ Run these from the repo root. Expected values are what the current tree produces
 # 1. Full suite
 python -m pytest tests -q
 # → 609 passed, 1 skipped
-#   NOTE: one test is timing-marginal on this hardware —
+#   CAVEAT (material, open): one test is bimodal on this tree —
 #   test_remediation_r14.py::test_full_seven_category_run_parallel_speedup
-#   (asserts >= 3.0x; measured 3.08–3.15x at c652532 and on the R-16 tree,
-#   with one 2.99x sample). Re-run it before calling it a failure; see §7 #13.
+#   (asserts >= 3.0x). Base commit c652532: 3.10/3.10/3.07, 0/3 fail.
+#   R-16 tree: 3/8 samples fail at 2.28-2.99x with the parallel leg ~2.1 s slower.
+#   Re-running until it passes is NOT a verdict. See §7 #13 and
+#   qa_qc/reports/R-16_iter1_orchestrator_verify.md.
 
 # 2. Lint (the CI-gated scope — NOT all of qa_qc/, whose historical
 #    artifact scripts carry unused imports by design)
@@ -226,9 +228,20 @@ Default license allowlist (owner-mandated, NC/ND excluded):
 - **P1** (R-5, R-7, R-8, R-9, R-6 + MICRO-1): closed. H-1b/H-2/H-3/H-4/H-5/M-6 dead at the invariant level; revision stage demonstrated end-to-end.
 - **P2** (R-10, R-11, R-12, R-13, R-14, R-15): closed. Probe tally 0/13, coverage 99% (at R-14), dead config eliminated, 3.26× parallel speedup with byte-identical-modulo-order outputs.
 
-### 5.2 P3 — R-16: implemented, awaiting gate
+### 5.2 P3 — R-16: implemented, QAQC iteration 2 in flight
 
 Task row: *"Repo baseline: `git init`, `.gitignore`, `pyproject.toml` with tested dependency ranges, GitHub Actions CI (pytest + pyflakes, py 3.11/3.13), `logging` migration, `ensure_ascii=False`, run lockfile, quarantine rotation | L-1…L-5, L-8, Opt-9/10 | 1.5 dd | CI green on push; no `print()` in library code; concurrent-run second instance exits with clear message."*
+
+**Gate status:** QAQC iteration 1 returned PASS but was **not accepted** — no
+evidence file, three required checks `ASSERTED (not executed)`, eight firsthand
+items answered by code reading, a `REQUIRE-CHANGE` disposition alongside a PASS,
+and one false statement about the shipped `--timeout` help text. Orchestrator
+re-run: `qa_qc/reports/R-16_iter1_orchestrator_verify.md`. Iteration 2:
+`handoffs/R-16_qaqc_iter2_handoff.md`.
+
+**Open material finding (cause unidentified):** the R-14 speed leg is bimodal on
+the R-16 tree and unimodal at `c652532` — see §7 #13. If iteration 2 confirms it
+is R-16-specific, R-16 goes back to the coder.
 
 Evidence present in the working tree (test names from `tests/test_remediation_r16.py`):
 
@@ -272,11 +285,13 @@ These are R-16-brief items that do **not** appear to have landed, or whose statu
 
 ## 6. Next steps (ordered)
 
-### Step 1 — QAQC gate for R-16 (iteration 1)
+### Step 1 — QAQC gate for R-16 (iteration 2)
 
-Issue `handoffs/R-16_qaqc_handoff.md` to an external QAQC model (different family
-from whoever implemented R-16). The brief below is the condensed form of that file;
-the handoff is the authority:
+Issue `handoffs/R-16_qaqc_iter2_handoff.md` to an external QAQC model (different
+family from whoever implemented R-16). Iteration 1 (`qa_qc/reports/R-16_qaqc_return.md`)
+returned PASS but was rejected by the orchestrator as an incomplete gate; the
+reasons are enumerated in the iteration-2 handoff §4 and in
+`qa_qc/reports/R-16_iter1_orchestrator_verify.md`. The condensed brief:
 
 > Verify remediation task R-16 (iteration 1) in `O:\Data\Programming\Github\Dataset Harvester`. HEAD = `c652532`; tree DIRTY with the R-16 delivery (10 modified files + 3 untracked: `pyproject.toml`, `.github/workflows/ci.yml`, `tests/test_remediation_r16.py`). Write `qa_qc/reports/R-16_iter1_qa.md`; end with `VERDICT: PASS` or `VERDICT: FAIL`.
 >
@@ -311,6 +326,8 @@ rulings requested:
 Per the standing protocol:
 
 - Commit R-16 alone: `R-16: repo/CI/ops baseline — logging, lockfile, recovery CLI, sentinel, packaging, CI (L-1..L-5, L-8, Opt-9/10) [audited, N iterations]`.
+  The commit must include the R-16 evidence: `qa_qc/reports/R-16_*` and
+  `qa_qc/reports/logs/`, plus the battery/sampler scripts.
 - Append the R-16 entry to `qa_qc/cycle_log.md` (iterations, files, probes, evidence paths, rulings, carries, open items).
 - Mark the §6 row `✅ DONE <date>` in `AUDIT_REPORT.md`, recording any deviations (e.g. module split deferred, L-7 dropped).
 - If the gate forces changes to R-14/R-15/R-6/R-9 test files, ensure the diff is still confined to the sanctioned lines and re-run the full battery.
@@ -347,7 +364,7 @@ See §8. The main candidates: run a first live harvest, decide the record budget
 | 10 | CI has never executed (no remote) | ops | workflow is locally validated; first push is the real test |
 | 11 | `datasets` compatibility evidence is documentary, not test-pinned | ops | pyproject records live install on 3.14.6 |
 | 12 | Coverage figure stale after R-16 | quality | re-measure in the R-16 gate |
-| 13 | R-14 speed test asserts ratio >= 3.0 and sits on the boundary on this hardware (3.08–3.15x measured at `c652532` and on the R-16 tree; one full-suite sample hit 2.99x) | flakiness | local single-sample gate is noisy; CI uses best-of-3. Judge by re-run; do not relax the threshold |
+| 13 | **R-14 speed leg is bimodal on the R-16 tree, unimodal at `c652532`.** Base: 3.10/3.10/3.07 (parallel 6.25–6.27 s, 0/3 fail). R-16: 2.28/2.37/2.99/3.14/3.15/3.15/3.16/3.16 (parallel ~6.06 s or 8.0–8.40 s, 3/8 fail). Serial leg is stable on both (19.08–19.41 s), so this is not machine load | correctness / perf | **material, cause unidentified.** Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS`. QAQC iteration 2 must confirm or refute tree-specificity; if confirmed it returns to the coder |
 
 ---
 
@@ -390,6 +407,8 @@ handoffs/templates/qaqc_handoff.md     -> handoffs/R-n_qaqc_handoff.md
 handoffs/templates/auditor_handoff.md  -> handoffs/R-n_auditor_handoff.md
 
 # Verification (orchestrator re-runs this on every return; local run wins)
+# If the task has a battery driver, use it — it writes logs + a sha256 manifest:
+#   python qa_qc/reports/R-<n>_iter<N>_orchestrator_battery.py
 python -m pytest tests -q
 python -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py
 python qa_qc/probe_findings.py --expect-fixed

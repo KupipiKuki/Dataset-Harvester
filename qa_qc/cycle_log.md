@@ -226,3 +226,10 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - orchestrator duty on every return (unchanged in substance): scope check, local battery re-run, falsification spot-check, claim audit — then commit / log / mark §6 DONE.
 - protocol references updated in `PROJECT_STATE_HANDOFF.md` §6/§9/§10/§11, `REMEDIATION_PLAN.md` header table + §4, and this header line.
 - no task work was included in the migration; R-16 remains ungated in the working tree and is handed to `handoffs/R-16_qaqc_handoff.md`.
+
+## CORRECTION — 2026-11-29 — R-16 QAQC iteration 1 not accepted
+- iteration 1 returned `VERDICT: PASS` in `qa_qc/reports/R-16_qaqc_return.md`; the orchestrator did **not** book it. Reasons (full detail in `qa_qc/reports/R-16_iter1_orchestrator_verify.md` §4 and `handoffs/R-16_qaqc_iter2_handoff.md` §4): no evidence file (`REPORT_PATH: NONE`); byte-identity, EOL and falsification all `ASSERTED (not executed)`; firsthand items 1-8 and 10 answered by code reading; `DISPOSITION 2: REQUIRE-CHANGE` alongside `VERDICT: PASS`; `DISPOSITION 6` asserted the `--timeout` help "accurately describes per-socket-operation" while the shipped text says "per-call timeout"; `C1 "CI green on push"` marked MET although CI has never run; its `pytest: PASS 609` line is contradicted by its own flag (owner's plain run: 608 passed + 1 failed at 2.37x).
+- the historical file is **not** rewritten; it stays as returned and this note is the correction of record.
+- orchestrator re-run recorded at `qa_qc/reports/R-16_iter1_orchestrator_verify.md` with 13 raw logs under `qa_qc/reports/logs/` and a sha256 manifest.
+- **material finding:** the R-14 speed leg is bimodal on the R-16 tree (3/8 samples 2.28-2.99x) and unimodal at `c652532` (0/3, 3.07-3.10x). Serial leg stable on both trees; parallel leg ~2.1s slower in the bad mode. Cause unidentified; routed to QAQC iteration 2 to confirm tree-specificity. The test, its 3.0 threshold and `_SIM_LLM_MS` are not to be edited to make it pass.
+- iteration 2 issued: `handoffs/R-16_qaqc_iter2_handoff.md`. Cap consumption: QAQC 2 of 3.

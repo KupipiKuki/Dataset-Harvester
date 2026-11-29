@@ -1,0 +1,351 @@
+# QAQC Handoff — R-16 (iteration 2)
+
+> **Execution mode:** Mode A required (repo access + shell). Mode B cannot satisfy
+> this iteration — see §9.
+> **Issued:** 2026-11-29
+> **Repo:** `O:\Data\Programming\Github\Dataset Harvester`
+> **Base commit (R-16 base):** `c652532`
+> **HEAD at issue:** `b80bc07` (three workflow commits; contain no R-16 content)
+> **Working tree:** DIRTY — the R-16 change set is present and **still ungated**.
+> **Precondition:** iteration 1 returned `VERDICT: PASS`; the orchestrator did not
+> accept it (see §4).
+
+---
+
+## 1. Your role
+
+You are **QAQC** for remediation task **R-16**, iteration 2. You are an independent
+verifier and you do not repair code.
+
+- Do **not** modify source, tests, probes, or the orchestrator's artifacts.
+- You may write only under `qa_qc/reports/` (your own scripts + your report).
+- Judge evidence, not confidence — including your predecessor's.
+- **You may not cite the orchestrator's logs as your own evidence.** Reproduce
+  everything yourself. Its report is in the tree so you can see what was already
+  measured and where it disagrees with iteration 1; it is not a substitute for
+  your own run.
+
+---
+
+## 2. Objective (unchanged)
+
+**Task row (verbatim from `AUDIT_REPORT.md` §6):**
+
+> R-16 | **P3** | Repo baseline: `git init`, `.gitignore`, `pyproject.toml` with
+> tested dependency ranges, GitHub Actions CI (pytest + pyflakes, py 3.11/3.13),
+> `logging` migration, `ensure_ascii=False`, run lockfile, quarantine rotation |
+> L-1–L-5, L-8, Opt-9/10 | 1.5 dd
+
+**Acceptance criteria (verbatim):**
+
+> CI green on push; no `print()` in library code; concurrent-run second instance
+> exits with clear message
+
+**Binding brief:** `REMEDIATION_PLAN.md` §3 R-16, plus the carried lists in
+`qa_qc/cycle_log.md` for R-6, R-8, R-10, R-11, R-12, R-13, R-14, R-15.
+
+---
+
+## 3. Current state
+
+The R-16 change set, unchanged since iteration 1:
+
+| File | Δ vs HEAD | Content |
+|---|---|---|
+| `gemma_dataset_harvester.py` | +918/−154 | logging migration; run lockfile; recovery CLI; `ensure_ascii=False` + newline-exact readers; `.tmp` sweep; purge-flag gating; codemod parity guard; per-category budget/freshness in manifest; license warning; `0.9.0-r16` |
+| `README.md` | +95/−3 | operator contract |
+| `requirements.txt` | +11/−2 | runtime-only, `huggingface_hub>=0.23.0,<2.0.0` |
+| `qa_qc/probe_findings.py` | +27/−1 | `--expect-fixed` sentinel (13 assertions untouched) |
+| `tests/conftest.py` | +48/−2 | suite-wide seam snapshot/restore |
+| `tests/test_remediation_r14.py` | +26/−27 | measured-truth reword; shim cleanup |
+| `tests/test_remediation_r15.py` | +26/−17 | `records_saved` pin update |
+| `tests/test_remediation_r6.py` | +1/−1 | version literal |
+| `tests/test_remediation_r9.py` | +7/−1 | stale-prose pass |
+| `.gitignore` | +6 | coverage artifacts |
+| `pyproject.toml` | new | packaging + tested ranges + dev extras |
+| `.github/workflows/ci.yml` | new | lint, matrix, both worlds, sentinel, coverage, speed |
+| `tests/test_remediation_r16.py` | new | 30 test functions |
+
+`git diff --stat` vs HEAD must read **10 files, 1165 insertions, 208 deletions**.
+`git diff --stat c652532` reads 26 files because it also spans three workflow
+commits — do not treat those as R-16 scope drift.
+
+---
+
+## 4. Why iteration 1 was not accepted
+
+Iteration 1 (`qa_qc/reports/R-16_qaqc_return.md`) returned PASS. The orchestrator's
+re-run (`qa_qc/reports/R-16_iter1_orchestrator_verify.md`) found:
+
+1. **`REPORT_PATH: NONE`** — no evidence file was produced, contrary to §8.1.
+2. **Three required checks were `ASSERTED (not executed)`**: byte-identity, EOL,
+   and the ≥6-test falsification.
+3. **Firsthand items 1–8 and 10 were answered by code reading** ("code review
+   confirms"), not by execution. §5 of the handoff requires reproduction.
+4. **`DISPOSITION 2: REQUIRE-CHANGE` coexisted with `VERDICT: PASS`.** One of the
+   two must be wrong; a PASS cannot carry an unmet required change.
+5. **`DISPOSITION 6` is a false statement about shipped text.** It says the
+   `--timeout` help "accurately describes per-socket-operation"; the shipped text
+   reads "per-call timeout in seconds for every Gemma chat-completion HTTP call".
+6. **`C1 "CI green on push"` was marked MET.** CI has never executed — there is no
+   remote. The honest claim is that the workflow is statically valid.
+7. **`pytest: PASS — 609 passed`** is contradicted by the same report's own flag:
+   the owner's plain run was **608 passed + 1 failed** at **2.37x**.
+8. **The flag proposes raising `_SIM_LLM_MS` from 0.55 to 1.2.** That is a test
+   modification and is **rejected**: a timing test may not be made green by
+   changing its simulation parameters. See §6.
+
+**None of this is a judgement on the R-16 code.** The code may well be correct;
+iteration 1 did not establish it.
+
+---
+
+## 5. Mandatory battery (execute, do not read)
+
+A re-runnable driver already exists. You may use it, but you must inspect what it
+does and you must produce your own logs — do not copy the orchestrator's.
+
+```powershell
+python qa_qc/reports/R-16_iter1_orchestrator_battery.py   # writes logs/ + manifest
+```
+
+Or run the commands yourself, capturing output and exit codes:
+
+```powershell
+python -m pytest tests -q
+python -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py
+python qa_qc/probe_findings.py
+python qa_qc/probe_findings.py --expect-fixed
+python gemma_dataset_harvester.py --help
+git status --porcelain
+git diff --stat
+python -m coverage run --source=gemma_dataset_harvester -m pytest tests -q
+python -m coverage report -m
+```
+
+Expected, and the tolerance on each:
+
+| Command | Expected | Tolerance |
+|---|---|---|
+| pytest | 609 passed, 1 skipped | see §6 — the speed leg may fail |
+| pyflakes | exit 0, no output | none |
+| probes default | 0/13, exit 1 | exit 1 is the correct post-fix state |
+| probes sentinel | exit 0 | none |
+| scope | 10 M + 3 ?? | none |
+| coverage | ≥ 85% | report the exact number and missing lines |
+
+Then the three checks iteration 1 skipped:
+
+1. **Byte-identity** — every tracked file not in §3 must be identical to `c652532`.
+   Show the command you used and its output.
+2. **EOL audit** — for every modified/new text file: CR count = 0 and
+   `git hash-object` equals the LF-normalized blob hash. Report per file.
+3. **Falsification** — in a `git worktree` at `c652532` (never `git stash` on the
+   dirty tree), run a sample of ≥6 of the 30 R-16 tests and confirm each fails for
+   the right reason. Remove the worktree afterwards.
+
+---
+
+## 6. The R-14 speed leg — how to judge it
+
+`tests/test_remediation_r14.py::test_full_seven_category_run_parallel_speedup`
+asserts `serial/parallel >= 3.0`.
+
+Measured so far (all on this machine):
+
+| Tree | Ratios | Fails |
+|---|---|---|
+| `c652532` | 3.10, 3.10, 3.07 | 0 / 3 |
+| R-16 | 2.28, 2.37, 2.99, 3.14, 3.15, 3.15, 3.16, 3.16 | 3 / 8 |
+
+The serial leg is stable across both trees (19.08–19.41 s). The base commit's
+parallel leg is tight (6.25–6.27 s); the R-16 parallel leg is bimodal at ~6.1 s or
+8.0–8.4 s. The slow mode costs ~2.1 s and does not appear at the base commit.
+
+Your job on this item:
+
+1. Take **≥3 samples on the R-16 tree and ≥3 on `c652532`**, alternating between
+   trees, under the same machine conditions. Use `-q -s` so the ratio prints on a
+   pass too, and keep every log.
+2. Report **every** sample in order, with serial, parallel, ratio and result.
+3. Rule on it:
+   - if the slow mode reproduces on `c652532` too → environmental, record it and
+     do not fail R-16 for it;
+   - if it appears only on the R-16 tree → **FAIL** with the measurement table as
+     evidence and a required change, without prescribing the fix.
+4. **Do not** propose or make changes to the test, the 3.0 threshold, `_SIM_LLM_MS`,
+   or the worker count. Those are ratified acceptance parameters. If you believe
+   the test is wrong, say so as a flag for the auditor; do not edit it.
+
+---
+
+## 7. Firsthand requirements — all ten, executed
+
+Reproduce each yourself. "Code review confirms" is not an acceptable answer for any
+of them. Write scripts under `qa_qc/reports/` where a script is the cleanest way.
+
+1. **Lockfile matrix** — second instance against a held lock exits **2** with one
+   clear line naming holder + lock path and does no work; lock released on every
+   exit path; stale lock auto-replaced past the documented age; `--unlock` force
+   removes; `--revise` shares the lock.
+2. **Recovery CLI** — `--recover` re-qualifies the four dead-letter statuses;
+   idempotent; never deletes staging; `--category` / `--dataset` scoping; refuses
+   under a held lock. `--list-deadletters` inventories. `--clear-schema-cache` /
+   `--no-schema-cache` behave as documented.
+3. **`.tmp` sweep** — crash-torn temp files in staging, the manifest temp, and
+   `.corrupt.tmp` are removed; live files are not.
+4. **Purge-flag matrix** — `version_bump_purged_to_zero` never set on a zero-to-zero
+   transition; cleared by a reintegration re-record with `records_saved > 0`;
+   `rows_scanned` / `truncated` persist. The `scan_semantics` note matches behavior.
+5. **`ensure_ascii=False` round-trip** — a record containing raw U+2028 (and U+0085 /
+   U+2029 if cheap) survives staging → compaction → re-read as **one** record with
+   byte-identical text.
+6. **Codemod parity guard** — `x.np.bool` is **not** rewritten; `np.bool` is.
+7. **Seam witness** — after a real `run(--workers 4)` with a verifier-carrying
+   config, a later direct `harvest_category` / `fetch_top_datasets` call in a
+   *different test file* sees the serial baseline (`workers == 1`) and starts no
+   pool.
+8. **`records_saved` re-record fix** — both +1 edges (crash-retry and
+   reintegration). `records_saved` must equal 1 for a single present record.
+9. **Falsification** — §5 item 3.
+10. **Both-world battery** — run the suite with the contract-plausible stub
+    `dataset_freshness_auditor` package on `PYTHONPATH` (CI does this by reusing
+    `tests/test_remediation_r15.py::_write_stub_package`). Report the result. If it
+    genuinely cannot be assembled, say so with the reason — do not infer it from
+    the CI YAML.
+
+---
+
+## 8. Dispositions — rule again, truthfully
+
+For each, give the ruling **and** the evidence that supports it. A ruling whose
+stated rationale is false is a FAIL.
+
+1. **Module split plan** — module is 5,810 lines; no plan in the repo.
+2. **L-7 `server_close()`** in `tests/test_harvester.py` — add it, or record an
+   explicit drop. Iteration 1 said REQUIRE-CHANGE and then passed; resolve that.
+3. **Probe EOL / assertion stability** — confirm by bytes that the 13 assertions
+   are unchanged and that the `--expect-fixed` diff is additive only.
+4. **Sentinel test coverage** — CI runs `--expect-fixed`; no test pins the inverted
+   exit semantics. Required now, or acceptable with a recorded decision?
+5. **`datasets` evidence** — `pyproject.toml` documents a live install on CPython
+   3.14.6. Accept the documentary record, or require a captured artifact.
+6. **`--help` wording** — quote the actual `--timeout` line, then rule. If the
+   wording is accurate, say why in terms of the real text; if not, require the
+   change.
+7. **Order-insensitive DB comparison grep pin** — confirm whether it landed or is
+   still open.
+
+---
+
+## 9. Verdict rules
+
+**FAIL** if any of:
+
+- a battery item fails for a reason attributable to this tree;
+- an acceptance criterion is unmet;
+- a previously-INFO probe flips to `BUG-CONFIRMED`;
+- existing tests were weakened, deleted, or skipped;
+- scope drift beyond the 10 + 3 change set;
+- EOL discipline is broken;
+- `ensure_ascii=False` is not paired with the newline-exact readers;
+- a canonical doc/comment sentence is false;
+- a lockfile/recovery path can delete staging or corrupt state;
+- **any required check is returned `ASSERTED (not executed)`** — that is an
+  incomplete gate, not a pass;
+- **a disposition's stated rationale is contradicted by the shipped text.**
+
+**PASS** only when every battery item, every firsthand item, and every disposition
+is executed, clean, and internally consistent.
+
+Mode B (chat-only) cannot produce a PASS for this iteration: the three unexecuted
+checks are the reason iteration 1 failed. If you cannot execute, return
+`VERDICT: FAIL` with `UNVERIFIED` listing what you could not do.
+
+---
+
+## 10. Return contract
+
+Write `qa_qc/reports/R-16_iter2_qa.md` using the skeleton in
+`handoffs/README.md` §7.6, plus your own raw logs under
+`qa_qc/reports/logs/` using the §8.2 header. Append the block below to the report
+**and** paste it in your chat reply.
+
+```
+=== HANDOFF RETURN ===
+TASK: R-16 — repo/CI/ops baseline (logging, lockfile, recovery CLI, sentinel, packaging, CI)
+ROLE: QAQC
+ITERATION: 2
+MODE: A (repo access)
+BASE_COMMIT: c652532
+HEAD_AT_RETURN: <git rev-parse --short HEAD>
+TREE_AT_RETURN: <n> modified, <n> untracked
+REPORT_PATH: qa_qc/reports/R-16_iter2_qa.md
+BATTERY:
+  pytest:           PASS <n> passed, <n> skipped | FAIL <n> failed (<test ids>)
+  pyflakes:         PASS exit 0 | FAIL <n> findings (<files>)
+  probes-default:   <n>/13 confirmed, exit <n>
+  probes-sentinel:  PASS exit 0 | FAIL <n> confirmed
+  scope:            CLEAN | DRIFT <paths>
+  byte-identity:    CLEAN | VIOLATION <paths>
+  eol:              CLEAN | VIOLATION <paths>
+  coverage:         <n>% (<stmts> stmts / <missed> missed)
+CRITERIA:
+  C1 "CI green on push"                     MET | UNMET — <evidence>
+  C2 "no print() in library code"           MET | UNMET — <evidence>
+  C3 "concurrent second instance exits with
+      a clear message"                      MET | UNMET — <evidence>
+PRIOR_ITEMS:
+  - F1 no evidence file (REPORT_PATH NONE)        CLOSED | OPEN — <evidence>
+  - F2 byte-identity ASSERTED                     CLOSED | OPEN — <evidence>
+  - F3 EOL ASSERTED                               CLOSED | OPEN — <evidence>
+  - F4 falsification ASSERTED                     CLOSED | OPEN — <evidence>
+  - F5 firsthand answered by code review          CLOSED | OPEN — <evidence>
+  - F6 REQUIRE-CHANGE + PASS inconsistency        CLOSED | OPEN — <evidence>
+  - F7 false --timeout rationale                  CLOSED | OPEN — <evidence>
+  - F8 C1 marked MET while CI never ran           CLOSED | OPEN — <evidence>
+SPEED_LEG:
+  - R-16 samples:   <ratio, ratio, ratio> -> <n> fail
+  - c652532 samples: <ratio, ratio, ratio> -> <n> fail
+  - ruling: <environmental | R-16-specific | inconclusive> — <why>
+FIRSTHAND:
+  - 1 lockfile matrix        PASS | FAIL | NOT RUN — <one-line result>
+  - 2 recovery CLI           PASS | FAIL | NOT RUN — <result>
+  - 3 .tmp sweep             PASS | FAIL | NOT RUN — <result>
+  - 4 purge-flag matrix      PASS | FAIL | NOT RUN — <result>
+  - 5 ensure_ascii round-trip PASS | FAIL | NOT RUN — <result>
+  - 6 codemod parity guard   PASS | FAIL | NOT RUN — <result>
+  - 7 seam witness           PASS | FAIL | NOT RUN — <result>
+  - 8 records_saved re-record PASS | FAIL | NOT RUN — <result>
+  - 9 falsification (>=6)    PASS | FAIL | NOT RUN — <result>
+  - 10 both-world battery    PASS | FAIL | NOT RUN — <result>
+DISPOSITIONS:
+  - 1 module split plan      ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + evidence>
+  - 2 L-7 server_close()     ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + evidence>
+  - 3 probe EOL/assertions   ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + evidence>
+  - 4 sentinel test coverage ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + evidence>
+  - 5 datasets evidence      ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + evidence>
+  - 6 --help wording         ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + evidence>
+  - 7 DB-order grep pin      ACCEPT | REQUIRE-CHANGE | DEFER — <ruling + evidence>
+FAILURES:            # only when VERDICT is FAIL
+  1. <failure> — evidence: <path:line / log> — required change: <acceptance-testable>
+FLAGS_FOR_AUDITOR:
+  - <judgment call, explicitly not a failure>
+UNVERIFIED:
+  - <claim> — ASSERTED (not executed)
+VERDICT: PASS | FAIL
+=== END RETURN ===
+```
+
+---
+
+## 11. Fences
+
+- Do not modify `gemma_dataset_harvester.py`, `tests/**`, `categories.yaml`,
+  `pyproject.toml`, `.github/**`, or `qa_qc/probe_findings.py`.
+- Do not edit the 13 probe assertions.
+- Do not edit `qa_qc/reports/R-16_qaqc_return.md` or
+  `qa_qc/reports/R-16_iter1_orchestrator_verify.md`; both are historical.
+- Do not commit.
+- Leave the tree as you found it, apart from your own new files under
+  `qa_qc/reports/`.

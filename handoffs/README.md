@@ -309,15 +309,83 @@ returned to the executor for correction before any bookkeeping.
 
 ## 8. Evidence conventions
 
-- QAQC reports: `qa_qc/reports/R-<n>_iter<N>_qa.md` (created by QAQC).
-- Auditor reports: `qa_qc/reports/R-<n>_iter<N>_audit.md` (created by auditor, or
-  recorded by the orchestrator if the auditor is chat-only).
-- Any one-off scripts the verifier writes go in `qa_qc/reports/` and must be
-  UTF-8 / LF.
+### 8.1 Artifact classes
+
+Four artifact classes, never mixed:
+
+| Class | Path | Written by | Content |
+|---|---|---|---|
+| QAQC report | `qa_qc/reports/R-<n>_iter<N>_qa.md` | QAQC | its own battery + firsthand results |
+| Auditor report | `qa_qc/reports/R-<n>_iter<N>_audit.md` | auditor (or orchestrator, if chat-only) | judgment + rulings |
+| Orchestrator verification | `qa_qc/reports/R-<n>_iter<N>_orchestrator_verify.md` | orchestrator | its own re-run, reconciled against the returned report |
+| Raw command logs | `qa_qc/reports/logs/R-<n>_iter<N>_<nn>_<slug>.log` | whoever ran it | verbatim output + exit code |
+
+A QAQC return never overwrites the orchestrator's artifact and vice versa. When
+they disagree, both stay on disk and the disagreement is written down.
+
+### 8.2 Raw logs (source of truth)
+
+One file per command, UTF-8, **LF only**, no editing or trimming. Fixed header,
+then the untouched output:
+
+```
+# command: <exact argv, one line>
+# exit: <code>
+# cwd: <absolute path>
+# utc: <ISO-8601 Z>
+# elapsed_s: <seconds>
+# note: <what this command proves>
+# --- raw output below, unedited ---
+<verbatim stdout; a "--- stderr ---" section if stderr was non-empty>
+```
+
+Naming: `R-<n>_iter<N>_<nn>_<slug>.log`, `nn` = execution order (`01`, `02`, …).
+A machine-readable index `R-<n>_iter<N>_manifest.json` records, per log, the
+command, exit code, elapsed time and **sha256**, plus the environment (UTC,
+Python version, platform, HEAD, base commit).
+
+Never paraphrase a command's output into the report and delete the log. The log
+is what a later auditor re-hashes.
+
+### 8.3 Orchestrator verification report
+
+Fixed section order, so a reader can find any claim without reading the file:
+
+```
+# R-<n> iteration <N> — orchestrator verification
+1. Provenance      table: date/UTC, machine, Python, repo, base commit, HEAD,
+                   tree state, who ran, driver script paths
+2. Battery         table: # | command | exit | expected | observed | verdict | log
+3. Failing gate    only if something failed: the measurement table with every
+                   sample, its source (log vs terminal transcript), and a reading
+4. Reconciliation  table: what the returned report claimed | what was observed | status
+5. Disposition     bookable / not bookable; what happens next; what must not be done
+6. Signature       who verified when, and which rows are not file-backed
+```
+
+Rules:
+
+- **Provenance is mandatory.** A verification without a machine, a commit and a
+  timestamp is an anecdote.
+- **Observed beats expected.** If the run produced something other than the
+  handoff's expected value, that row says so; it does not repeat the expectation.
+- **Unexecuted is stated, not implied.** Rows that were not run say `NOT RUN`;
+  rows captured only in a terminal say `terminal transcript` and are never
+  presented as artifacts.
+- **Sample-count honesty.** A timing or flake judgement reports every sample
+  taken, in order, including the ones that failed and the ones taken earlier in
+  the session. One passing re-run is not a verdict.
+- **No silent repair.** The orchestrator does not fix the returned report; it
+  records the discrepancy and routes it.
+
+### 8.4 Other conventions
+
+- Any one-off scripts a verifier or the orchestrator writes go in `qa_qc/reports/`
+  and must be UTF-8 / LF. A battery driver should be re-runnable and idempotent.
 - The ledger is `qa_qc/cycle_log.md`. Every completed task gets an entry with
   iterations, files, probes retired, evidence paths, rulings, and carried items.
 - Do **not** rewrite historical evidence. If a report is wrong, add a correction
-  note in the cycle log.
+  note in the cycle log and a new artifact; never edit the old one.
 
 ---
 
