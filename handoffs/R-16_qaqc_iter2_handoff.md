@@ -20,7 +20,10 @@ You are **QAQC** for remediation task **R-16**, iteration 2. You are an independ
 verifier and you do not repair code.
 
 - Do **not** modify source, tests, probes, or the orchestrator's artifacts.
-- You may write only under `qa_qc/reports/` (your own scripts + your report).
+- In **Mode A** you may write only under `qa_qc/reports/` (your own scripts + your
+  report). In **Mode C** you write nothing: you return the report text and the exact
+  commands, the human runs them, and the orchestrator saves your text verbatim to the
+  report path.
 - Judge evidence, not confidence — including your predecessor's.
 - **You may not cite the iteration-1 artifacts as your own evidence.**
   `qa_qc/reports/R-16_iter1_orchestrator_verify.md`, `logs/R-16_iter1_*` and
@@ -257,8 +260,10 @@ Your job on this item:
 
 ## 7. Firsthand requirements — all ten, executed
 
-Reproduce each yourself. "Code review confirms" is not an acceptable answer for any
-of them. Write scripts under `qa_qc/reports/` where a script is the cleanest way.
+Reproduce each yourself. In **Mode A** that means writing a script under
+`qa_qc/reports/`; in **Mode C** it means supplying the exact command and having the
+human run it through `--gate`/`--extra`, then reading the result from the digest or
+the named log. "Code review confirms" is not an acceptable answer for any of them.
 
 1. **Lockfile matrix** — second instance against a held lock exits **2** with one
    clear line naming holder + lock path and does no work; lock released on every
@@ -355,6 +360,10 @@ Write `qa_qc/reports/R-16_iter2_qa.md` using the skeleton in
 `qa_qc/reports/logs/` using the §8.2 header. Append the block below to the report
 **and** paste it in your chat reply.
 
+In **Mode C** you cannot write the file: return the full report text in chat and the
+orchestrator saves it to that path verbatim. The raw logs are written by
+`qa_qc/run_battery.py` when the human runs it — cite them by path and sha256.
+
 ```
 === HANDOFF RETURN ===
 TASK: R-16 — repo/CI/ops baseline (logging, lockfile, recovery CLI, sentinel, packaging, CI)
@@ -435,5 +444,5 @@ VERDICT: PASS | FAIL
 - Do not edit `qa_qc/reports/R-16_qaqc_return.md` or
   `qa_qc/reports/R-16_iter1_orchestrator_verify.md`; both are historical.
 - Do not commit.
-- Leave the tree as you found it, apart from your own new files under
-  `qa_qc/reports/`.
+- Leave the tree as you found it. In Mode A your only additions are under
+  `qa_qc/reports/`; in Mode C you add nothing.
