@@ -7,8 +7,10 @@ then a **promoted** run (real config) only after the smoke run is clean.
 ## 0. Prerequisites
 
 - The local model server is up and OpenAI-compatible at the `local_llm.base_url`
-  in the config (the shipped default is Ollama at `http://localhost:11434/v1`).
-- The configured model is pulled (`gemma3:12b` unless you change it).
+  in the config (the current endpoint is the llama.cpp router at
+  `http://192.168.1.138:9931/v1`).
+- The configured model is available (`unsloth/gemma-4-31B-it-GGUF:Q4_K_XL` unless
+  you change it; the router also offers `unsloth/Inkling-2-Mini-GGUF:Q4_K_XL`).
 - `datasets` is installed (`python -m pip install "datasets>=2.19.0"`).
 - Enough disk: the preflight requires 2 GB free by default.
 

@@ -123,9 +123,12 @@ def main() -> int:
             reply = http_json(f"{base_url}/chat/completions", {
                 "model": model,
                 "messages": [{"role": "user", "content": "Reply with the single word: ok"}],
-                "max_tokens": 8,
+                # Reasoning models spend tokens before the visible answer; a
+                # tiny cap (e.g. 8) leaves content empty. 128 is enough for a
+                # short think plus the answer, at ~11 tok/s on a 31B Q4.
+                "max_tokens": 128,
                 "temperature": 0,
-            }, timeout=60.0)
+            }, timeout=180.0)
             text = (reply.get("choices", [{}])[0].get("message", {}).get("content") or "")
             text = text.strip()
             record("chat", bool(text), f"completion returned {text[:40]!r}")

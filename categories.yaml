@@ -30,8 +30,8 @@ harvester:
   # records LICENSE_BLOCKED. Defaults in code when absent: allow.
   license_missing_policy: "allow"
   local_llm:
-    model: "gemma3:12b"
-    base_url: "http://localhost:11434/v1"
+    model: "unsloth/gemma-4-31B-it-GGUF:Q4_K_XL"
+    base_url: "http://192.168.1.138:9931/v1"
     api_key: "local-no-key"
 
 categories:
