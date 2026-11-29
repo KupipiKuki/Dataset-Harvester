@@ -228,39 +228,35 @@ Default license allowlist (owner-mandated, NC/ND excluded):
 - **P1** (R-5, R-7, R-8, R-9, R-6 + MICRO-1): closed. H-1b/H-2/H-3/H-4/H-5/M-6 dead at the invariant level; revision stage demonstrated end-to-end.
 - **P2** (R-10, R-11, R-12, R-13, R-14, R-15): closed. Probe tally 0/13, coverage 99% (at R-14), dead config eliminated, 3.26× parallel speedup with byte-identical-modulo-order outputs.
 
-### 5.2 P3 — R-16: implemented, QAQC iteration 2 PASS, auditor pending
+### 5.2 P3 — R-16: DONE (audited, committed `12e46db`)
 
 Task row: *"Repo baseline: `git init`, `.gitignore`, `pyproject.toml` with tested dependency ranges, GitHub Actions CI (pytest + pyflakes, py 3.11/3.13), `logging` migration, `ensure_ascii=False`, run lockfile, quarantine rotation | L-1…L-5, L-8, Opt-9/10 | 1.5 dd | CI green on push; no `print()` in library code; concurrent-run second instance exits with clear message."*
 
-**Gate status:** QAQC iteration 1 returned PASS but was **not accepted** — no
-evidence file, three required checks `ASSERTED (not executed)`, eight firsthand
-items answered by code reading, a `REQUIRE-CHANGE` disposition alongside a PASS,
-and one false statement about the shipped `--timeout` help text. Iteration 1
-re-run: `qa_qc/reports/R-16_iter1_orchestrator_verify.md`.
+**Gate status: DONE.** QAQC iteration 1 returned PASS but was rejected as an
+incomplete gate; iteration 2 returned PASS and was booked. Auditor iteration 2
+returned **APPROVE with zero required changes**, closing P3 and discharging the
+remediation mandate. R-16 is committed at **`12e46db`** with its full evidence trail.
 
-**QAQC iteration 2 returned PASS and is bookable.**
-`qa_qc/reports/R-16_iter2_qa.md`, governing run `20261129T1649Z`. The orchestrator
-recomputed 22/22 manifest hashes (all match), checked every quoted line, and re-ran
-the battery independently: pytest 609/1, pyflakes 0, probes 0/13, coverage 99%,
-tree audit PASS, speed 0/3 fail on both trees. Verification:
-`qa_qc/reports/R-16_iter2_orchestrator_verify.md`.
+| Artifact | Path |
+|---|---|
+| QAQC report (iteration 2) | `qa_qc/reports/R-16_iter2_qa.md` |
+| Orchestrator verification | `qa_qc/reports/R-16_iter2_orchestrator_verify.md` (22/22 hashes; independent re-run) |
+| Auditor report | `qa_qc/reports/R-16_iter2_audit.md` (APPROVE, 0 required changes) |
+| Raw evidence | `qa_qc/reports/logs/` + the three manifests |
 
-**Two flags for the auditor (neither is a FAIL):**
+Final gate: **609 passed, 1 skipped**; **99%** coverage (1666 stmts / 22 missed);
+probes **0/13** (default exit 1, sentinel exit 0); tree audit PASS.
 
-1. **Falsification method.** The QAQC copied the R-16 conftest into the base
-   worktree, so all 30 base errors share one setup cause
-   (`SCHEMA_CACHE_READS_ENABLED` absent). A stricter run (test file only) gives
-   **27 failed / 3 passed**; the 3 are regression guards. The check passes (≥6), but
-   "30 granular failures" overstates distinct falsification.
-2. **Speed wording.** The slow mode did not reproduce on either tree in either run,
-   but "environmental" is stronger than the evidence. Recorded as **not reproduced;
-   tree-specificity neither confirmed nor refuted**. Not a FAIL under the handoff's
-   rule; the test, the 3.0 threshold and `_SIM_LLM_MS` remain untouchable.
+**Two flags, both adjudicated:** (1) falsification method — **CLOSED**; the
+orchestrator's strict run gives 27 failed / 3 passed at `c652532`, and the three
+passing tests are legitimate regression guards. (2) speed wording — **CARRY A-1**;
+the slow mode did not reproduce, tree-specificity is neither confirmed nor refuted,
+and `_SIM_LLM_MS`, the 3.0 threshold and the worker count remain untouchable.
 
-**Durable rulings recorded in the cycle log:** D1 module split DEFERRED; D2 L-7
-`server_close()` explicit DROP (no fix); D4 sentinel unit pin not required for R-16
-(CI + battery execute it); D5 `datasets` documentary record accepted; D6 `--timeout`
-help truthful; D7 DB-order pin landed.
+**Durable rulings:** D1 module split DEFERRED; D2 `server_close()` explicit DROP;
+D4 sentinel unit pin not required (CI + battery execute it); D5 `datasets` documentary
+record accepted; D6 `--timeout` help truthful; D7 DB-order pin landed. Six
+non-blocking auditor observations are recorded in `AUDIT_REPORT.md` §8.7.
 
 Evidence present in the working tree (test names from `tests/test_remediation_r16.py`):
 
@@ -284,9 +280,12 @@ Evidence present in the working tree (test names from `tests/test_remediation_r1
 
 Packaging/CI: `pyproject.toml` and `.github/workflows/ci.yml` present and locally parse; CI has not run (no remote).
 
-### 5.3 A-1 — pending, orchestrator-owned
+### 5.3 A-1 — DONE 2026-11-29
 
-Append the closure addendum to `AUDIT_REPORT.md`. The full required content list is in `REMEDIATION_PLAN.md` §3 A-1 (band-closure verdicts, ratified semantics, deferred MinHash near-dup, legacy split reshuffle, probe sentinel status, every per-task ratification from R-10 through R-16). Do this **after** R-16 is committed so the addendum can record the final gate.
+The closure addendum is `AUDIT_REPORT.md` **§8**. It records band closures, ratified
+semantics, the probe sentinel status, every per-task ratification from R-10 through
+R-16, the nine residual-risk classes, the open owner decisions, and the closure
+evidence. `REMEDIATION_PLAN.md` §3 A-1's content list is satisfied.
 
 ### 5.4 Open disposition items found during this handoff audit
 
@@ -302,9 +301,12 @@ These are R-16-brief items that do **not** appear to have landed, or whose statu
 
 ---
 
-## 6. Next steps (ordered)
+## 6. Cycle status — COMPLETE (2026-11-29)
 
-### Step 1 — QAQC gate for R-16 (iteration 2)
+The ordered steps below were executed; each is marked done. The only remaining
+items are the owner-driven post-cycle decisions in Step 5.
+
+### Step 1 — QAQC gate for R-16 (iteration 2) — ✅ DONE
 
 Issue `handoffs/R-16_qaqc_iter2_handoff.md`. Because model limits force the same
 model to act as coder and QAQC, this runs under the recorded **independence
@@ -332,11 +334,11 @@ incomplete gate; the reasons are in the iteration-2 handoff §4 and
 >
 > Rule on the seven open disposition items in `PROJECT_STATE_HANDOFF.md` §5.4, quoting the shipped text where a rationale depends on it. Flag, don't fail, on judgment calls.
 
-### Step 2 — Auditor gate for R-16 + **final band-closure / mandate-discharge ruling**
+### Step 2 — Auditor gate for R-16 + **final band-closure / mandate-discharge ruling** — ✅ DONE
 
-**Blocked until QAQC returns `VERDICT: PASS`.** Then issue
-`handoffs/R-16_auditor_handoff.md` with the QAQC report, the full diff, and these
-rulings requested:
+QAQC returned `VERDICT: PASS`; the auditor was issued `handoffs/R-16_auditor_handoff.md`
+and returned **APPROVE with zero required changes**, closing P3 and discharging the
+mandate. The rulings requested were:
 
 1. Lockfile semantics and exit code 2; `--unlock` force-clear posture.
 2. Logging migration fidelity (console surface preserved; no `print()`; newline sanitization).
@@ -348,9 +350,9 @@ rulings requested:
 8. Module split: accept a plan, require a split, or accept the monolith with a recorded rationale (5,810 lines).
 9. **Mandate discharge**: with R-16 landed, state whether the original audit's remediation mandate is discharged, and enumerate the named/routed residual-risk classes for A-1.
 
-### Step 3 — Bookkeeping
+### Step 3 — Bookkeeping — ✅ DONE (`12e46db`)
 
-Per the standing protocol:
+The standing protocol was executed:
 
 - Commit R-16 alone: `R-16: repo/CI/ops baseline — logging, lockfile, recovery CLI, sentinel, packaging, CI (L-1..L-5, L-8, Opt-9/10) [audited, N iterations]`.
   The commit must include the R-16 evidence: `qa_qc/reports/R-16_*` and
@@ -359,9 +361,9 @@ Per the standing protocol:
 - Mark the §6 row `✅ DONE <date>` in `AUDIT_REPORT.md`, recording any deviations (e.g. module split deferred, L-7 dropped).
 - If the gate forces changes to R-14/R-15/R-6/R-9 test files, ensure the diff is still confined to the sanctioned lines and re-run the full battery.
 
-### Step 4 — A-1 closure addendum
+### Step 4 — A-1 closure addendum — ✅ DONE (`AUDIT_REPORT.md` §8)
 
-Orchestrator-owned, no subagent needed (but may be reviewed). Append to `AUDIT_REPORT.md` per `REMEDIATION_PLAN.md` §3 A-1. Include at minimum:
+Orchestrator-owned, no subagent needed (but may be reviewed). Appended to `AUDIT_REPORT.md` per `REMEDIATION_PLAN.md` §3 A-1. It includes:
 
 - Band-closure verdicts for P0/P1/P2/P3.
 - Ratified semantics: `records_saved` = present-in-corpus; `train_rows`/`eval_rows` = new-this-run; `duplicates_skipped` = latest-recording; `rows_scanned`/`truncated` describe the last scan.
@@ -390,8 +392,8 @@ See §8. The main candidates: run a first live harvest, decide the record budget
 | 9 | Live-harvest behavior of the full pipeline (network, real hub, real Gemma) not exercised in this cycle | integration | **owner action**; recommend a small scoped live run |
 | 10 | CI has never executed (no remote) | ops | workflow is locally validated; first push is the real test |
 | 11 | `datasets` compatibility evidence is documentary, not test-pinned | ops | pyproject records live install on 3.14.6 |
-| 12 | Coverage figure stale after R-16 | quality | re-measure in the R-16 gate |
-| 13 | **R-14 speed leg: the ~2.0 s slow mode did not reproduce in QAQC iteration 2 or the orchestrator re-run.** Both trees were tight and overlapping: QAQC R-16 3.16/3.16/3.19 vs base 3.15/3.22/3.22; orchestrator R-16 3.24/3.14/3.17 vs base 3.14/3.15/3.17; 0/3 fail each. Earlier R-16-only samples (2.28/2.37x, parallel 8.05–8.40 s) remain unexplained | correctness / perf | **unresolved, not disproven.** Three warm-session samples per tree cannot exclude an intermittent mode. Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS`. The auditor should not treat "environmental" as a clearance |
+| 12 | Coverage figure | quality | **measured at R-16: 99% (1666 stmts / 22 missed)** |
+| 13 | **R-14 speed leg: the ~2.0 s slow mode did not reproduce in QAQC iteration 2, the orchestrator re-run, or the auditor run.** Both trees were tight and overlapping; 0/3 fail each. Earlier R-16-only samples (2.28/2.37x, parallel 8.05–8.40 s) remain unexplained | correctness / perf | **carried to A-1** (auditor ruling). Not disproven; three warm-session samples per tree cannot exclude an intermittent mode. Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS` |
 | 14 | Seven pre-existing tracked files have CRLF in the working tree while their blobs are LF (git reports them clean; `core.autocrlf` is overridden to false locally). They are not R-16 changes | hygiene | recorded as INFO by `qa_qc/tree_audit.py`; a future repo-wide `--renormalize` is optional, not part of R-16 |
 
 ---

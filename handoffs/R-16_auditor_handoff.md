@@ -161,7 +161,7 @@ future task.
 
 ## 6. Return contract
 
-Write `qa_qc/reports/R-16_iter1_audit.md` using the skeleton in
+Write `qa_qc/reports/R-16_iter2_audit.md` using the skeleton in
 `handoffs/README.md` §7.6, append this block to it, and paste the same block in
 your chat reply:
 

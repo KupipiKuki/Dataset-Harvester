@@ -493,8 +493,8 @@ Rules:
 
 | Task | State | Next handoff |
 |---|---|---|
-| **R-16** | implemented in the working tree; **QAQC iteration 2 PASS booked**; auditor pending | `handoffs/R-16_auditor_handoff.md` |
-| R-16 commit | blocked on auditor APPROVE | orchestrator, after APPROVE |
-| A-1 | not started | orchestrator-owned after R-16 commit |
+| **R-16** | ✅ committed `12e46db`; QAQC 2 iterations PASS; auditor APPROVE (0 required changes) | none — closed |
+| **A-1** | ✅ closure addendum appended (`AUDIT_REPORT.md` §8) | none — closed |
+| Post-cycle | owner decisions: live harvest, record budget, module split, external auditor package | `PROJECT_STATE_HANDOFF.md` §8 |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.

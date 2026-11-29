@@ -211,7 +211,7 @@ Priority: **P0** = before any real harvest run · **P1** = before trusting the c
 | R-13 | **P2** | ✅ DONE 2026-11-27 — Schema-map cache keyed by column fingerprint (skip LLM when unchanged) (shipped: `schema_map_cache` table keyed (category, dataset_id, fingerprint), schema v5, rehydration re-passes `parse_schema_map`, accepted+rejected cached, hits/misses manifest scalars; auditor doc-fixes landed pre-commit) | Opt-1, cost | 0.5 dd | Second run with identical columns makes 0 LLM calls (counter in manifest) |
 | R-14 | **P2** | ✅ DONE 2026-11-28 — Parallel discovery/schema-mapping with `ThreadPoolExecutor` (configurable workers, per-call timeout) (shipped: coordinator/worker phase split honoring R-13/R-11 thread bindings; `--workers`/`--timeout` CLI via hermetic run()-owned seam; 3.26× sim-verified, outputs byte-identical incl. physical rowid order; timeout semantics disclosed per-socket-op) | Opt-5 | 1 dd | Full 7-category run wall-clock reduced ≥ 3× against serial baseline with identical outputs (byte-diff modulo ordering) |
 | R-15 | **P2** | ✅ DONE 2026-11-28 — Test suite expansion: all untested paths in §4; make `HAS_FRESHNESS_AUDITOR` injectable (monkeypatch, not environment-dependent); mock API mirrors hub 1.x `DatasetInfo` contract incl. `datetime` `last_modified`; regression tests from probes P1–P8 (shipped: conftest L-6 pin on dedicated MonkeyPatch (undo-robust), 94-test r15 suite + hub-1.33 enforcing doubles + both-namespace sort keys, carried-pin inventory from six audits landed, probes P1–P8 mapping table) | L-6, L-7, coverage | 2 dd | ≥ 25 tests; coverage ≥ 85% of harvester module; suite green with and without `dataset_freshness_auditor` importable — **actual: 99% (1426 stmts/12 missed), 557+1/558 two-world green** |
-| R-16 | **P3** | Repo baseline: `git init`, `.gitignore`, `pyproject.toml` with tested dependency ranges, GitHub Actions CI (pytest + pyflakes, py 3.11/3.13), `logging` migration, `ensure_ascii=False`, run lockfile, quarantine rotation | L-1…L-5, L-8, Opt-9/10 | 1.5 dd | CI green on push; no `print()` in library code; concurrent-run second instance exits with clear message |
+| R-16 | **P3** | ✅ DONE 2026-11-29 (`12e46db`) — Repo baseline: `git init`, `.gitignore`, `pyproject.toml` with tested dependency ranges, GitHub Actions CI (pytest + pyflakes, py 3.11/3.13), `logging` migration, `ensure_ascii=False`, run lockfile, quarantine rotation (shipped: logging migration with zero `print()`; `O_CREAT\|O_EXCL` run lockfile, exit 2 + `--unlock` + 7-day stale; recovery CLI `--recover`/`--clear-schema-cache`/`--no-schema-cache`/`--list-deadletters`; `ensure_ascii=False` + newline-exact readers; `.tmp` sweep; purge-flag gating; codemod parity; pyproject tested ranges; CI lint/matrix/both-worlds/sentinel/coverage/speed; probe `--expect-fixed` sentinel with the 13 assertions untouched) | L-1…L-5, L-8, Opt-9/10 | 1.5 dd | CI green on push (static + local-equivalent; no remote exists); no `print()` in library code; concurrent second instance exits 2 with a clear message — **QAQC 2 iterations → PASS; auditor APPROVE, 0 required changes; 609 passed / 99% coverage / probes 0/13** |
 
 **Suggested sequencing:** R-1 → R-3 → R-4 (one PR, all in the normalize/state layer) → R-2 (output layout change, needs its own PR + migration note for existing `harvested_datasets/` trees) → R-5/R-9 → R-7/R-8 → R-6 (feature work) → remainder. Total ≈ **19.5 dev-days**; the P0 block alone is **4.5 dd** and is the minimum before the next live harvest, since every run today can silently inject rejected, duplicated, stale, or leaky data.
 
@@ -252,3 +252,166 @@ Implication: the code's sort fallback (L316–326) is load-bearing across the ve
 - `datasets` package (required for live runs, listed in `requirements.txt`) is **not installed** in the audit environment; all live-path findings are from static analysis + probes with injected loaders.
 - `dataset_freshness_auditor` (the optional hook) is not installed; the `"append"` deprecated-symbol concern (H-3) could not be verified against its real semantics and is flagged as a risk.
 - Python 3.14.6 is newer than typical `datasets` support windows; verify `datasets>=2.19.0` compatibility before production runs (part of R-16's tested-range work).
+
+---
+
+## 8. Audit closure addendum (A-1) — 2026-11-29
+
+Required by `REMEDIATION_PLAN.md` §3 A-1. R-16 is committed at `12e46db`; QAQC
+iteration 2 returned PASS; the auditor returned APPROVE with **zero required
+changes**. This section is the closure record; the cycle ledger
+(`qa_qc/cycle_log.md`) holds the per-task detail.
+
+### 8.1 Band closures
+
+| Band | Verdict | Basis |
+|---|---|---|
+| **P0** (R-1, R-3, R-4, R-2) | **closed** | C-1 probe family dead (P1a–P1c, P4); C-2 stale-row class dead (P7); C-3 zero-yield class dead (P6); C-4 cross-split class dead (P8) |
+| **P1** (R-5, R-7, R-8, R-9, R-6 + MICRO-1) | **closed** | H-1b/H-2/H-3/H-4/H-5/M-6 dead at the invariant level; revision stage demonstrated end-to-end (quarantine → revised → reintegrated) |
+| **P2** (R-10, R-12, R-13, R-11, R-15, R-14) | **closed** | probes **0/13**; coverage 99% (at R-15; 99% at R-16); dead config eliminated; **3.26×** parallel speedup with outputs identical modulo run-stamps and physical rowid order |
+| **P3** (R-16) + A-1 | **closed** | R-16 `12e46db`; CI description static + local-equivalent (no remote); no `print()`; lockfile exit 2; probe sentinel wired to CI; this addendum |
+
+**Remediation mandate:** discharged (auditor ruling 10). Formal completion was
+conditional on the R-16 commit and this addendum; both now exist.
+
+### 8.2 Ratified semantics (binding)
+
+- `records_saved` = **present in the corpus** after the operation, not new-this-run.
+- `train_rows` / `eval_rows` = **new this run** (post-dedup materialization).
+- `duplicates_skipped` = latest-recording count; `cross_category_duplicates` is its
+  cross-category counterpart; `datasets_dup_only` = only-duplicate datasets.
+- `rows_scanned` / `truncated` describe the **last harvest scan** and persist across
+  re-records; `truncated` is a `schema_json` signal, **not** a 12th status.
+- Taxonomy frozen at **11 statuses**; `TRUNCATED` remains a signal.
+- Split ownership is by `sha256(full_code)`; content hashes are of the **text**, so
+  hashes are stable across newline forms but a header change is a different record.
+- License default is the owner-mandated narrow allowlist with **NC/ND excluded**;
+  `license_missing_policy` defaults to `allow` with one startup warning, `block` gates.
+- Probe default mode exits 1 once any defect is fixed — that is the **expected**
+  post-fix state; CI gates on `--expect-fixed` only.
+
+### 8.3 Probe sentinel status
+
+All 13 probe assertions are unchanged (the R-16 diff touches only the docstring, the
+argv refactor, and the sentinel exit block). Final tally: **0/13 confirmed** in both
+worlds; default exit 1; `--expect-fixed` exit 0. CI runs the sentinel in every matrix
+cell. The P1–P8 → test-ID map is complete (R-15 record).
+
+### 8.4 Per-task ratifications
+
+**R-10 (slicer).** Header excludes decorators (header = contract side; `full_code`
+keeps them). Decorator-inclusive slice start, exotic `@(` scan-up, `AsyncFunctionDef`
+parity, def-anchored header, decorator-counting window. Row model is
+`re.split(r"\r\n|\r|\n", source)` = the C tokenizer behind `ast.parse`; the `"\n"`-only
+split in `_apply_token_edits` is correct there and must not be "fixed" to match.
+Widened C-4 near-dup sub-class: decorated and undecorated variants of one function
+have distinct content hashes and can split train/eval (demonstrated with `@cache`);
+MinHash near-dup remains audit-optional and deferred. Repaired class: non-newline
+separators inside strings previously truncated `full_code` silently.
+
+**R-11 (config wiring).** `max_chars = clamp(seq_len×4, 200, 8000)`;
+`DEFAULT_SEQ_LEN=300`; keyless-only 1200 parity. Shipped `seq_len: 256` → **1024 is a
+deliberate corpus-shape tightening**, disclosed and pinned. Two verifier namespaces:
+config spellings vs internal registry names; internals loud-rejected. `passthrough`
+governs harvest **and** `--revise`. 4-level unknown-key hard rejection is an
+intentional M-2 recurrence guard and a compatibility break. License `DEFAULT-BOTH`;
+`DEPRECATED_SYMBOLS` compared by identity; 1536 secondary threshold disclosed and
+pinned; grep-acceptance is a permanent bidirectional test. `r11:204-207` test-prose
+overbreadth is a first-touch doc item, not an open defect.
+
+**R-12 (discovery).** A discovery failure must **not** touch the state DB: run-level
+surfaces only (manifest `discovery_errors`, `categories_failed`, rc 1, console
+warning); no attempt consumption (a Hub outage must not burn budgets toward
+`ERROR_EXHAUSTED`); heal skip is benign (idempotent). The one-row truncation probe is
+kept over the brief's literal condition (probe-over-literal ratified; literal
+false-positives when a stream ends exactly at the cap). Truncation ×
+`HARVESTED_EMPTY` is correct as-is; raising `max_samples` does not retroactively
+re-harvest. Discovery-outage taxonomy: no state row / no attempts vs the
+`LOAD_ERROR` dead-letter path. M-4 transport-cost note recorded.
+
+**R-13 (schema cache).** Table keyed `(category, dataset_id, fingerprint)`; category
+in the key is a strictly-safer deviation (a verdict is category-relative).
+**Named gap:** `modality` and `prompt_revision` are not in the key; a same-column
+modality/prompt change can reuse a verdict (accepted staleness, pinned). Verdict
+persistence across runs is H-6 persistence **accepted**; damage is bounded because
+rehydration re-passes `parse_schema_map` against the live preview, so an injected map
+can never name a non-column. No TTL by ruling. Rejected verdicts are cached; a
+version change re-enables but does not re-judge; recovery is the cache-row delete.
+`sha`-independence strengthens reproducibility. No eviction; `reason` length is a
+residual. 4→5 re-backfill phantom-row class recorded. Truthful acceptance split:
+identical-catalog 0 calls = **skip**-driven; version-bump-identical-columns = **cache**-driven.
+
+**R-14 (parallelism).** Coordinator/worker phased `harvest_category`; workers are pure
+module-level functions (HTTP + `parse_schema_map` only, never the DB). The two-round
+preview → cache → LLM shape is forced by the main-thread DB. `RUN_PARALLEL_SETTINGS`
+is a run()-sole-writer seam; `workers=1` is the inline default with zero pools.
+Timeout is a **per-socket-operation** bound (documented known risk: no wall-clock
+deadline, no future abandonment; no-deadlock via the zero-locks audit). The determinism
+pin uses `SELECT rowid, *` with **no sorting** (physical order). Shared `HfApi` across
+up to three discovery threads is disclosed (residual, A-1). The R-14 lockfile deferral
+was intra-process scoping; R-16 closes it at the process level. M3d registry-bypass
+residual accepted with a static AST pin. The `hasattr` guard was a one-shot pre-fix
+shim and was deleted after R-14. Latent bug fixed: preview-try `_record` re-CLASSIFY.
+
+**R-15 (tests).** L-6 closed via a dedicated `MonkeyPatch` pin (undo-robust, structural,
+not probe-shaped). L-7's mock half closed; the `server_close()` half is an **explicit
+DROP** at R-16 (D2): `shutdown()` stops the serve loop, the thread is a daemon, the
+socket is released at process exit, and the suite is green in both worlds. The
+crash-retry `records_saved` edge (note-3) was folded into the R-16 fix. Coverage:
+99% (1426/12 at R-15; 1666/22 at R-16). Two-world battery is required; the stub-package
+philosophy is adequate, with the real `dataset_freshness_auditor` package still absent.
+RC2 reclassification record retained.
+
+**R-16 (ops baseline).** Lockfile semantics (atomic create, exit 2, finally-release,
+7-day age stale, `--unlock`, shared with `--revise` and mutating recovery); logging
+migration (one stdout handler, bounded newline-sanitized exception text); atomic
+`ensure_ascii=False` + newline-exact readers (zero live `.splitlines()`); recovery CLI
+(lock-guarded, idempotent, scoped, staging-preserving); purge-flag gating on pre-purge
+staging and clearance on positive reintegration while scan scalars persist; codemod
+parity guard; packaging ranges; CI matrix/both-worlds/sentinel/coverage/speed.
+Dispositions: **D1** module split **DEFERRED**; **D2** `server_close()` explicit
+**DROP**; **D3** probe diff additive, 13 checks untouched; **D4** no sentinel unit pin
+required for R-16 (CI + battery execute it; future pin optional); **D5** `datasets`
+record documentary and accepted; **D6** `--timeout` help truthful; **D7** physical
+rowid-order DB pin landed. **Speed leg:** the ~2.0 s slow mode did not reproduce in
+QAQC, orchestrator, or auditor runs; tree-specificity is neither confirmed nor
+refuted — **carried to A-1**, parameters untouchable.
+
+### 8.5 Residual-risk classes carried to A-1 (9)
+
+1. **MinHash near-dup** — C-4 remainder, including decorated-variant split-flip.
+2. **External auditor contracts** — `dataset_freshness_auditor` real package absent;
+   stub + canary only.
+3. **Concurrency scope** — `<state_db>.lock` assumes a 1:1 `output_dir` ↔ `state_db`
+   layout; shared `HfApi` thread-safety is an assumption.
+4. **Python-version behavior** — 3.11/3.13 remote CI untested; local verification on
+   3.14.6 only.
+5. **Legacy corpus migration** — `ensure_ascii=False` non-ASCII byte-diff on
+   re-materialization; lazy pre-R-8 license backfill; claimless legacy split reshuffle.
+6. **Module size** — 5,810-line monolith; split deferred.
+7. **Live-harvest evidence** — doubles-only suite; live Hub/LLM throughput and
+   streaming re-measure pending.
+8. **CI-never-run** — no remote; owner push activation pending.
+9. **Speed-leg intermittent slow mode** — not reproduced in iteration 2; cause and
+   tree-specificity unresolved.
+
+### 8.6 Owner decisions still open
+
+Record budget (`seq_len` 256 → 1024; restore 1200 with `seq_len: 300`); module split
+(deferred); first scoped live harvest; install the real `dataset_freshness_auditor`
+package for the green-with-auditor CI leg; near-duplicate policy; license-posture
+re-check if the deployment's compliance posture changes; add a git remote and activate
+CI.
+
+### 8.7 Closure evidence
+
+- Commit chain: `0a9b8c6` … `c652532` (R-14) → workflow commits → **`12e46db` (R-16)**.
+- R-16: `qa_qc/reports/R-16_iter2_qa.md` (PASS), `R-16_iter2_orchestrator_verify.md`,
+  `R-16_iter2_audit.md` (APPROVE, 0 required changes), with hashed logs/manifests under
+  `qa_qc/reports/logs/`.
+- Final gate: **609 passed, 1 skipped**; **99%** coverage (1666 stmts / 22 missed);
+  probes **0/13** (default exit 1, sentinel exit 0); tree audit PASS.
+- Auditor observations (non-blocking, 6): CI matrix runs the speed test single-shot in
+  addition to the best-of-3 job; `--list-deadletters` is not category-filtered;
+  seam/license warning precedes lock acquisition; sanitizer does not strip ANSI;
+  README CI-matrix wording lags `ci.yml`; and a handoff typo, now corrected.
