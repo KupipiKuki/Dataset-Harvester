@@ -1,7 +1,7 @@
 # QAQC Handoff — R-16 (iteration 2)
 
-> **Execution mode:** Mode A required (repo access + shell). Mode B cannot satisfy
-> this iteration — see §9.
+> **Execution mode:** **Mode C** (chat-only verifier + human executor) or Mode A if
+> you have repo access. Mode B (nothing executes) cannot satisfy this iteration.
 > **Issued:** 2026-11-29
 > **Repo:** `O:\Data\Programming\Github\Dataset Harvester`
 > **Base commit (R-16 base):** `c652532`
@@ -20,10 +20,11 @@ verifier and you do not repair code.
 - Do **not** modify source, tests, probes, or the orchestrator's artifacts.
 - You may write only under `qa_qc/reports/` (your own scripts + your report).
 - Judge evidence, not confidence — including your predecessor's.
-- **You may not cite the orchestrator's logs as your own evidence.** Reproduce
-  everything yourself. Its report is in the tree so you can see what was already
-  measured and where it disagrees with iteration 1; it is not a substitute for
-  your own run.
+- **You may not cite the iteration-1 artifacts as your own evidence.**
+  `qa_qc/reports/R-16_iter1_orchestrator_verify.md`, `logs/R-16_iter1_*` and
+  `R-16_qaqc_return.md` are in the tree so you can see what was already measured and
+  where iteration 1 went wrong. Your evidence is your own run (§5) — a fresh
+  `run_battery.py` invocation, which writes `R-16_iter2_<stamp>_*` logs.
 
 ---
 
@@ -102,14 +103,20 @@ iteration 1 did not establish it.
 
 ## 5. Mandatory battery (execute, do not read)
 
-A re-runnable driver already exists. You may use it, but you must inspect what it
-does and you must produce your own logs — do not copy the orchestrator's.
+**If you are in Mode C** (no repo access): the human runs one command and pastes
+the digest. That is your battery.
 
 ```powershell
-python qa_qc/reports/R-16_iter1_orchestrator_battery.py   # writes logs/ + manifest
+python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532 --speed 3
 ```
 
-Or run the commands yourself, capturing output and exit codes:
+It runs every gate below, writes hashed logs + a manifest under
+`qa_qc/reports/logs/`, and prints a bounded digest (one line per command: exit,
+gated flag, elapsed, key line). Ask for a named log if you need more than the
+digest. For a bespoke check, supply the script and have the human run it via
+`--extra "label=command"`.
+
+**If you are in Mode A**, run the same command yourself, or the individual steps:
 
 ```powershell
 python -m pytest tests -q
@@ -258,9 +265,14 @@ stated rationale is false is a FAIL.
 **PASS** only when every battery item, every firsthand item, and every disposition
 is executed, clean, and internally consistent.
 
-Mode B (chat-only) cannot produce a PASS for this iteration: the three unexecuted
-checks are the reason iteration 1 failed. If you cannot execute, return
-`VERDICT: FAIL` with `UNVERIFIED` listing what you could not do.
+**Mode C (chat-only + human executor) can produce a PASS**, because the checks do
+execute — by the human, through `qa_qc/run_battery.py`, with hashed output. In that
+case: quote the digest lines your verdict rests on, set `MODE: C` and
+`EXECUTED_BY: human`, and never describe a result you did not read.
+
+**Mode B (nothing executes) cannot produce a PASS** for this iteration: the three
+unexecuted checks are the reason iteration 1 failed. If nothing can be run at all,
+return `VERDICT: FAIL` with `UNVERIFIED` listing what was not done.
 
 ---
 
@@ -276,7 +288,8 @@ Write `qa_qc/reports/R-16_iter2_qa.md` using the skeleton in
 TASK: R-16 — repo/CI/ops baseline (logging, lockfile, recovery CLI, sentinel, packaging, CI)
 ROLE: QAQC
 ITERATION: 2
-MODE: A (repo access)
+MODE: A (repo access) | C (chat-only + human executor)
+EXECUTED_BY: model | human
 BASE_COMMIT: c652532
 HEAD_AT_RETURN: <git rev-parse --short HEAD>
 TREE_AT_RETURN: <n> modified, <n> untracked

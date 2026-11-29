@@ -39,6 +39,26 @@ If only two models are available: coder and QAQC must differ; the auditor gate c
 be performed by the orchestrator using the auditor template, and that substitution
 must be recorded in the cycle log.
 
+### 2.1 When the same model must do both (recorded exception)
+
+Model limits sometimes force one model to act as both coder and QAQC. That is
+allowed **only** with all four compensations, and the substitution must be written
+into `qa_qc/cycle_log.md`:
+
+1. **The machine runs the gate, not the model.** The battery is executed by the
+   human/orchestrator through `qa_qc/run_battery.py`; the model never reports a
+   result it did not read from that output.
+2. **Evidence is hashed.** Logs and the manifest are the record; a claim without a
+   log line is a claim, not evidence.
+3. **The orchestrator re-runs** and its run governs.
+4. **Adversarial work is assigned explicitly.** The model must attack its own
+   implementation with at least the negative cases named in the handoff, because
+   the usual cross-family scepticism is absent.
+
+Recorded as: `INDEPENDENCE SUBSTITUTION — coder and QAQC were the same model
+(<id>); compensations 1-4 applied.` An unrecorded substitution is a process
+defect, not a pass.
+
 ---
 
 ## 3. Handoff anatomy
@@ -74,7 +94,7 @@ do not edit history.
 
 ---
 
-## 4. Two execution modes
+## 4. Execution modes
 
 ### Mode A — executor has repo access + shell
 
@@ -84,7 +104,7 @@ path named in the handoff, and returns the report text plus the verdict line.
 The orchestrator then **re-runs the critical battery itself** before bookkeeping.
 Never accept "tests pass" without a local re-run.
 
-### Mode B — executor is chat-only (no repo access)
+### Mode B — executor is chat-only, nothing executes
 
 The handoff must be accompanied by the relevant material: the changed files, the
 task row, and (if needed) a bundle/archive. The model returns:
@@ -99,6 +119,36 @@ orchestrator's runs count as evidence.
 
 A chat-only coder must never be asked to "make the tests pass" without the test
 files and the current source; otherwise it will guess.
+
+**Mode B can never produce a PASS verdict**, because no gate actually ran.
+
+### Mode C — chat-only verifier, human executor
+
+The model reasons; the human runs. This is the right mode when the model has no
+repo access but a person does.
+
+Flow:
+
+1. The human runs the battery once:
+   `python qa_qc/run_battery.py --task R-<n> --iter <N> --base <sha> [--speed N] [--extra "label=command"]`
+2. The script writes the raw logs and the sha256 manifest, and prints a bounded
+   **digest** (one line per command: exit code, gated flag, elapsed, key line; plus
+   a failure excerpt and the log list).
+3. The human pastes the digest. The model may ask for a named log if it needs more.
+4. The model returns the handoff return block with `MODE: C` and
+   `EXECUTED_BY: human`. It may **not** claim to have run anything itself.
+5. For a bespoke check, the model supplies the script and the exact command; the
+   human runs it through `--extra`, and the result joins the same manifest.
+
+Rules:
+
+- **A PASS is allowed in Mode C** — the checks did execute, by the human, and the
+  output is hashed. It is not allowed in Mode B, where nothing ran.
+- The model's verdict must be derivable from the digest lines it quotes. If it
+  needs a number the digest does not carry, it asks for the log rather than
+  estimating.
+- The human is not a filter: paste the digest unedited, including failing lines.
+- The orchestrator still re-runs the battery before bookkeeping.
 
 ---
 
@@ -318,7 +368,7 @@ Four artifact classes, never mixed:
 | QAQC report | `qa_qc/reports/R-<n>_iter<N>_qa.md` | QAQC | its own battery + firsthand results |
 | Auditor report | `qa_qc/reports/R-<n>_iter<N>_audit.md` | auditor (or orchestrator, if chat-only) | judgment + rulings |
 | Orchestrator verification | `qa_qc/reports/R-<n>_iter<N>_orchestrator_verify.md` | orchestrator | its own re-run, reconciled against the returned report |
-| Raw command logs | `qa_qc/reports/logs/R-<n>_iter<N>_<nn>_<slug>.log` | whoever ran it | verbatim output + exit code |
+| Raw command logs | `qa_qc/reports/logs/R-<n>_iter<N>_<stamp>_<nn>_<slug>.log` | whoever ran it | verbatim output + exit code |
 
 A QAQC return never overwrites the orchestrator's artifact and vice versa. When
 they disagree, both stay on disk and the disagreement is written down.
@@ -339,10 +389,15 @@ then the untouched output:
 <verbatim stdout; a "--- stderr ---" section if stderr was non-empty>
 ```
 
-Naming: `R-<n>_iter<N>_<nn>_<slug>.log`, `nn` = execution order (`01`, `02`, …).
-A machine-readable index `R-<n>_iter<N>_manifest.json` records, per log, the
-command, exit code, elapsed time and **sha256**, plus the environment (UTC,
-Python version, platform, HEAD, base commit).
+Naming: `R-<n>_iter<N>_<stamp>_<nn>_<slug>.log`, `stamp` = `YYYYMMDDTHHMMZ`
+(UTC), `nn` = execution order (`01`, `02`, …). The stamp makes repeat runs
+additive instead of destructive — never overwrite a run. A machine-readable index
+`R-<n>_iter<N>_manifest_<stamp>.json` records, per log, the command, exit code,
+elapsed time and **sha256**, plus the environment (UTC, Python version, platform,
+HEAD, base commit, whether coverage ran).
+
+`qa_qc/run_battery.py` produces all of this in one invocation, including the
+digest used by Mode C. Prefer it over hand-assembled commands.
 
 Never paraphrase a command's output into the report and delete the log. The log
 is what a later auditor re-hashes.
