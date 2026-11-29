@@ -64,3 +64,18 @@ The remediation rules remain binding regardless of transport:
 - falsification via `git worktree`, never `git stash` on a dirty tree
 - EOL discipline (CR = 0, LF blobs)
 - evidence under `qa_qc/reports/`; ledger in `qa_qc/cycle_log.md`
+
+## Restored 2026-11-29 (post-closure live work)
+
+A **copy** of this rig was restored to `.opencode/` to run the post-closure live
+task `LIVE-1` (`LIVE_WORK_PLAN.md`). Only two assignments changed from the
+2026-11-28 record:
+
+- coder: `opencode-go/glm-5.3` → `opencode-go/glm-5.3-flash`
+- auditor: `opencode-go/deepseek-v4.1-flash` → `opencode-go/qwen3.8-flash`
+- QAQC unchanged: `opencode-go/minimax-m3.1-flash`
+- orchestrator: unchanged (session model)
+
+The archive below remains the verbatim 2026-11-28 record. The active copy also
+gained one preflight line: post-closure IDs not in `AUDIT_REPORT.md` §6 are read
+from `LIVE_WORK_PLAN.md`.
