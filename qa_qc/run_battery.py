@@ -102,7 +102,11 @@ def run_step(slug: str, argv: list[str], gated: bool, key_re: str, note: str,
              cwd: str | None = None) -> dict:
     run_cwd = cwd or ROOT
     started = time.perf_counter()
-    proc = subprocess.run(argv, cwd=run_cwd, capture_output=True)
+    # Child Python processes on Windows default to the locale codepage; force
+    # UTF-8 so the decode below is faithful and non-ASCII output is not turned
+    # into U+FFFD (which then cannot be printed to a cp1252 console).
+    child_env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    proc = subprocess.run(argv, cwd=run_cwd, capture_output=True, env=child_env)
     elapsed = time.perf_counter() - started
     body = normalize(proc.stdout.decode("utf-8", "replace"))
     err = normalize(proc.stderr.decode("utf-8", "replace"))

@@ -228,20 +228,39 @@ Default license allowlist (owner-mandated, NC/ND excluded):
 - **P1** (R-5, R-7, R-8, R-9, R-6 + MICRO-1): closed. H-1b/H-2/H-3/H-4/H-5/M-6 dead at the invariant level; revision stage demonstrated end-to-end.
 - **P2** (R-10, R-11, R-12, R-13, R-14, R-15): closed. Probe tally 0/13, coverage 99% (at R-14), dead config eliminated, 3.26× parallel speedup with byte-identical-modulo-order outputs.
 
-### 5.2 P3 — R-16: implemented, QAQC iteration 2 in flight
+### 5.2 P3 — R-16: implemented, QAQC iteration 2 PASS, auditor pending
 
 Task row: *"Repo baseline: `git init`, `.gitignore`, `pyproject.toml` with tested dependency ranges, GitHub Actions CI (pytest + pyflakes, py 3.11/3.13), `logging` migration, `ensure_ascii=False`, run lockfile, quarantine rotation | L-1…L-5, L-8, Opt-9/10 | 1.5 dd | CI green on push; no `print()` in library code; concurrent-run second instance exits with clear message."*
 
 **Gate status:** QAQC iteration 1 returned PASS but was **not accepted** — no
 evidence file, three required checks `ASSERTED (not executed)`, eight firsthand
 items answered by code reading, a `REQUIRE-CHANGE` disposition alongside a PASS,
-and one false statement about the shipped `--timeout` help text. Orchestrator
-re-run: `qa_qc/reports/R-16_iter1_orchestrator_verify.md`. Iteration 2:
-`handoffs/R-16_qaqc_iter2_handoff.md`.
+and one false statement about the shipped `--timeout` help text. Iteration 1
+re-run: `qa_qc/reports/R-16_iter1_orchestrator_verify.md`.
 
-**Open material finding (cause unidentified):** the R-14 speed leg is bimodal on
-the R-16 tree and unimodal at `c652532` — see §7 #13. If iteration 2 confirms it
-is R-16-specific, R-16 goes back to the coder.
+**QAQC iteration 2 returned PASS and is bookable.**
+`qa_qc/reports/R-16_iter2_qa.md`, governing run `20261129T1649Z`. The orchestrator
+recomputed 22/22 manifest hashes (all match), checked every quoted line, and re-ran
+the battery independently: pytest 609/1, pyflakes 0, probes 0/13, coverage 99%,
+tree audit PASS, speed 0/3 fail on both trees. Verification:
+`qa_qc/reports/R-16_iter2_orchestrator_verify.md`.
+
+**Two flags for the auditor (neither is a FAIL):**
+
+1. **Falsification method.** The QAQC copied the R-16 conftest into the base
+   worktree, so all 30 base errors share one setup cause
+   (`SCHEMA_CACHE_READS_ENABLED` absent). A stricter run (test file only) gives
+   **27 failed / 3 passed**; the 3 are regression guards. The check passes (≥6), but
+   "30 granular failures" overstates distinct falsification.
+2. **Speed wording.** The slow mode did not reproduce on either tree in either run,
+   but "environmental" is stronger than the evidence. Recorded as **not reproduced;
+   tree-specificity neither confirmed nor refuted**. Not a FAIL under the handoff's
+   rule; the test, the 3.0 threshold and `_SIM_LLM_MS` remain untouchable.
+
+**Durable rulings recorded in the cycle log:** D1 module split DEFERRED; D2 L-7
+`server_close()` explicit DROP (no fix); D4 sentinel unit pin not required for R-16
+(CI + battery execute it); D5 `datasets` documentary record accepted; D6 `--timeout`
+help truthful; D7 DB-order pin landed.
 
 Evidence present in the working tree (test names from `tests/test_remediation_r16.py`):
 
@@ -372,7 +391,7 @@ See §8. The main candidates: run a first live harvest, decide the record budget
 | 10 | CI has never executed (no remote) | ops | workflow is locally validated; first push is the real test |
 | 11 | `datasets` compatibility evidence is documentary, not test-pinned | ops | pyproject records live install on 3.14.6 |
 | 12 | Coverage figure stale after R-16 | quality | re-measure in the R-16 gate |
-| 13 | **R-14 speed leg shows two distinct failure modes on the R-16 tree.** *Slow mode*: parallel 8.05–8.40 s (2.28/2.37x), base 6.25–6.27 s. *Thin margin*: 2.99x at 6.41 s, a normal-mode sample. Base commit: 3.10/3.10/3.07, 0/3 fail. Serial leg stable on both (19.08–19.41 s), so not machine load | correctness / perf | **material, cause unidentified.** Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS`. QAQC iteration 2 must confirm or refute tree-specificity; if confirmed it returns to the coder |
+| 13 | **R-14 speed leg: the ~2.0 s slow mode did not reproduce in QAQC iteration 2 or the orchestrator re-run.** Both trees were tight and overlapping: QAQC R-16 3.16/3.16/3.19 vs base 3.15/3.22/3.22; orchestrator R-16 3.24/3.14/3.17 vs base 3.14/3.15/3.17; 0/3 fail each. Earlier R-16-only samples (2.28/2.37x, parallel 8.05–8.40 s) remain unexplained | correctness / perf | **unresolved, not disproven.** Three warm-session samples per tree cannot exclude an intermittent mode. Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS`. The auditor should not treat "environmental" as a clearance |
 | 14 | Seven pre-existing tracked files have CRLF in the working tree while their blobs are LF (git reports them clean; `core.autocrlf` is overridden to false locally). They are not R-16 changes | hygiene | recorded as INFO by `qa_qc/tree_audit.py`; a future repo-wide `--renormalize` is optional, not part of R-16 |
 
 ---

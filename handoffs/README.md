@@ -493,8 +493,8 @@ Rules:
 
 | Task | State | Next handoff |
 |---|---|---|
-| **R-16** | implemented in the working tree, **ungated**; QAQC iteration 1 rejected | `handoffs/R-16_qaqc_iter2_handoff.md` |
-| R-16 auditor | blocked on QAQC iteration 2 PASS | `handoffs/R-16_auditor_handoff.md` (issue only after PASS) |
+| **R-16** | implemented in the working tree; **QAQC iteration 2 PASS booked**; auditor pending | `handoffs/R-16_auditor_handoff.md` |
+| R-16 commit | blocked on auditor APPROVE | orchestrator, after APPROVE |
 | A-1 | not started | orchestrator-owned after R-16 commit |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.
