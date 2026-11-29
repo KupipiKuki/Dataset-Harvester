@@ -495,6 +495,7 @@ Rules:
 |---|---|---|
 | **R-16** | ✅ committed `12e46db`; QAQC 2 iterations PASS; auditor APPROVE (0 required changes) | none — closed |
 | **A-1** | ✅ closure addendum appended (`AUDIT_REPORT.md` §8) | none — closed |
+| **LIVE-1** | issued, **not started** — fence stripping before code verification | `handoffs/LIVE-1_coder_handoff.md`, or `/remediate LIVE-1` in the restored rig |
 | Post-cycle | owner decisions: live harvest, record budget, module split, external auditor package | `PROJECT_STATE_HANDOFF.md` §8 |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.

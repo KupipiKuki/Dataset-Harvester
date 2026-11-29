@@ -2,26 +2,65 @@
 
 | Field | Value |
 |---|---|
-| Document date | 2026-11-28 |
+| Document date | 2026-11-29 |
 | Repo | `O:\Data\Programming\Github\Dataset Harvester` |
-| Branch | `master` (local only — **no git remote configured**, never pushed) |
-| HEAD (last commit) | `c652532` — R-14: parallel discovery/schema-mapping … P2 BAND CLOSED |
-| Working tree | **DIRTY** — R-16 implementation present, uncommitted, **not yet QAQC'd or audited** |
+| Branch | `master` (local only; the owner is creating a remote — see `CI_ACTIVATION.md`) |
+| HEAD | **`fab9b6f`** — rig restored; LIVE-1 issued (not started) |
+| Working tree | clean except `qwen-filesystem-mcp-reference.md` (owner file, untracked) |
 | Module | `gemma_dataset_harvester.py`, 5,810 lines, `HARVESTER_VERSION = "0.9.0-r16"`, `SCHEMA_VERSION = 5` |
-| Tests | **609 passed, 1 skipped** (`python -m pytest tests -q`, ~59 s) |
-| Probes | **0/13 confirmed** — all 13 original defects eliminated; `--expect-fixed` exits 0 |
-| Bands | P0 ✅ closed · P1 ✅ closed · P2 ✅ closed · **P3 (R-16) in flight** · A-1 not started |
-| Cycle transport | **external-model handoffs** (`handoffs/`); in-harness subagent rig archived at `archive/2026-11-28_remediation-cycle-rig/` |
+| Tests | **609 passed, 1 skipped** |
+| Probes | **0/13 confirmed**; `--expect-fixed` exits 0 |
+| Bands | P0 ✅ · P1 ✅ · P2 ✅ · P3 ✅ · A-1 ✅ — **audit backlog closed** |
+| Cycle transport | **in-harness rig restored** (`.opencode/`); portable handoffs remain canonical. Coder `opencode-go/glm-5.3-flash` · QAQC `opencode-go/minimax-m3.1-flash` · Auditor `opencode-go/qwen3.8-flash` |
 
-> **This document supersedes the earlier conversation checkpoint.** Since that checkpoint, R-10, R-12, R-13, R-11, R-15 and R-14 were completed, audited and committed; R-16 has been implemented in the working tree but has not entered the QAQC gate.
->
-> **Workflow change (2026-11-28):** the in-harness coder→QAQC→auditor subagent rig was archived (`.opencode/` is now empty of agents/commands/skills) and replaced by portable external-model handoffs. The cycle rules are unchanged; only the transport changed. Start at `handoffs/README.md`.
+> **State:** R-16 was committed (`12e46db`) and the cycle closed (`e1f3c40`). The
+> first real Hub + local-model smoke ran; the fence finding is the only open defect.
+> `LIVE-1` is issued and not started.
 
 ---
 
-## 0. How to use this document
+## 0. Session resume (fresh session, 2026-11-29)
 
-Read §1–§3 to know where the project is. If you are resuming the remediation cycle, read §6 (next steps) and §9 (operating manual) before spawning anything. §7–§8 are the risk register and the decisions that belong to the human owner, not to the agents.
+**Read this first.** Then `LIVE_WORK_PLAN.md` and `handoffs/LIVE-1_coder_handoff.md`.
+
+1. **Verify the baseline**
+
+   ```powershell
+   git log -1 --oneline
+   git status --porcelain
+   python -m pytest tests -q                       # expect 609 passed, 1 skipped
+   python qa_qc/probe_findings.py --expect-fixed   # expect exit 0
+   ```
+
+2. **Run the next task: LIVE-1 (fence stripping)**
+   - Select the `remediation-lead` agent (or run `/remediate LIVE-1`). The restored
+     `remediation-cycle` skill resolves post-closure IDs from `LIVE_WORK_PLAN.md`.
+   - Cycle: coder (GLM-5.3-Flash) → QAQC (MiniMax M3.1 Flash) → auditor
+     (Qwen3.8 Flash). The orchestrator commits only on APPROVE.
+   - If the harness does not show the restored agents, restart the session once.
+
+3. **Live endpoint (owner's server)**
+   - `http://192.168.1.138:9931/v1`, model
+     `unsloth/gemma-4-31B-it-GGUF:Q4_K_XL` (~11 tok/s; reasons before answering).
+   - `python live/preflight.py --config live/smoke_categories.yaml --chat` must print
+     `PREFLIGHT: PASS`.
+   - The server dropped once mid-run; use `--timeout 600–900` and check `/health`
+     before a run.
+
+4. **After LIVE-1 APPROVE:** re-run the smoke (`--timeout 900`), confirm the fence
+   quarantine drops, and update `live/LIVE_RUN_NOTES.md`.
+
+**Open items:** LIVE-1 (fence stripping), the module split plan (deferred), MinHash
+(deferred), the external auditor package (stub only), the R-14 speed residual, and
+the git remote/CI activation. None block LIVE-1.
+
+**Do not:** edit source/tests/probes as the orchestrator; weaken tests; change the
+speed test/threshold/`_SIM_LLM_MS`; commit `live_smoke/` or `harvester_state.db`.
+
+### How to use the rest of this document
+
+§1–§3 = where the project is. §6 = cycle status (complete). §7 = risk register.
+§8 = resolved owner decisions. §9 = operating manual (rig + handoffs).
 
 ---
 
