@@ -435,6 +435,9 @@ Rules:
 
 ### 8.4 Other conventions
 
+- The reusable tools are `qa_qc/run_battery.py` (battery → logs + manifest + digest)
+  and `qa_qc/tree_audit.py` (scope, byte-identity, EOL). Task-specific one-off scripts
+  go in `qa_qc/reports/`.
 - Any one-off scripts a verifier or the orchestrator writes go in `qa_qc/reports/`
   and must be UTF-8 / LF. A battery driver should be re-runnable and idempotent.
 - The ledger is `qa_qc/cycle_log.md`. Every completed task gets an entry with
@@ -454,8 +457,10 @@ Rules:
 - Dependency additions require auditor approval.
 - Output-layout changes must check for live `harvested_datasets/` data first.
 - Falsification uses `git worktree`; never `git stash` on a dirty tree.
-- EOL discipline: every modified text file must have CR = 0, and
-  `git hash-object` must equal the LF-normalized blob.
+- EOL discipline: every modified or new text file must have CR = 0
+  (`qa_qc/tree_audit.py` checks this). "Identical to HEAD" means git's content
+  identity, not raw-byte equality: this checkout leaves some pre-existing files with
+  CRLF, so raw hashes differ on files git correctly reports as unchanged.
 - Do not commit task work together with workflow/config changes.
 - No 12th status. `TRUNCATED` is a `schema_json` signal.
 - `ensure_ascii=False` may not be separated from the newline-exact readers.
@@ -473,7 +478,12 @@ Rules:
 - [ ] Firsthand requirements listed (what not to trust).
 - [ ] Return contract stated: evidence path **and** the return-handoff block
       (§7), including the role's verdict vocabulary.
-- [ ] Execution mode stated (repo access vs chat-only).
+- [ ] Execution mode stated: **A** repo access / **B** chat-only, nothing executes /
+      **C** chat-only verifier + human executor.
+- [ ] Log capture stated: `qa_qc/run_battery.py` (one command → hashed logs +
+      manifest + digest); bespoke checks via `--extra`.
+- [ ] If coder and QAQC are the same model: the substitution and its four
+      compensations (2.1) are repeated in the handoff.
 - [ ] Iteration ≥ 2: prior failures verbatim.
 
 ---
@@ -482,8 +492,8 @@ Rules:
 
 | Task | State | Next handoff |
 |---|---|---|
-| **R-16** | implemented in the working tree, **ungated** | `handoffs/R-16_qaqc_handoff.md` |
-| R-16 auditor | blocked on QAQC PASS | `handoffs/R-16_auditor_handoff.md` (issue only after PASS) |
+| **R-16** | implemented in the working tree, **ungated**; QAQC iteration 1 rejected | `handoffs/R-16_qaqc_iter2_handoff.md` |
+| R-16 auditor | blocked on QAQC iteration 2 PASS | `handoffs/R-16_auditor_handoff.md` (issue only after PASS) |
 | A-1 | not started | orchestrator-owned after R-16 commit |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.

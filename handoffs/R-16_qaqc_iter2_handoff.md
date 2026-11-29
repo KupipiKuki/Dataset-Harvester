@@ -5,7 +5,9 @@
 > **Issued:** 2026-11-29
 > **Repo:** `O:\Data\Programming\Github\Dataset Harvester`
 > **Base commit (R-16 base):** `c652532`
-> **HEAD at issue:** `b80bc07` (three workflow commits; contain no R-16 content)
+> **HEAD at issue:** the commit that contains this handoff — record it with
+> `git rev-parse --short HEAD`. Its ancestors are workflow-only commits and none
+> contains R-16 content (the workflow tooling landed at `f4e2a05`).
 > **Working tree:** DIRTY — the R-16 change set is present and **still ungated**.
 > **Precondition:** iteration 1 returned `VERDICT: PASS`; the orchestrator did not
 > accept it (see §4).
@@ -25,6 +27,25 @@ verifier and you do not repair code.
   `R-16_qaqc_return.md` are in the tree so you can see what was already measured and
   where iteration 1 went wrong. Your evidence is your own run (§5) — a fresh
   `run_battery.py` invocation, which writes `R-16_iter2_<stamp>_*` logs.
+
+### 1.1 Independence substitution (recorded)
+
+The owner has recorded that the coder of R-16 and the QAQC of this iteration are the
+**same model**, as a permitted exception to `handoffs/README.md` §2. The four
+compensations apply and you must honour them:
+
+1. **The machine runs the gate** (`qa_qc/run_battery.py`, `qa_qc/tree_audit.py`), not
+   your recollection. You report only lines you were given.
+2. **Evidence is hashed.** The logs + manifest are the record; a claim without a log
+   line is a claim, not evidence.
+3. **The orchestrator re-runs** the battery and its run governs.
+4. **Adversarial duty is yours.** Because the usual cross-family scepticism is
+   absent, you must attack your own implementation with the negative cases named in
+   §5-§8 (held-lock, stale lock, staging preservation, purged-to-zero, `x.np.bool`,
+   wrong exit codes, U+2028 round-trip, etc.). A review that only confirms is a FAIL
+   of this duty.
+
+State `INDEPENDENCE: SUBSTITUTION` in your return block.
 
 ---
 
@@ -68,8 +89,9 @@ The R-16 change set, unchanged since iteration 1:
 | `tests/test_remediation_r16.py` | new | 30 test functions |
 
 `git diff --stat` vs HEAD must read **10 files, 1165 insertions, 208 deletions**.
-`git diff --stat c652532` reads 26 files because it also spans three workflow
-commits — do not treat those as R-16 scope drift.
+`git diff --stat c652532` reads more files because it also spans the workflow
+commits — do not treat those as R-16 scope drift. The authoritative scope is
+`git diff --stat` vs HEAD.
 
 ---
 
@@ -138,18 +160,59 @@ Expected, and the tolerance on each:
 | pyflakes | exit 0, no output | none |
 | probes default | 0/13, exit 1 | exit 1 is the correct post-fix state |
 | probes sentinel | exit 0 | none |
-| scope | 10 M + 3 ?? | none |
+| scope | tracked modified = exactly the 10 files in §3 | none |
 | coverage | ≥ 85% | report the exact number and missing lines |
 
-Then the three checks iteration 1 skipped:
+Allowed untracked entries, and nothing else: `.github/`, `pyproject.toml`,
+`tests/test_remediation_r16.py` (the task's new files), everything under
+`qa_qc/reports/` (evidence), and `qwen-filesystem-mcp-reference.md` (a pre-existing
+owner file, **not** part of R-16). §5.1 checks this mechanically — do not eyeball it.
 
-1. **Byte-identity** — every tracked file not in §3 must be identical to `c652532`.
-   Show the command you used and its output.
-2. **EOL audit** — for every modified/new text file: CR count = 0 and
-   `git hash-object` equals the LF-normalized blob hash. Report per file.
-3. **Falsification** — in a `git worktree` at `c652532` (never `git stash` on the
-   dirty tree), run a sample of ≥6 of the 30 R-16 tests and confirm each fails for
-   the right reason. Remove the worktree afterwards.
+### 5.1 Tree audit — byte-identity, EOL, scope (one command)
+
+Iteration 1 left byte-identity and EOL `ASSERTED (not executed)`. They are now
+mechanical:
+
+```powershell
+python qa_qc/tree_audit.py --expect ".gitignore,README.md,gemma_dataset_harvester.py,qa_qc/probe_findings.py,requirements.txt,tests/conftest.py,tests/test_remediation_r14.py,tests/test_remediation_r15.py,tests/test_remediation_r6.py,tests/test_remediation_r9.py" --allow-untracked ".github/,pyproject.toml,tests/test_remediation_r16.py,qa_qc/reports/" --ignore-untracked "qwen-filesystem-mcp-reference.md"
+```
+
+Exit 0 = PASS. It checks: **scope** (the tracked-modified set is exactly those 10;
+every untracked entry is covered), **byte-identity** (every other tracked file is
+content-identical to HEAD, and every declared file really is modified), **EOL**
+(CR = 0 in every modified/untracked text file). Pre-existing CRLF checkout drift is
+printed as `INFO` and does not fail.
+
+To join it to the battery log, pass it to the runner instead:
+
+```powershell
+python qa_qc/run_battery.py --task R-16 --iter 2 --base c652532 --speed 3 --extra "tree-audit=python qa_qc/tree_audit.py --expect .gitignore,README.md,gemma_dataset_harvester.py,qa_qc/probe_findings.py,requirements.txt,tests/conftest.py,tests/test_remediation_r14.py,tests/test_remediation_r15.py,tests/test_remediation_r6.py,tests/test_remediation_r9.py --allow-untracked .github/,pyproject.toml,tests/test_remediation_r16.py,qa_qc/reports/ --ignore-untracked qwen-filesystem-mcp-reference.md"
+```
+
+### 5.2 Falsification — ≥6 R-16 tests must fail on the old code
+
+The R-16 test file is untracked, so a base worktree does not contain it. Copy the
+test file (and the R-16 `conftest.py`, so fixtures resolve) into a worktree at the
+base commit and run it against the **unmodified** module:
+
+```powershell
+$wt = Join-Path $env:TEMP "r16-falsify"
+git worktree add $wt c652532
+Copy-Item tests/test_remediation_r16.py (Join-Path $wt "tests\test_remediation_r16.py")
+Copy-Item tests/conftest.py (Join-Path $wt "tests\conftest.py")
+Push-Location $wt
+python -m pytest tests/test_remediation_r16.py -q
+$rc = $LASTEXITCODE
+Pop-Location
+git worktree remove $wt --force
+if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $wt -ErrorAction SilentlyContinue; git worktree prune }
+```
+
+Expect a **non-zero** exit and failures/errors traceable to missing R-16 behaviour
+(e.g. an unknown CLI flag, a missing status, `AttributeError`/`KeyError`). Record the
+pass/fail/error counts and quote **≥6** failure lines with their test ids. If the
+module fails to import or the whole file errors at collection, that is **not**
+falsification — say so explicitly and mark this check FAIL.
 
 ---
 
@@ -165,9 +228,15 @@ Measured so far (all on this machine):
 | `c652532` | 3.10, 3.10, 3.07 | 0 / 3 |
 | R-16 | 2.28, 2.37, 2.99, 3.14, 3.15, 3.15, 3.16, 3.16 | 3 / 8 |
 
+Two failure modes are present, and you must not conflate them:
+
+- **Slow mode** — parallel leg 8.05–8.40 s (2.28x, 2.37x). Costs ~2.0 s, never seen at
+  `c652532`.
+- **Thin margin** — parallel leg ~6.4 s (2.99x). A normal-mode sample that missed the
+  threshold by ~0.01x. Distinct from the slow mode.
+
 The serial leg is stable across both trees (19.08–19.41 s). The base commit's
-parallel leg is tight (6.25–6.27 s); the R-16 parallel leg is bimodal at ~6.1 s or
-8.0–8.4 s. The slow mode costs ~2.1 s and does not appear at the base commit.
+parallel leg is tight (6.25–6.27 s).
 
 Your job on this item:
 
@@ -253,14 +322,17 @@ stated rationale is false is a FAIL.
 - an acceptance criterion is unmet;
 - a previously-INFO probe flips to `BUG-CONFIRMED`;
 - existing tests were weakened, deleted, or skipped;
-- scope drift beyond the 10 + 3 change set;
+- scope drift: a tracked file outside §3 modified, or an untracked entry not listed
+  in §5, or `tree_audit.py` non-zero;
 - EOL discipline is broken;
 - `ensure_ascii=False` is not paired with the newline-exact readers;
 - a canonical doc/comment sentence is false;
 - a lockfile/recovery path can delete staging or corrupt state;
 - **any required check is returned `ASSERTED (not executed)`** — that is an
   incomplete gate, not a pass;
-- **a disposition's stated rationale is contradicted by the shipped text.**
+- **a disposition's stated rationale is contradicted by the shipped text**;
+- **the adversarial duty in §1.1 was not performed** — a review that only confirms
+  is not a QAQC pass for this iteration.
 
 **PASS** only when every battery item, every firsthand item, and every disposition
 is executed, clean, and internally consistent.
@@ -290,6 +362,7 @@ ROLE: QAQC
 ITERATION: 2
 MODE: A (repo access) | C (chat-only + human executor)
 EXECUTED_BY: model | human
+INDEPENDENCE: SUBSTITUTION (coder and QAQC same model; compensations 1-4 applied)
 BASE_COMMIT: c652532
 HEAD_AT_RETURN: <git rev-parse --short HEAD>
 TREE_AT_RETURN: <n> modified, <n> untracked
@@ -299,10 +372,12 @@ BATTERY:
   pyflakes:         PASS exit 0 | FAIL <n> findings (<files>)
   probes-default:   <n>/13 confirmed, exit <n>
   probes-sentinel:  PASS exit 0 | FAIL <n> confirmed
+  tree-audit:       PASS exit 0 | FAIL <which check>
   scope:            CLEAN | DRIFT <paths>
   byte-identity:    CLEAN | VIOLATION <paths>
   eol:              CLEAN | VIOLATION <paths>
   coverage:         <n>% (<stmts> stmts / <missed> missed)
+  falsification:    <n> passed / <n> failed / <n> error at c652532 — <verdict>
 CRITERIA:
   C1 "CI green on push"                     MET | UNMET — <evidence>
   C2 "no print() in library code"           MET | UNMET — <evidence>
