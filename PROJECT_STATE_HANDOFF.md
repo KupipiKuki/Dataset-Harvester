@@ -5,39 +5,44 @@
 | Document date | 2026-11-29 |
 | Repo | `O:\Data\Programming\Github\Dataset Harvester` |
 | Branch | `master` (local only; the owner is creating a remote — see `CI_ACTIVATION.md`) |
-| HEAD | **`fab9b6f`** — rig restored; LIVE-1 issued (not started) |
+| HEAD | **`1d26399`** + this handoff commit — LIVE-1 closed (`18b301d` task commit); live re-run recorded |
 | Working tree | clean except `qwen-filesystem-mcp-reference.md` (owner file, untracked) |
-| Module | `gemma_dataset_harvester.py`, 5,810 lines, `HARVESTER_VERSION = "0.9.0-r16"`, `SCHEMA_VERSION = 5` |
-| Tests | **609 passed, 1 skipped** |
+| Module | `gemma_dataset_harvester.py`, 5,899 lines, `HARVESTER_VERSION = "0.9.0-live1"`, `SCHEMA_VERSION = 5` |
+| Tests | **619 passed, 1 skipped** |
 | Probes | **0/13 confirmed**; `--expect-fixed` exits 0 |
-| Bands | P0 ✅ · P1 ✅ · P2 ✅ · P3 ✅ · A-1 ✅ — **audit backlog closed** |
+| Bands | P0 ✅ · P1 ✅ · P2 ✅ · P3 ✅ · A-1 ✅ · **LIVE-1 ✅** — audit backlog closed; first live defect closed |
 | Cycle transport | **in-harness rig restored** (`.opencode/`); portable handoffs remain canonical. Coder `opencode-go/glm-5.3-flash` · QAQC `opencode-go/minimax-m3.1-flash` · Auditor `opencode-go/qwen3.8-flash` |
 
-> **State:** R-16 was committed (`12e46db`) and the cycle closed (`e1f3c40`). The
-> first real Hub + local-model smoke ran; the fence finding is the only open defect.
-> `LIVE-1` is issued and not started.
+> **State:** R-16 was committed (`12e46db`) and the cycle closed (`e1f3c40`).
+> **LIVE-1 is closed** (`18b301d`; QAQC PASS, auditor APPROVE, 0 required
+> changes) and its live re-run is recorded (`1d26399`): quarantine **130 → 41**,
+> corpus **196 → 247**, and `flytech/python-codes-25k` is now `HARVESTED`
+> (50 records). No open defect is known; what remains is owner decisions and
+> deferred optional work (§8).
 
 ---
 
-## 0. Session resume (fresh session, 2026-11-29)
+## 0. Session resume (fresh session, 2026-11-30)
 
-**Read this first.** Then `LIVE_WORK_PLAN.md` and `handoffs/LIVE-1_coder_handoff.md`.
+**Read this first.** Then `LIVE_WORK_PLAN.md` (LIVE-1 row marked DONE) and
+`live/LIVE_RUN_NOTES.md`.
 
 1. **Verify the baseline**
 
    ```powershell
    git log -1 --oneline
    git status --porcelain
-   python -m pytest tests -q                       # expect 609 passed, 1 skipped
+   python -m pytest tests -q                       # expect 619 passed, 1 skipped
    python qa_qc/probe_findings.py --expect-fixed   # expect exit 0
    ```
 
-2. **Run the next task: LIVE-1 (fence stripping)**
-   - Select the `remediation-lead` agent (or run `/remediate LIVE-1`). The restored
-     `remediation-cycle` skill resolves post-closure IDs from `LIVE_WORK_PLAN.md`.
-   - Cycle: coder (GLM-5.3-Flash) → QAQC (MiniMax M3.1 Flash) → auditor
-     (Qwen3.8 Flash). The orchestrator commits only on APPROVE.
-   - If the harness does not show the restored agents, restart the session once.
+2. **No task is open.** The audit backlog (P0–P3, A-1) and the first live defect
+   (LIVE-1) are closed. `LIVE_WORK_PLAN.md` has no outstanding row; top-level
+   `handoffs/` holds the closed LIVE-1 brief and its evidence trail
+   (`qa_qc/reports/LIVE-1_iter1_{coder,qa,audit}.md`). If a new live finding
+   appears, add a row to `LIVE_WORK_PLAN.md` and a `handoffs/<ID>_coder_handoff.md`,
+   then run the cycle (coder GLM-5.3-Flash → QAQC MiniMax M3.1 Flash → auditor
+   Qwen3.8 Flash; orchestrator commits only on APPROVE).
 
 3. **Live endpoint (owner's server)**
    - `http://192.168.1.138:9931/v1`, model
@@ -47,12 +52,16 @@
    - The server dropped once mid-run; use `--timeout 600–900` and check `/health`
      before a run.
 
-4. **After LIVE-1 APPROVE:** re-run the smoke (`--timeout 900`), confirm the fence
-   quarantine drops, and update `live/LIVE_RUN_NOTES.md`.
+4. **Re-qualifying a fence-era or error row:** `HARVESTER_VERSION` is **not** an
+   eligibility key. `HARVESTED` rows are version-stable and need
+   `--recover <dataset_id>` / a DELETEd state row; `HARVESTED_EMPTY` is
+   COUNT-CAPPED and already re-eligible. Deleting a state row never deletes
+   staging; re-harvest re-stages and the self-presence rewrite preserves the corpus.
 
-**Open items:** LIVE-1 (fence stripping), the module split plan (deferred), MinHash
-(deferred), the external auditor package (stub only), the R-14 speed residual, and
-the git remote/CI activation. None block LIVE-1.
+**Open items:** the module split plan (deferred), MinHash (deferred), the external
+auditor package (stub only), the R-14 speed residual, the future
+`code_fence_policy` knob (prose preambles / loose fences), and the git remote/CI
+activation. None block a run.
 
 **Do not:** edit source/tests/probes as the orchestrator; weaken tests; change the
 speed test/threshold/`_SIM_LLM_MS`; commit `live_smoke/` or `harvester_state.db`.
@@ -79,9 +88,10 @@ What exists now, end-to-end:
 - **A retry/backoff/dead-letter state machine** (11-status frozen taxonomy) with a shared consecutive-failure streak.
 - **A hardened `run()`**: schema-validated config, per-category isolation, atomically rewritten incremental manifest with per-dataset entries, counters, and retention/scan semantics notes.
 - **A schema-map cache** keyed by column fingerprint + category (skips the LLM when columns are unchanged).
-- **R-16 ops baseline (in the working tree)**: packaging (`pyproject.toml`), CI workflow, logging migration, `ensure_ascii=False` paired with newline-exact readers, run lockfile (exit code 2), `.tmp` sweep, operator recovery CLI (`--recover`, `--clear-schema-cache`, `--no-schema-cache`, `--list-deadletters`, `--unlock`), probe sentinel, and the carried precision fixes.
+- **R-16 ops baseline** (committed `12e46db`): packaging (`pyproject.toml`), CI workflow, logging migration, `ensure_ascii=False` paired with newline-exact readers, run lockfile (exit code 2), `.tmp` sweep, operator recovery CLI (`--recover`, `--clear-schema-cache`, `--no-schema-cache`, `--list-deadletters`, `--unlock`), probe sentinel, and the carried precision fixes.
+- **LIVE-1 fence normalization** (committed `18b301d`): `normalize_row` strips exactly one wrapping markdown fence (optional language tag; blanks outside the pair ignored; byte-identical when unfenced; CRLF→LF only on strip) before the raw-code slicer, record construction, and the `python_ast` verifier. Live effect: quarantine 130 → 41, corpus 196 → 247, `flytech/python-codes-25k` `HARVESTED_EMPTY` → `HARVESTED`.
 
-**Remaining work: gate R-16, commit it, then write the A-1 audit-closure addendum.** After that the remediation mandate is discharged; what remains is a short owner-decision list (§8) and optional post-cycle work.
+**Remaining work: none required.** R-16 (`12e46db`) and the A-1 addendum (`e1f3c40`) discharged the remediation mandate; LIVE-1 (`18b301d`) closed the first live defect and its re-run is recorded (`1d26399`). What remains is the owner-decision list (§8) and optional deferred work (§0).
 
 ---
 
@@ -92,7 +102,7 @@ Run these from the repo root. Expected values are what the current tree produces
 ```powershell
 # 1. Full suite
 python -m pytest tests -q
-# → 609 passed, 1 skipped
+# → 619 passed, 1 skipped (LIVE-1 added 10)
 #   CAVEAT (material, open): one test is bimodal on this tree —
 #   test_remediation_r14.py::test_full_seven_category_run_parallel_speedup
 #   (asserts >= 3.0x). Base commit c652532: 3.10/3.10/3.07, 0/3 fail.
@@ -118,7 +128,7 @@ python qa_qc/probe_findings.py
 python gemma_dataset_harvester.py --help
 ```
 
-Coverage was **99%** at R-14 (1508 statements / 12 missed). R-16 added ~764 net lines (918 insertions / 154 deletions), so that figure is **stale** — re-measure as part of the R-16 gate:
+Coverage was **99%** at R-14 and re-measured **99%** at the R-16 gate (1666 statements / 22 missed). Re-measure with:
 
 ```powershell
 python -m coverage run --source=gemma_dataset_harvester -m pytest tests -q
@@ -154,10 +164,14 @@ python -m coverage report -m
 | `0c3b654` | R-11 | `seq_len→max_chars`, verifier→freshness wiring, full-schema validator |
 | `2ce1cf4` | R-15 | test expansion, injectable auditor flag, hub-1.33 doubles — coverage 99% |
 | `c652532` | R-14 | parallel discovery/schema-mapping — **P2 closed** |
+| `12e46db` | R-16 | repo/CI/ops baseline — **P3 closed, mandate discharged** |
+| `e1f3c40` | A-1 | audit-closure addendum |
+| `18b301d` | LIVE-1 | fence stripping before verification — first live defect closed |
+| `1d26399` | live | LIVE-1 re-run recorded (quarantine 130→41, corpus 196→247) |
 
-### 3.2 Uncommitted R-16 delivery (the active work)
+### 3.2 Historical: the R-16 delivery (committed in `12e46db`)
 
-Tracked changes (`git diff --stat`, 1,165 insertions / 208 deletions):
+Tracked changes at the R-16 gate (`git diff --stat`, 1,165 insertions / 208 deletions):
 
 | File | Δ | Content |
 |---|---|---|
@@ -172,7 +186,7 @@ Tracked changes (`git diff --stat`, 1,165 insertions / 208 deletions):
 | `tests/test_remediation_r9.py` | +7/−1 | stale prose first-touch pass |
 | `.gitignore` | +6 | `.coverage`, `coverage/`, `stub-site/`, `*.egg-info/` |
 
-Untracked:
+At that time these were untracked (all committed in `12e46db`):
 
 | File | Content |
 |---|---|
@@ -180,7 +194,7 @@ Untracked:
 | `.github/workflows/ci.yml` | lint job (3.13), test matrix 3.11/3.13/3.14 with **both freshness worlds**, probe sentinel, coverage gate ≥85%, best-of-3 speed leg |
 | `tests/test_remediation_r16.py` | 30 test functions covering the R-16 charter (list in §5.2) |
 
-**No R-16 QAQC report exists** (`qa_qc/reports/` ends at `R-14_iter3_qa.md`). The delivery is therefore *implementation complete by inspection*, not *verified*. Do not commit it before the gate.
+Gate result: QAQC iteration 2 PASS (governing run `20261129T1649Z`, 22/22 manifest hashes recomputed) and auditor APPROVE with 0 required changes; evidence in `qa_qc/reports/R-16_iter2_{qa,orchestrator_verify,audit}.md`.
 
 ---
 
