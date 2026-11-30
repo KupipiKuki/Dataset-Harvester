@@ -431,3 +431,24 @@ and the speed-leg residual (#9).
   is not category-filtered — open; (3) seam/license warning precedes lock acquisition
   — open; (4) sanitizer does not strip ANSI — open; **(5) README CI-matrix wording —
   fixed** (now 3.11/3.13/3.14); **(6) handoff typo — fixed**.
+
+### 8.8 Post-closure status note (2026-11-30) — appended, not a rewrite
+
+This addendum is a dated record and is left as written. Three items in §8.5/§8.6
+have since moved:
+
+- **Residual 8 (CI-never-run)** is **closed**: remote `origin/main`
+  (`https://github.com/KupipiKuki/Dataset-Harvester`), first push and the
+  activation commit both green (runs `46328096542`, `46328352807`). R-16
+  acceptance C1 is now *executed*.
+- **Residual 6 (module size)** is **decided, not open**: `MODULE_SPLIT_PLAN.md`
+  records design A/B; the split is deferred to `SPLIT-1` after the first
+  production harvest (owner decision D-5).
+- **Residual 9 (speed slow mode)** is **closed for monitoring**: 3/3 local samples
+  at 3.19-3.28x plus CI best-of-3 green; the test, threshold and `_SIM_LLM_MS`
+  remain untouched.
+
+LIVE-1 (fence stripping, commit `18b301d`) added a post-closure defect class that
+this addendum predates; its evidence is `qa_qc/reports/LIVE-1_iter1_*` and
+`live/LIVE_RUN_NOTES.md`. Open work and owner decisions live in
+`COMPLETION_SUBPLAN.md`.

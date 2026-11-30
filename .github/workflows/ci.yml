@@ -66,6 +66,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install package + dev extras
         run: python -m pip install -e ".[dev]"
+      - name: Dependency import evidence (A-1 residual 11)
+        run: |
+          python -c "import datasets, huggingface_hub, yaml; print('datasets', datasets.__version__, '| hub', huggingface_hub.__version__, '| pyyaml', yaml.__version__)"
       - name: Probe sentinel (all 13 probes must print INFO)
         run: python qa_qc/probe_findings.py --expect-fixed
       - name: Default leg - pytest with coverage (gate >= 85%)

@@ -98,10 +98,17 @@ profile is a separate file and must be kept in sync if the template changes.
 
 ## 5. What the smoke run cannot prove
 
-- CI on a remote: still needs a push (no remote is configured).
+- CI on a remote: **done** — `origin/main` is
+  `https://github.com/KupipiKuki/Dataset-Harvester`; the first push and the docs
+  commit are both green (`CI_ACTIVATION.md`).
 - The real `dataset_freshness_auditor`: not installed; the two-world battery uses
   a stub.
 - Long-run throughput and streaming stability: one small run is a start, not a
-  benchmark.
-- The intermittent R-14 speed slow mode: unrelated to the live path and still
-  unresolved (A-1 residual 9).
+  benchmark. The promoted run is `LIVE-2` (`COMPLETION_SUBPLAN.md`).
+- The intermittent R-14 speed slow mode: **closed for monitoring** (3/3 local
+  samples at 3.19-3.28x plus CI best-of-3 green); unrelated to the live path.
+- **Java is not freshness-checked without the external package.** Both shipped
+  configs list `java` with `verifier: java_static`, which passes as fresh when
+  `dataset_freshness_auditor` is absent. `LIVE-2` excludes java; a built-in Java
+  check (`JAVA-1`) is required before adding it. Do not run an all-category
+  production config until then.

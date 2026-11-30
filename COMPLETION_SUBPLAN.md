@@ -141,6 +141,28 @@ decided. "Recommended" is the default if the owner delegates.
 | **D-11** | `.opencode/` + `archive/` in public repo | (a) keep · (b) remove/ignore | **(a)** — they document how the work was produced; no secrets | — |
 | **D-12** | Package version vs state marker | (a) keep separate · (b) single-source them | **(a)** — the separation is deliberate and documented | — |
 
+### 3.1 Owner resolutions — adopted 2026-11-30
+
+All twelve rows resolved as recommended. Binding consequences:
+
+| ID | Resolution | Consequence |
+|---|---|---|
+| D-1 | **Apache-2.0** | `META-1` aligns `pyproject.toml` to the repository `LICENSE` |
+| D-2 | **Java excluded from LIVE-2**; a built-in Java check (`JAVA-1`) is required **before java is added to any run**. The shipped templates keep `java`, so `DOC-1` must warn that all-seven runs harvest java unverified without the external package | `JAVA-1` becomes a gate, not a Wave-2 task |
+| D-3 | **python + power_systems** first (both verified by the built-in python AST check) | `LIVE-2` runs `--category python` then `--category power_systems` |
+| D-4 | **Measure first** | `NEAR-1` after `LIVE-2`; MinHash only if the rate is material |
+| D-5 | **Split after LIVE-2** | `SPLIT-1` in Wave 3, design B |
+| D-6 | **Keep the auditor stub** | no `AUD-1` unless the owner reopens |
+| D-7 | **Close the speed residual** as not reproduced (3/3 local + CI best-of-3) | keep test/threshold/`_SIM_LLM_MS` untouched; monitor |
+| D-8 | **Accept 99% coverage** | no `COV-1` |
+| D-9 | **Renormalize CRLF** in one hygiene commit | `HYG-1` in Wave 4 |
+| D-10 | **Add the probe-sentinel unit pin** | `TEST-1` in Wave 4 |
+| D-11 | **Keep `.opencode/` and `archive/`** | no action |
+| D-12 | **Keep package version and state marker separate** | no action |
+
+LIVE-2 therefore proceeds without java: the Java defect (`F-3`) cannot reach a
+corpus, and `JAVA-1` is the entry condition for adding the java category later.
+
 ---
 
 ## 4. Task backlog (sub-plan)
@@ -263,3 +285,24 @@ The project is closed when **all** of these are true:
 - If the owner delegates: adopt every "Recommended" in §3 and start Wave 0
   (`DOC-1`, `CI-1`) plus `META-1`.
 - If the owner wants to decide: answer §3 (12 rows), then Waves 0-4 run in order.
+
+---
+
+## 9. Progress log
+
+### 2026-11-30 — decisions adopted; Wave 0 + META-1 complete
+
+- §3 resolved: all 12 decisions adopted as recommended (§3.1). Java excluded from
+  `LIVE-2`; `JAVA-1` gates any future java run.
+- **DOC-1 complete**: handoff §2/§5.4/§7/§9/Appendix C refreshed; `live/README.md`
+  §5 updated and a java warning added; `README.md` quickstart updated + License
+  section; `MODULE_SPLIT_PLAN.md` counts refreshed; `AUDIT_REPORT.md` §8.8 dated
+  post-closure note appended (addendum not rewritten).
+- **CI-1 complete**: the test job now asserts `datasets` / `huggingface_hub` /
+  `pyyaml` import and prints versions (closes A-1 residual 11 on green).
+- **META-1 complete**: `pyproject.toml` license aligned to Apache-2.0 (matches
+  `LICENSE`).
+- Gate at this commit: 619 passed / 1 skipped; pyflakes 0; probes 0/13 (sentinel
+  exit 0); YAML and TOML parse checked locally.
+- Next: **`LIVE-2`** — preflight then `--category python`, then
+  `--category power_systems`, on `configs/production_categories.yaml`.

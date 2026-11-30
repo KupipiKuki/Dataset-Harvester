@@ -17,11 +17,28 @@ python -m pytest tests -q
 (or: `pip install -r requirements.txt` for runtime-only, then install
 pytest yourself — requirements.txt carries no dev tools since R-16.)
 
-### Run Against Local Gemma (Ollama)
+### Run Against a Local OpenAI-Compatible Model
+The shipped `categories.yaml` / `configs/production_categories.yaml` point
+`local_llm.base_url` at the owner's llama.cpp router
+(`http://192.168.1.138:9931/v1`, model `unsloth/gemma-4-31B-it-GGUF:Q4_K_XL`).
+Edit `local_llm` for your own server. Any OpenAI-compatible endpoint works; for
+a plain Ollama host the equivalent block is:
+
+```yaml
+local_llm:
+  model: "gemma3:12b"          # or any served model
+  base_url: "http://localhost:11434/v1"
+  api_key: "local-no-key"
+```
+
 ```bash
-ollama pull gemma3:12b
 python gemma_dataset_harvester.py --config categories.yaml --category python
 ```
+
+Note: the `java` category is not freshness-checked unless the optional
+`dataset_freshness_auditor` package is installed (see
+`docs/FRESHNESS_AUDITOR_CONTRACT.md`). Run `--category python` (or
+`power_systems`) for a verified corpus.
 
 ## Run notes (post-R-16 operational contract)
 
@@ -110,3 +127,7 @@ omitting `license_missing_policy` runs permissively (datasets with no
 published license proceed, marked with a `license_warning`) and now prints
 one startup WARNING line so the default is visible instead of silent; a
 present key never warns.
+
+## License
+
+Apache License 2.0 — see `LICENSE`. The `pyproject.toml` license field matches.

@@ -2,10 +2,10 @@
 
 Status: **proposed, not started.** This is the recorded plan the auditor's D1
 suggestion asks for; the split itself is a separate architectural task and is
-deliberately not bundled with R-16 (it would churn 609 tests and 13 frozen
+deliberately not bundled with R-16 (it would churn 619 tests and 13 frozen
 probes for no functional gain).
 
-Current state: `gemma_dataset_harvester.py` is **5,810 lines**, a single module
+Current state: `gemma_dataset_harvester.py` is **5,899 lines**, a single module
 with `run()` at the bottom and `if __name__ == "__main__"`.
 
 ## 1. The hard constraint: monkeypatch seams
@@ -66,7 +66,7 @@ Recommendation: **B** for the first split (zero test churn), then migrate to
 ## 3. Staged execution (one commit per stage, tests green at every stage)
 
 0. **Skeleton + facade.** Add the empty modules and a facade that re-exports the
-   current module. Move nothing. Gate: 609 passed, pyflakes, probes, tree audit.
+   current module. Move nothing. Gate: 619 passed, pyflakes, probes, tree audit.
 1. **Pure constants/config.** Move `harvester_config.py`; keep names re-exported.
 2. **Code slicing/normalize** (`harvester_code.py`) — the most test-dense area;
    do it while the seams are still simple.
@@ -84,7 +84,7 @@ patch-target migration.
 
 ## 4. Acceptance for the split task
 
-- 609 tests still pass (count may grow, never shrink below the R-16 baseline).
+- 619 tests still pass (count may grow, never shrink below the R-16 baseline).
 - `python gemma_dataset_harvester.py --help` and `run()` are byte-compatible in
   behavior; the manifest shape is unchanged.
 - Probes 0/13, sentinel exit 0.
@@ -95,7 +95,7 @@ patch-target migration.
 
 ## 5. Why not now
 
-The live path is being validated against a real Hub/model; a 5,810-line move
+The live path is being validated against a real Hub/model; a 5,899-line move
 would invalidate that validation and turn every stack trace into a new file.
 Finish the live smoke, then schedule the split as its own handoff with the
 staged gates above.

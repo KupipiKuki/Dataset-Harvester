@@ -5,7 +5,8 @@
 | Document date | 2026-11-29 |
 | Repo | `O:\Data\Programming\Github\Dataset Harvester` |
 | Branch | `main`, tracking `origin` — `https://github.com/KupipiKuki/Dataset-Harvester` (public, Apache-2.0; CI active, see `CI_ACTIVATION.md`) |
-| HEAD | **`7793cfa`** + this docs commit — LIVE-1 closed (`18b301d`), live re-run recorded, pushed to `main` |
+| HEAD | **`22ce978`** + this docs commit — LIVE-1 closed, live re-run recorded, remote/CI active, completion sub-plan on file |
+| Plan | **`COMPLETION_SUBPLAN.md`** — 12 owner decisions adopted 2026-11-30; Waves 0-4 (next: `LIVE-2` production harvest) |
 | CI | **green on push** — run `46328096542`: lint + test (3.11/3.13/3.14) + speed all success |
 | Working tree | clean except `qwen-filesystem-mcp-reference.md` (owner file, untracked) |
 | Module | `gemma_dataset_harvester.py`, 5,899 lines, `HARVESTER_VERSION = "0.9.0-live1"`, `SCHEMA_VERSION = 5` |
@@ -37,13 +38,16 @@
    python qa_qc/probe_findings.py --expect-fixed   # expect exit 0
    ```
 
-2. **No task is open.** The audit backlog (P0–P3, A-1) and the first live defect
-   (LIVE-1) are closed. `LIVE_WORK_PLAN.md` has no outstanding row; top-level
-   `handoffs/` holds the closed LIVE-1 brief and its evidence trail
-   (`qa_qc/reports/LIVE-1_iter1_{coder,qa,audit}.md`). If a new live finding
-   appears, add a row to `LIVE_WORK_PLAN.md` and a `handoffs/<ID>_coder_handoff.md`,
-   then run the cycle (coder GLM-5.3-Flash → QAQC MiniMax M3.1 Flash → auditor
-   Qwen3.8 Flash; orchestrator commits only on APPROVE).
+2. **The audit backlog is closed; the post-closure plan is `COMPLETION_SUBPLAN.md`.**
+   All 12 owner decisions were adopted 2026-11-30 (§3.1). Remaining work, in
+   order: Wave 0 (`DOC-1`, `CI-1`), Wave 1 (`META-1`), Wave 2 (`LIVE-2`
+   production harvest: python then power_systems), Wave 3 (`NEAR-1`, then
+   `SPLIT-1`), Wave 4 (`TEST-1`, `HYG-1`). Java is excluded from `LIVE-2`; a
+   built-in Java check (`JAVA-1`) is the entry condition for ever adding the java
+   category. New live findings get a row in `LIVE_WORK_PLAN.md` and a
+   `handoffs/<ID>_coder_handoff.md`; run the cycle (coder GLM-5.3-Flash → QAQC
+   MiniMax M3.1 Flash → auditor Qwen3.8 Flash; orchestrator commits only on
+   APPROVE).
 
 3. **Live endpoint (owner's server)**
    - `http://192.168.1.138:9931/v1`, model
@@ -105,12 +109,11 @@ Run these from the repo root. Expected values are what the current tree produces
 # 1. Full suite
 python -m pytest tests -q
 # → 619 passed, 1 skipped (LIVE-1 added 10)
-#   CAVEAT (material, open): one test is bimodal on this tree —
-#   test_remediation_r14.py::test_full_seven_category_run_parallel_speedup
-#   (asserts >= 3.0x). Base commit c652532: 3.10/3.10/3.07, 0/3 fail.
-#   R-16 tree: 3/8 samples fail at 2.28-2.99x with the parallel leg ~2.1 s slower.
-#   Re-running until it passes is NOT a verdict. See §7 #13 and
-#   qa_qc/reports/R-16_iter1_orchestrator_verify.md.
+#   STATUS (2026-11-30): the bimodality did not reproduce after R-16.
+#   3/3 local samples at 3.19-3.28x and CI best-of-3 green (run 46328096542).
+#   Closed with monitoring per COMPLETION_SUBPLAN D-7; the test, the 3.0
+#   threshold and _SIM_LLM_MS stay untouched. History: base c652532
+#   3.10/3.10/3.07; R-16 tree 3/8 samples at 2.28-2.99x. See §7 #13.
 
 # 2. Lint (the CI-gated scope — NOT all of qa_qc/, whose historical
 #    artifact scripts carry unused imports by design)
@@ -304,7 +307,7 @@ remediation mandate. R-16 is committed at **`12e46db`** with its full evidence t
 | Auditor report | `qa_qc/reports/R-16_iter2_audit.md` (APPROVE, 0 required changes) |
 | Raw evidence | `qa_qc/reports/logs/` + the three manifests |
 
-Final gate: **609 passed, 1 skipped**; **99%** coverage (1666 stmts / 22 missed);
+Final gate at R-16: **609 passed, 1 skipped** (619 after LIVE-1); **99%** coverage (1666 stmts then / 1678 now, 22 missed);
 probes **0/13** (default exit 1, sentinel exit 0); tree audit PASS.
 
 **Two flags, both adjudicated:** (1) falsification method — **CLOSED**; the
@@ -338,7 +341,7 @@ Evidence present in the working tree (test names from `tests/test_remediation_r1
 | `ensure_ascii=False` + readers | `test_unicode_record_round_trips_staging_and_compaction`, `test_strict_reader_and_corrupt_hygiene_newline_exact` |
 | Version bump | `test_harvester_version_bumped` |
 
-Packaging/CI: `pyproject.toml` and `.github/workflows/ci.yml` present and locally parse; CI has not run (no remote).
+Packaging/CI: `pyproject.toml` and `.github/workflows/ci.yml` present; CI is **green on push** (`origin/main`, runs `46328096542` and `46328352807`; lint + test 3.11/3.13/3.14 + speed).
 
 ### 5.3 A-1 — DONE 2026-11-29
 
@@ -347,17 +350,33 @@ semantics, the probe sentinel status, every per-task ratification from R-10 thro
 R-16, the nine residual-risk classes, the open owner decisions, and the closure
 evidence. `REMEDIATION_PLAN.md` §3 A-1's content list is satisfied.
 
-### 5.4 Open disposition items found during this handoff audit
+### 5.4 Disposition items — **all resolved at the R-16 gate**
 
-These are R-16-brief items that do **not** appear to have landed, or whose status is ambiguous. Resolve them in the R-16 gate (fix or record an explicit ruling):
+This list was written before the R-16 QAQC/auditor gates. Every item below was
+ruled on there (see `qa_qc/cycle_log.md`, R-16 entry: "prior items: F1-F8 all
+CLOSED" and durable rulings D1-D7). Kept for the record with its resolution:
 
-1. **Module split plan** (R-6 audit (d)). The module is now **5,810 lines** (was ~3,167 at R-6). No split plan exists anywhere in the repo. At minimum, record a plan/decision; ideally schedule it.
-2. **L-7 second half** (`server_close()` in `tests/test_harvester.py`). R-15 routed "add it or explicitly drop the finding". `test_harvester.py` is untouched and no drop is recorded.
-3. **Probe EOL byte-stability.** The file is now LF (CR=0) and its assertions are unchanged, but R-15's carry asked for normalization **at baseline with byte-stable assertions**. Confirm the assertion surface is untouched by the `--expect-fixed` diff (it is by inspection: only argv handling + final exit block changed).
-4. **Probe sentinel test coverage.** CI invokes `--expect-fixed`, but no test in `tests/` pins the sentinel's inverted exit semantics. Consider a small subprocess test.
-5. **`datasets` verification.** `pyproject.toml` documents live verification on CPython 3.14.6 (`datasets 5.2.0`), closing the Appendix-C anomaly — but there is no test or recorded evidence artifact. Confirm or record.
-6. **`--help` wording pass** (R-14 carry). `--timeout` still says "per-call timeout"; R-14's audit asked for a pass over that phrasing. It is arguably accurate (per-socket-op) — decide and record.
-7. **Order-insensitive DB comparison grep-acceptance pin** (R-14 carry (e)). Not found in the R-16 test list. Confirm whether it landed elsewhere or is still open.
+1. **Module split plan** — **resolved**: `MODULE_SPLIT_PLAN.md` exists (design A/B,
+   staged execution); the split is deferred by owner decision D-5
+   (`COMPLETION_SUBPLAN.md` §3) to after the first production harvest. Module is
+   **5,899 lines** at this HEAD.
+2. **L-7 second half** (`server_close()`) — **resolved: explicit DROP** (durable
+   ruling D2): `shutdown()` stops the serve loop, the thread is a daemon, the
+   socket is released at process exit, and the suite is green in both worlds.
+   Optional test-hygiene task only.
+3. **Probe EOL byte-stability** — **resolved**: the probe file is LF (CR=0) and
+   its 13 assertions are untouched; the `--expect-fixed` diff is argv handling +
+   the final exit block only.
+4. **Probe sentinel test coverage** — **resolved: deferred optional pin** (durable
+   ruling D4). Now scheduled as `TEST-1` (owner decision D-10).
+5. **`datasets` verification** — **resolved**: documentary record in
+   `pyproject.toml` (live install on CPython 3.14.6, `datasets 5.2.0`). CI also
+   installs it on 3.11/3.13/3.14; `CI-1` adds an explicit import assertion.
+6. **`--help` wording** — **resolved: truthful as shipped** (durable ruling D6):
+   the timeout is per socket operation; the help text says "per-call timeout",
+   which was accepted as accurate.
+7. **Order-insensitive DB comparison pin** — **resolved: landed** (durable ruling
+   D7: DB-order pin present; `SELECT rowid, * FROM`).
 
 ---
 
@@ -448,12 +467,12 @@ See §8. The main candidates: run a first live harvest, decide the record budget
 | 5 | Python-version-dependent behavior (3.12 tokenization, decorator anchoring) | portability | CI matrix 3.11/3.13/3.14; pins exist for 3.14 |
 | 6 | Legacy pre-R-16 corpora byte-diff on re-materialization for non-ASCII records | migration | documented; no live corpus existed at change time |
 | 7 | Pre-fix historical attribution limits (append-era records) | provenance | documented at R-2; one-time |
-| 8 | Module is 5,810 lines with no split plan | maintainability | **open**, see §5.4 item 1 |
-| 9 | Live-harvest behavior of the full pipeline (network, real hub, real Gemma) not exercised in this cycle | integration | **owner action**; recommend a small scoped live run |
-| 10 | CI has never executed (no remote) | ops | workflow is locally validated; first push is the real test |
-| 11 | `datasets` compatibility evidence is documentary, not test-pinned | ops | pyproject records live install on 3.14.6 |
-| 12 | Coverage figure | quality | **measured at R-16: 99% (1666 stmts / 22 missed)** |
-| 13 | **R-14 speed leg: the ~2.0 s slow mode did not reproduce in QAQC iteration 2, the orchestrator re-run, or the auditor run.** Both trees were tight and overlapping; 0/3 fail each. Earlier R-16-only samples (2.28/2.37x, parallel 8.05–8.40 s) remain unexplained | correctness / perf | **carried to A-1** (auditor ruling). Not disproven; three warm-session samples per tree cannot exclude an intermittent mode. Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS` |
+| 8 | Module is 5,899 lines; plan on file, split not executed | maintainability | **decided/deferred** (D-5): `MODULE_SPLIT_PLAN.md` design B runs as `SPLIT-1` after the first production harvest |
+| 9 | Live-harvest behavior of the full catalog | integration | **partially closed**: 3 live runs on python (smoke, 31B retry, LIVE-1 re-run) — 247 records, exit 0; full-catalog behavior is the `LIVE-2` production run |
+| 10 | CI execution | ops | **closed 2026-11-30**: green on push twice (`46328096542`, `46328352807`); remote `origin/main` |
+| 11 | `datasets` compatibility evidence is documentary, not test-pinned | ops | **closing**: CI installs it on 3.11/3.13/3.14 (`-e ".[dev]"`); `CI-1` adds an explicit import + version print |
+| 12 | Coverage figure | quality | **measured after LIVE-1: 99% (1678 stmts / 22 missed)**; residue is defensive/entry-point only |
+| 13 | **R-14 speed leg: the ~2.0 s slow mode did not reproduce in QAQC iteration 2, the orchestrator re-run, or the auditor run.** Both trees were tight and overlapping; 0/3 fail each. Earlier R-16-only samples (2.28/2.37x, parallel 8.05–8.40 s) remain unexplained | correctness / perf | **carried to A-1** (auditor ruling). Not disproven; three warm-session samples per tree cannot exclude an intermittent mode. Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS`. **2026-11-30: 3/3 local samples 3.19-3.28x and CI best-of-3 green; closed for monitoring per D-7** |
 | 14 | Seven pre-existing tracked files have CRLF in the working tree while their blobs are LF (git reports them clean; `core.autocrlf` is overridden to false locally). They are not R-16 changes | hygiene | recorded as INFO by `qa_qc/tree_audit.py`; a future repo-wide `--renormalize` is optional, not part of R-16 |
 
 ---
@@ -568,7 +587,7 @@ If a task exhausts 3 iterations: stop, write a BLOCKED entry in `qa_qc/cycle_log
 
 | Path | Role |
 |---|---|
-| `gemma_dataset_harvester.py` | the entire pipeline (5,810 lines) |
+| `gemma_dataset_harvester.py` | the entire pipeline (5,899 lines) |
 | `categories.yaml` | category roster + harvester config (validated; unknown keys rejected) |
 | `AUDIT_REPORT.md` | findings, optimizations, §6 backlog of record |
 | `REMEDIATION_PLAN.md` | binding per-task briefs + carried auditor addenda + band criteria |
@@ -668,4 +687,4 @@ Per-task QAQC evidence lives in `qa_qc/reports/` (reports + runnable scripts + c
 - CPython 3.14.6 in use; CI matrix declares 3.11/3.13/3.14.
 - `huggingface_hub` 1.33.0 installed; `datasets` 5.2.0 verified importable on 3.14.6.
 - `dataset_freshness_auditor` and `datasets` are **not** required by the test suite (all tests use doubles); the external auditor package is absent, so the built-in freshness path is the tested one.
-- No git remote; all commits are local.
+- Remote: `origin/main` = `https://github.com/KupipiKuki/Dataset-Harvester` (public, Apache-2.0); local `main` == remote; CI green on push.
