@@ -266,3 +266,16 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - band closure: **P3 closed; remediation mandate discharged.** A-1 addendum appended at `AUDIT_REPORT.md` §8 with 9 residual-risk classes and the open owner decisions.
 - auditor observations (6, non-blocking): CI matrix runs the speed test single-shot in addition to best-of-3; `--list-deadletters` not category-filtered; seam/license warning precedes lock acquisition; sanitizer does not strip ANSI; README CI-matrix wording lags `ci.yml`; handoff typo (corrected).
 - carried: post-cycle owner decisions in `PROJECT_STATE_HANDOFF.md` §8 (live harvest, record budget, module split, external auditor package, near-dup policy, license posture, CI remote).
+
+## LIVE-1 - fence stripping before code verification - DONE 2026-11-29
+- commit: task commit for LIVE-1 (evidence rides with it).
+- iterations: 1 (QAQC PASS; auditor APPROVE with 0 required changes; one commit-gate doc-only comment correction applied by the coder in the same iteration).
+- files: `gemma_dataset_harvester.py` (`_strip_code_fence` + single `normalize_row` choke point at ~:1738; `HARVESTER_VERSION` -> `0.9.0-live1`; truthful version/eligibility comments), `tests/test_remediation_live1.py` (10 tests, new), `tests/test_remediation_r6.py` / `tests/test_remediation_r16.py` (version literals only).
+- probes: 0/13 unchanged; `qa_qc/probe_findings.py` byte-identical to HEAD; no probe maps to LIVE-1.
+- evidence: `qa_qc/reports/LIVE-1_iter1_coder.md`, `LIVE-1_iter1_qa.md` (VERDICT: PASS), `LIVE-1_iter1_audit.md` (VERDICT: APPROVE); raw logs `qa_qc/reports/logs/LIVE-1_iter1_*`.
+- falsification: worktree at `12e46db` + only the new test file + base conftest -> 10 failed / 0 passed (two parties, coder and QAQC).
+- final gate: 619 passed / 1 skipped; pyflakes exit 0; probes 0/13 (sentinel exit 0); corrected tree audit PASS (3 declared tracked files; 5 untracked text files, EOL clean).
+- housekeeping: the coder normalized one stray CRLF in the auditor's returned report (`LIVE-1_iter1_audit.md`, 7805 -> 7804 bytes, content bytes unchanged) to satisfy the EOL gate; disclosed in the coder report. Content-preserving; process note: returned reports should be written LF so the gate does not need to touch them.
+- deviations: D2 - the handoff's literal tree-audit `--expect` line is a stale R-16 copy demanding 9 section-8-forbidden files; the corrected invocation encodes the fences and passes (orchestrator and QAQC both used it). D3 - boundary decisions accepted non-blocking: lone bare fence -> `""`; pair anchored on first/last non-blank line; whitespace-only body -> `"   "` (OBS-1, spec-mandated by `.strip("\n")`, dedup bounds impact to one record per category).
+- auditor findings: F1 [material -> commit-gate reword] applied (the version bump is NOT an eligibility lever: `needs_harvest` keys on (sha, last_modified) + status; HARVESTED needs `--recover`/DELETE; HARVESTED_EMPTY is COUNT-CAPPED). F2-F7 [observation] layer correctness, invariant safety, D3, test adequacy, craft, D2 - all non-blocking.
+- carried: owner live re-run (delete/`--recover` the 3 fence state rows; the bump alone re-qualifies only flytech); future `code_fence_policy` knob + D3c pin; doc-refresh (PROJECT_STATE_HANDOFF version line, module-docstring LIVE-1 bullet).

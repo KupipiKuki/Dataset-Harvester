@@ -184,7 +184,8 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   (500 chars) before it can reach a cache row, and the harvest
   summary gains per-category max_chars + freshness_strategy scalars
   (the G4 passthrough-visibility closure). HARVESTER_VERSION is
-  0.9.0-r16 (the twice-deferred bump, landed with its r6 pin move).
+  0.9.0-live1 (LIVE-1 fence stripping; the R-16 bump landed with its
+  r6 pin move).
 """
 
 import argparse
@@ -673,10 +674,24 @@ SCHEMA_VERSION = 5
 # R-9: coarse code-state marker for the run manifest. Bumped per
 # remediation task that changes observable behavior. R-16 -> "0.9.0-r16"
 # (the twice-deferred bump, r10-era -> r13-era -> now, landed together
-# with the r6:434 literal-pin move it was waiting on). Still
+# with the r6:434 literal-pin move it was waiting on). LIVE-1 ->
+# "0.9.0-live1" (fence stripping at the normalize_row input boundary).
+#
+# Re-qualification truthfulness (LIVE-1 auditor commit-gate): this
+# constant is consulted by NO eligibility path — needs_harvest() keys
+# only on (sha, last_modified) + status; HARVESTER_VERSION appears only
+# in the run/revise manifest writes. A version bump therefore
+# re-qualifies nothing by itself:
+#   - HARVESTED rows are version-stable (TERMINAL_STATUSES) and need the
+#     documented --recover / DELETE-row owner step (live smoke:
+#     iamtarun/python_code_instructions_18k_alpaca,
+#     jtatman/python-code-dataset-500k).
+#   - HARVESTED_EMPTY is COUNT-CAPPED (ZERO_YIELD_STATUSES) and already
+#     re-eligible by construction (live smoke: flytech/python-codes-25k).
+# Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-r16"
+HARVESTER_VERSION = "0.9.0-live1"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -1636,6 +1651,73 @@ def derive_max_chars(seq_len: Any) -> int:
     return max(MAX_CHARS_FLOOR, min(MAX_CHARS_CAP, seq_len * CHARS_PER_SEQ_TOKEN))
 
 
+# ---------------------------------------------------------------------------
+# LIVE-1: markdown code-fence stripping at the normalize_row input boundary.
+#
+# Instruction-style datasets (live evidence: flytech/python-codes-25k,
+# live/LIVE_RUN_NOTES.md finding 2) store their code inside a wrapping
+# markdown fence. Pre-LIVE-1, normalize_row passed the fence text straight
+# to the record and to the python_ast freshness check, whose ast.parse
+# raised "SyntaxError: invalid syntax (<unknown>, line 1)" on the opening
+# backticks and quarantined every fenced record (130 in the 2026-11-29
+# smoke; the dataset ended HARVESTED_EMPTY). The fence is removed exactly
+# once, HERE — the single choke point — so the raw path, the raw-code-file
+# slicing path, the freshness verifier, and the sha256(full_code) content
+# hash all see the same clean text. The AST slicer, the verifier, the
+# schema parser, and the record schema are untouched: this is input
+# normalization, not a verifier change.
+# ---------------------------------------------------------------------------
+
+# Opening fence line: optional leading whitespace, exactly three backticks,
+# an optional language tag from the [A-Za-z0-9_+.#-] charset (covers
+# `python`, `python3`, `py`, `c++`, `c#`, `obj-c`, `.bash`, ...), optional
+# trailing whitespace. Anything else on the line (e.g. `print("```")` — code
+# BEFORE the backticks) disqualifies it: only a bare fence line opens.
+_FENCE_OPEN_RE = re.compile(r"^\s*```[A-Za-z0-9_+.#-]*\s*$")
+# Closing fence line: exactly three backticks and nothing but whitespace.
+_FENCE_CLOSE_RE = re.compile(r"^\s*```\s*$")
+# The R-10 tokenizer-mirroring line split (slice_python_functions uses the
+# same pattern): \r\n and bare \r are line breaks; \f/\v-class page
+# terminators deliberately are not.
+_ROW_LINE_SPLIT_RE = re.compile(r"\r\n|\r|\n")
+
+
+def _strip_code_fence(text: str) -> str:
+    """
+    LIVE-1: removes ONE wrapping markdown code-fence pair from `text`.
+
+    - A wrapping pair is: the FIRST non-blank line matches _FENCE_OPEN_RE
+      and the LAST non-blank line matches _FENCE_CLOSE_RE. Blank lines
+      before the opening and after the closing are ignored. Only the pair
+      is removed — a triple-backtick line inside the body survives.
+    - No wrapping pair -> the input is returned BYTE-IDENTICAL (no newline
+      normalization, no trimming, same object content), so unfenced targets
+      and their content hashes are untouched by this normalization.
+    - When a pair IS stripped, \r\n and \r are normalized to \n (the
+      split/join below does this for free), the body is .strip("\n")-ed —
+      leading/trailing blank lines go, INTERNAL indentation is preserved —
+      and an empty body returns "" (the caller then yields no record, the
+      same as an empty target).
+    - Degenerate single-line input whose only non-blank line is a bare
+      ``` matches both regexes (the open tag is optional) and is treated
+      as an empty fenced block -> "". A one-line "```python" (open-tag
+      only, no closer) is NOT a pair and is returned unchanged.
+
+    Pure function: reads no globals, writes nothing, raises nothing on
+    str input; idempotent on already-unfenced text.
+    """
+    lines = _ROW_LINE_SPLIT_RE.split(text)
+    open_idx = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if open_idx is None or not _FENCE_OPEN_RE.match(lines[open_idx]):
+        return text
+    close_idx = next(
+        (i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None
+    )
+    if close_idx is None or not _FENCE_CLOSE_RE.match(lines[close_idx]):
+        return text
+    return "\n".join(lines[open_idx + 1 : close_idx]).strip("\n")
+
+
 def normalize_row(
     row: Dict[str, Any],
     category: str,
@@ -1658,7 +1740,14 @@ def normalize_row(
     if not target_col or target_col not in row:
         return []
 
-    raw_target = str(row[target_col] or "").strip()
+    # LIVE-1: one wrapping markdown code fence is removed at this single
+    # choke point, BEFORE both the raw-code-file slicing path and the
+    # record construction below, so the sliced records, the stored
+    # full_code, the freshness check, and sha256(full_code) all see the
+    # same clean text. Unfenced targets pass through byte-identical (the
+    # helper is a no-op without a wrapping pair). An empty fenced block
+    # strips to "" and returns [] exactly like an empty target.
+    raw_target = _strip_code_fence(str(row[target_col] or "").strip())
     if not raw_target:
         return []
 

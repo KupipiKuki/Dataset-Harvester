@@ -7,7 +7,7 @@ read alongside `AUDIT_REPORT.md` §6 for task IDs that are not audit tasks.
 
 | ID | Priority | Task | Finding | Effort | Acceptance |
 |---|---|---|---|---|---|
-| **LIVE-1** | P1 — live yield | Strip one wrapping markdown code fence before AST/exec verification and record construction | `live/LIVE_RUN_NOTES.md` finding 2 | 0.5 dd | fenced Python records harvest instead of quarantining; regression tests; live re-run shows the quarantine drop |
+| **LIVE-1** | P1 — live yield | ✅ DONE 2026-11-29 — Strip one wrapping markdown code fence before AST/exec verification and record construction | `live/LIVE_RUN_NOTES.md` finding 2 | 0.5 dd | fenced Python records harvest instead of quarantining; regression tests; live re-run shows the quarantine drop |
 
 ---
 
