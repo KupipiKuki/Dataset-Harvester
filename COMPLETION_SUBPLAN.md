@@ -352,3 +352,19 @@ Owner resolution of the post-LIVE-2 findings:
   - `DOC-2` — a `quarantine_semantics` manifest note (event count vs deduped
     queue depth).
 - CI at the LIVE-2 record commit `6b4143c`: **green** (run `46338662645`).
+
+### 2026-11-30 — LIVE-3 code done (live re-run pending)
+
+- `LIVE-3` implemented, QAQC PASS, auditor **APPROVE** with 0 required changes:
+  `_strip_code_fence` now extracts the first fenced block when prose precedes it;
+  the LIVE-1 wrapping rule still wins; no pair -> byte-identical.
+- Gate: 631 passed / 1 skipped, pyflakes 0, probes 0/13, tree audit PASS,
+  falsification 12F/0P at `18b301d`; CI runs on the commit.
+- Evidence that shaped expectations: a 40,000-input differential found **0**
+  changes outside the intended class; on the real corpus only **2** stored
+  records change (both then fail parsing, so no corrupt harvest). Realistic
+  recovery is **~280 unique records**, not the 499 event headline.
+- Recorded limitation (for the future `code_fence_policy`): a flush-left fenced
+  docstring inside real code can be extracted and truncated — fresh but lossy.
+- Next: the LIVE-3 live re-run (delete the six owner rows; record the measured
+  recovery), then the LIVE-4 + DOC-2 cycle.

@@ -184,7 +184,8 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   (500 chars) before it can reach a cache row, and the harvest
   summary gains per-category max_chars + freshness_strategy scalars
   (the G4 passthrough-visibility closure). HARVESTER_VERSION is
-  0.9.0-live1 (LIVE-1 fence stripping; the R-16 bump landed with its
+  0.9.0-live3 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
+  extraction when prose precedes it; the R-16 bump landed with its
   r6 pin move).
 """
 
@@ -676,6 +677,8 @@ SCHEMA_VERSION = 5
 # (the twice-deferred bump, r10-era -> r13-era -> now, landed together
 # with the r6:434 literal-pin move it was waiting on). LIVE-1 ->
 # "0.9.0-live1" (fence stripping at the normalize_row input boundary).
+# LIVE-3 -> "0.9.0-live3" (first-fenced-block extraction when prose
+# precedes the block).
 #
 # Re-qualification truthfulness (LIVE-1 auditor commit-gate): this
 # constant is consulted by NO eligibility path — needs_harvest() keys
@@ -691,7 +694,7 @@ SCHEMA_VERSION = 5
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live1"
+HARVESTER_VERSION = "0.9.0-live3"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -1652,7 +1655,8 @@ def derive_max_chars(seq_len: Any) -> int:
 
 
 # ---------------------------------------------------------------------------
-# LIVE-1: markdown code-fence stripping at the normalize_row input boundary.
+# LIVE-1 + LIVE-3: markdown code-fence stripping at the normalize_row input
+# boundary.
 #
 # Instruction-style datasets (live evidence: flytech/python-codes-25k,
 # live/LIVE_RUN_NOTES.md finding 2) store their code inside a wrapping
@@ -1666,6 +1670,15 @@ def derive_max_chars(seq_len: Any) -> int:
 # hash all see the same clean text. The AST slicer, the verifier, the
 # schema parser, and the record schema are untouched: this is input
 # normalization, not a verifier change.
+#
+# LIVE-3 (live/LIVE_RUN_NOTES.md finding 1, 2026-11-30 LIVE-2 production
+# run): of the 2,712 quarantined python records, 499 carry a fenced block
+# PRECEDED BY PROSE ("To solve this, define a function:\n```python\n...").
+# When no pure wrapping pair is found, the helper now extracts the body of
+# the FIRST fenced block anywhere in the text; text with no opener+closer
+# pair at all (2,213 prose-only / broken records) stays byte-identical and
+# remains quarantined. The pure wrapping pair still wins when both rules
+# apply — LIVE-1 behavior is unchanged.
 # ---------------------------------------------------------------------------
 
 # Opening fence line: optional leading whitespace, exactly three backticks,
@@ -1685,37 +1698,70 @@ _ROW_LINE_SPLIT_RE = re.compile(r"\r\n|\r|\n")
 def _strip_code_fence(text: str) -> str:
     """
     LIVE-1: removes ONE wrapping markdown code-fence pair from `text`.
+    LIVE-3: when no wrapping pair is found, extracts the body of the FIRST
+    fenced block anywhere in the text instead.
 
-    - A wrapping pair is: the FIRST non-blank line matches _FENCE_OPEN_RE
-      and the LAST non-blank line matches _FENCE_CLOSE_RE. Blank lines
-      before the opening and after the closing are ignored. Only the pair
-      is removed — a triple-backtick line inside the body survives.
-    - No wrapping pair -> the input is returned BYTE-IDENTICAL (no newline
-      normalization, no trimming, same object content), so unfenced targets
-      and their content hashes are untouched by this normalization.
-    - When a pair IS stripped, \r\n and \r are normalized to \n (the
-      split/join below does this for free), the body is .strip("\n")-ed —
-      leading/trailing blank lines go, INTERNAL indentation is preserved —
-      and an empty body returns "" (the caller then yields no record, the
-      same as an empty target).
-    - Degenerate single-line input whose only non-blank line is a bare
-      ``` matches both regexes (the open tag is optional) and is treated
-      as an empty fenced block -> "". A one-line "```python" (open-tag
-      only, no closer) is NOT a pair and is returned unchanged.
+    Rule order (LIVE-3 keeps LIVE-1 first):
+
+    1. Wrapping pair: the FIRST non-blank line matches _FENCE_OPEN_RE
+       AND the LAST non-blank line matches _FENCE_CLOSE_RE. Blank lines
+       before the opening and after the closing are ignored. Only the pair
+       is removed — a triple-backtick line inside the body survives. This
+       rule WINS when it and rule 2 both apply (back-to-back fenced blocks
+       therefore keep the LIVE-1 wrapping behavior).
+    2. First fenced block (LIVE-3): otherwise the lines are scanned in
+       order for the FIRST line matching _FENCE_OPEN_RE, then for the NEXT
+       line after it matching _FENCE_CLOSE_RE. Both found -> the body
+       between them is returned. Prose before (or after) the block is
+       dropped, which is what makes prose-preceded rows harvestable.
+    3. No opener, or opener with no closing line after it -> the input is
+       returned BYTE-IDENTICAL (no newline normalization, no trimming, same
+       object content), so prose-only targets and their content hashes are
+       untouched by this normalization.
+
+    A bare ``` line matches BOTH regexes: the first bare ``` opens and the
+    next ``` closes (rule 2). A line with anything besides optional
+    whitespace and the fence/tag never matches either regex — code before
+    or after the backticks (`print("```")`, `s = "```"`) is never a fence
+    line, so fence text inside string literals can never open or close a
+    block. When a block IS extracted, \\r\\n and \\r are normalized to \\n
+    (the split/join below does this for free), the body is
+    .strip("\\n")-ed — leading/trailing blank lines go, INTERNAL
+    indentation is preserved — and an empty body returns "" (the caller
+    then yields no record, the same as an empty target). Degenerate
+    single-line input whose only non-blank line is a bare ``` matches both
+    regexes (the open tag is optional) and is treated as an empty fenced
+    block -> "". A one-line "```python" (open-tag only, no closer) is NOT
+    a pair and is returned unchanged.
 
     Pure function: reads no globals, writes nothing, raises nothing on
-    str input; idempotent on already-unfenced text.
+    str input; idempotent on already-unfenced text (the extracted body
+    re-enters rule 3 as a byte-identical no-op).
     """
     lines = _ROW_LINE_SPLIT_RE.split(text)
     open_idx = next((i for i, line in enumerate(lines) if line.strip()), None)
-    if open_idx is None or not _FENCE_OPEN_RE.match(lines[open_idx]):
-        return text
-    close_idx = next(
-        (i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None
+    if open_idx is not None and _FENCE_OPEN_RE.match(lines[open_idx]):
+        close_idx = next(
+            (i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None
+        )
+        if close_idx is not None and _FENCE_CLOSE_RE.match(lines[close_idx]):
+            return "\n".join(lines[open_idx + 1 : close_idx]).strip("\n")
+    # LIVE-3: no pure wrapping pair — the first opener line anywhere in the
+    # text opens a block; the NEXT closer line after it closes it. A blank
+    # line can never match either regex, so scanning every line (not just
+    # the non-blank ones) is equivalent and keeps the scan simple.
+    first_open = next(
+        (i for i, line in enumerate(lines) if _FENCE_OPEN_RE.match(line)), None
     )
-    if close_idx is None or not _FENCE_CLOSE_RE.match(lines[close_idx]):
+    if first_open is None:
         return text
-    return "\n".join(lines[open_idx + 1 : close_idx]).strip("\n")
+    block_close = next(
+        (i for i in range(first_open + 1, len(lines)) if _FENCE_CLOSE_RE.match(lines[i])),
+        None,
+    )
+    if block_close is None:
+        return text
+    return "\n".join(lines[first_open + 1 : block_close]).strip("\n")
 
 
 def normalize_row(
@@ -1740,13 +1786,15 @@ def normalize_row(
     if not target_col or target_col not in row:
         return []
 
-    # LIVE-1: one wrapping markdown code fence is removed at this single
+    # LIVE-1/LIVE-3: markdown code fences are removed at this single
     # choke point, BEFORE both the raw-code-file slicing path and the
     # record construction below, so the sliced records, the stored
     # full_code, the freshness check, and sha256(full_code) all see the
-    # same clean text. Unfenced targets pass through byte-identical (the
-    # helper is a no-op without a wrapping pair). An empty fenced block
-    # strips to "" and returns [] exactly like an empty target.
+    # same clean text. A pure wrapping pair is stripped first (LIVE-1);
+    # otherwise the body of the FIRST fenced block is extracted (LIVE-3).
+    # Text with no opener+closer pair passes through byte-identical (the
+    # helper is a no-op there). An empty block strips to "" and returns []
+    # exactly like an empty target.
     raw_target = _strip_code_fence(str(row[target_col] or "").strip())
     if not raw_target:
         return []

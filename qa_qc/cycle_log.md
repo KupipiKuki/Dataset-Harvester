@@ -293,3 +293,13 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - CI-1: the test job asserts `datasets` / `huggingface_hub` / `pyyaml` imports and prints versions. Green on `e54df93` - run **46331090315** (lint, test 3.11/3.13/3.14, speed all success). This closes A-1 residual 11 (datasets evidence) empirically.
 - META-1: `pyproject.toml` license was MIT while `LICENSE` is Apache-2.0 (the host's initial commit). Aligned to Apache-2.0; README states the license.
 - gate at `e54df93`: 619 passed / 1 skipped; pyflakes 0; probes 0/13 (sentinel exit 0); YAML/TOML parse checks pass.
+
+## LIVE-3 - first-fenced-block extraction - CODE DONE 2026-11-30 (live re-run pending)
+- iterations: 1 (QAQC PASS; auditor APPROVE, 0 required changes).
+- files: ``gemma_dataset_harvester.py`` (``_strip_code_fence`` rule 2 after the unchanged LIVE-1 wrapping rule; comments; ``HARVESTER_VERSION`` -> ``0.9.0-live3``), ``tests/test_remediation_live3.py`` (12 tests, new), ``tests/test_remediation_r6.py`` / ``tests/test_remediation_r16.py`` (version literals only).
+- probes: 0/13 unchanged; probe file byte-identical to HEAD.
+- falsification: worktree at ``18b301d`` + only the new test file -> 12 failed / 0 passed (coder and QAQC, independently).
+- gate: 631 passed / 1 skipped; pyflakes 0; probes 0/13 (sentinel exit 0); corrected tree audit PASS.
+- auditor evidence: 40,000-input differential against ``18b301d`` - output differs only where the base was a byte-identical no-op (0 violations); back-to-back blocks are bit-identical to base (rule order is spec-mandated), and the malformed body is quarantined, never harvested. Real-corpus blast radius: 2 of 13,009 stored records change, both to a body that fails parsing (no corrupt record). Realistic recovery is **~280 unique records**, not the 499 event headline.
+- recorded limitation: a multi-line fenced docstring example flush-left in real code can be extracted and truncated (fresh but lossy); line-based detection cannot distinguish it for language-agnostic targets - routed to the future ``code_fence_policy`` knob.
+- live re-run: pending - delete the six owner rows (``jtatman/combined_coder_python`` 216, ``jtatman/python-code-dataset-500k`` 216, ``Programming-Language/codeagent-python`` 191, ``jean1/45k_python_code_chinese_instruction`` 66, plus two single-record owners), then re-run python; expect ~+280 recovered and ~2 drops.
