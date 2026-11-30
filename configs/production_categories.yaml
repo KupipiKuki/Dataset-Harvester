@@ -55,12 +55,12 @@ categories:
     seq_len: 256          # 1024 chars
     verifier: "factual_qa"
   electrical:
-    search_query: "electrical engineering circuits"
+    search_query: "electrical engineering"
     modality: "science_qa"
     seq_len: 256          # 1024 chars
     verifier: "sympy_symbolic"
   power_systems:
-    search_query: "power systems grid"
+    search_query: "power system"
     modality: "code_or_qa"
     seq_len: 300          # 1200 chars (code)
     verifier: "python_ast_exec"

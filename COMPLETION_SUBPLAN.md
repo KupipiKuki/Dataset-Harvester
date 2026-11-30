@@ -308,3 +308,31 @@ The project is closed when **all** of these are true:
   exit 0); YAML and TOML parse checked locally.
 - Next: **`LIVE-2`** — preflight then `--category python`, then
   `--category power_systems`, on `configs/production_categories.yaml`.
+
+### 2026-11-30 — LIVE-2 complete; new findings
+
+`LIVE-2` ran on the production profile (details in `live/LIVE_RUN_NOTES.md`):
+
+- **python**: two passes (the endpoint dropped mid-run; 14 `GEMMA_ERROR` rows
+  were deleted and recovered). Final: 33 `HARVESTED`, corpus **13,009 records**
+  (11,727 train / 1,282 eval), quarantine queue **4,745**, zero `GEMMA_ERROR`.
+- **power_systems**: the shipped query `"power systems grid"` returns **0** Hub
+  results. Fixed to `"power system"` (and `electrical` from `"electrical
+  engineering circuits"` to `"electrical engineering"`); the corrected query
+  still yields only numeric/grid metadata, rejected by the schema gate. **0
+  records** — a roster mismatch, not a pipeline defect.
+
+New findings and the decisions they need:
+
+| ID | Item | Evidence | Recommendation |
+|---|---|---|---|
+| **D-13** | `power_systems` roster | 4 candidates, 3 rejected as numeric/metadata, 1 PDF `LOAD_ERROR`; 0 records. Hub search does not surface power-systems code corpora | **Drop `power_systems` from the production profile** (keep it in the template as a documented empty-yield category), or replace it with a hand-built source list |
+| **LIVE-3** | Prose-prefixed code | 499 of 2,712 python quarantine events contain a fenced block preceded by prose; extracting the first fenced block would recover them | **Implement**: extract the first fenced block when a fence exists anywhere; leave fence-free text byte-identical; no change for the pure-wrapping case |
+| **LIVE-4** | Silent zero discovery | `datasets_checked: 0` + `discovery_errors: []` + exit 0 hid the power-systems query bug | **Optional**: one WARNING line when every rank source returns zero candidates (no status change) |
+| **DOC-2** | `quarantined` counter ≠ queue depth | 6,680 events across passes → 4,745 unique materialized records (compaction dedups by content) | **Document**: add a `quarantine_semantics` manifest note, mirroring `records_saved_semantics` |
+
+LIVE-3 is the only new code task. It follows the LIVE-1 pattern (choke point,
+pure helper, 10-ish tests, falsification at `18b301d`), and its own live re-run
+would measure the 499-record recovery. LIVE-4 is a one-line observability
+change. DOC-2 is documentation only. None of them blocks the corpus already
+produced.

@@ -170,3 +170,69 @@ code rather than the markdown. The residual lever is the deferred
 `code_fence_policy` knob: prose preambles, loose/unbalanced fences and
 whitespace-only bodies are out of scope for a single-pair strip. No further live
 action is needed for LIVE-1.
+
+## 2026-11-30 — LIVE-2 promoted production harvest (0.9.0-live1, 31B, 900 s)
+
+First promoted run on `configs/production_categories.yaml` (top_k 20,
+max 500/dataset). Preflight PASS. Scope per owner decision D-3:
+`--category python`, then `--category power_systems`. Not java (unverified
+freshness; `JAVA-1` gates it); QA categories deferred.
+
+### Python — two passes
+
+Pass 1: exit 0; 60 checked, 23 harvested, **9,396 new records (8,484 train /
+912 eval)**, 2,712 quarantine events, 2,031 duplicates skipped, 6 rejected,
+4 empty, 7 license-blocked, 6 load-error. The model server dropped late in the
+run (HTTP 500 + `WinError 10060`), failing **14** datasets with `GEMMA_ERROR`.
+Containment behaved: the category completed and the run exited 0.
+
+Pass 2 (recovery): the 14 `GEMMA_ERROR` rows were deleted (documented lever;
+`GEMMA_ERROR` is not in `--recover`), then the category re-ran. 42 settled rows
+skipped; **10 harvested, 3,613 new records (3,243/370)**, 3,968 quarantine
+events. No `GEMMA_ERROR` remains.
+
+Final python state: 33 `HARVESTED`, 8 `HARVESTED_EMPTY`, 7 `LICENSE_BLOCKED`,
+6 `REJECTED_BY_GEMMA`, 6 `LOAD_ERROR`. Corpus **13,009 records (11,727 train /
+1,282 eval)**; quarantine queue **4,745** unique records.
+
+### Power systems — a roster mismatch, not a pipeline defect
+
+Pass 1: `datasets_checked: 0`. Root cause is the **query**, not the pipeline:
+the Hub returns **zero** results for the phrase `"power systems grid"`.
+`"power system"` returns 7, `"power grid"` 20, `"power systems"` 1.
+
+Config fixed in both `categories.yaml` and `configs/production_categories.yaml`
+(`power_systems: "power system"`; `electrical: "electrical engineering"` — the
+latter query also returned 0). Pass 2: 4 checked, all rejected — the LLM
+correctly saw numeric/grid time-series and repo metadata, not code or QA
+(`Sheldon123z/power-system-datasets`, `Beifengdo/Power-System-Analysis`,
+`airKlizz/system_metrics_power_usage`); 1 `LOAD_ERROR` needs `pdfplumber`.
+**Zero records.** Hub search for this domain does not surface code corpora;
+this is a roster/scope question (decision D-13), not a code defect.
+
+### Findings
+
+1. **Quarantine composition (python, 2,712 events).** 0 carry a *wrapping*
+   fence — LIVE-1 holds at scale. **499** contain a fenced block *preceded by
+   prose* (recoverable by extracting the first fenced block). **2,213** have no
+   fence at all: prose-only or genuinely broken code, correctly quarantined.
+   Proposal: `LIVE-3` (first-fenced-block extraction) with the usual cycle.
+2. **`quarantined` counter vs queue depth.** 2,712 + 3,968 = 6,680 quarantine
+   *events* across the two passes; the materialized `quarantine.jsonl` holds
+   **4,745** unique records. Compaction dedups quarantine by
+   `sha256(full_code)` (documented in `_compact_category`), so the per-dataset
+   counter is an event count, not queue depth. Worth a manifest note (`DOC-2`).
+3. **Zero-result discovery is silent.** A query that matches nothing produces
+   `datasets_checked: 0`, `discovery_errors: []`, exit 0. Correct as "no data",
+   but an operator-facing warning would have surfaced the power-systems query
+   bug on the first run. Optional `LIVE-4`.
+4. **Manifest scope is per run.** `harvest_manifest.json` covers the categories
+   of the latest run only; the python evidence lives in this note and the state
+   DB.
+5. **Optional dependency.** `LOAD_ERROR ... install 'pdfplumber'` is a PDF
+   dataset; the harvester degrades correctly.
+
+Reading: the pipeline is production-ready for the verified python path —
+13k records, leak-free splits, no `GEMMA_ERROR` left, 0/2,712 wrapped-fence
+quarantines. The remaining yield lever is prose-prefixed code (`LIVE-3`), and
+the remaining roster decision is power_systems (`D-13`).

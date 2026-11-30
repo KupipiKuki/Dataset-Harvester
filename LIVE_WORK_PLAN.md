@@ -8,6 +8,13 @@ read alongside `AUDIT_REPORT.md` §6 for task IDs that are not audit tasks.
 | ID | Priority | Task | Finding | Effort | Acceptance |
 |---|---|---|---|---|---|
 | **LIVE-1** | P1 — live yield | ✅ DONE 2026-11-29 — Strip one wrapping markdown code fence before AST/exec verification and record construction | `live/LIVE_RUN_NOTES.md` finding 2 | 0.5 dd | fenced Python records harvest instead of quarantining; regression tests; live re-run shows the quarantine drop |
+| **LIVE-3** | P1 — live yield | Extract the **first** fenced markdown block when prose precedes it (499 of 2,712 python quarantine events) | `live/LIVE_RUN_NOTES.md` finding 1 (2026-11-30) | 0.5 dd | prose+fenced records harvest; fence-free text and the pure-wrapping case stay byte-identical; regression tests; live re-run shows the drop |
+| **LIVE-4** | P3 — ops | Warn when every rank source returns zero candidates (silent `datasets_checked: 0`) | `live/LIVE_RUN_NOTES.md` finding 3 | 0.25 dd | one WARNING line + a summary flag; exit code unchanged; no status/taxonomy change |
+
+**Roster decision D-13** (not a code task): `power_systems` discovers no code
+corpora on the Hub (4 candidates, all rejected/load-error; 0 records). Decide
+whether to drop it from `configs/production_categories.yaml` or replace it with a
+curated source list. See `COMPLETION_SUBPLAN.md` §9 (2026-11-30).
 
 ---
 
