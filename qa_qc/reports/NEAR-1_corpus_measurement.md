@@ -37,34 +37,41 @@ Representative cross-split pair (J = 1.0):
 
 - The exact-content guarantee (`sha256(full_code)`) is intact: those pairs are
   **different strings**, so they correctly received different content hashes.
-- The leak is a **near-duplicate** class: whitespace, indentation and formatting
-  variants of the same code can straddle the train/eval boundary. This is A-1
-  residual 1 (MinHash deferred until a real corpus existed). The corpus now
-  exists, and the measured rate is **69 cross-split pairs** — 0.5% of records at
-  the conservative end, but a real, reproducible leak vector for a product whose
-  core guarantee is leak-free splits.
+- The leak is a **near-duplicate** class. **Correction (2026-11-30, after
+  NEAR-2):** the original wording generalised from three J=1.0 examples and
+  implied all 69 were formatting variants. The measured decomposition is
+  **9 same-canonical-key pairs (formatting/comment/whitespace) + 60
+  token-differing pairs** — semantic near-dups such as `_zeros` vs `_ones`,
+  different scraper targets, or a template pointed at another asset. At a
+  stricter threshold the residual is **13 pairs at J >= 0.9** and **2 at
+  J >= 0.95**.
+- NEAR-2 (2026-11-30) closed the formatting class: canonical-content split
+  ownership collapsed the 9 in-scope pairs to **0**, with no record loss. The
+  60 token-differing pairs remain and require approximate MinHash/LSH ownership
+  (scheduled as NEAR-3). A broader exact key over-merges 1,725 records
+  (QAQC measurement), so it is not an acceptable substitute.
 - Same-dataset pairs (67) are expected (instruction datasets repeat canonical
   examples); the cross-dataset, cross-split pairs are the concern.
 
-## Recommendation (feeds D-4)
+## Recommendation (feeds D-4) — updated after the NEAR-2 measurement
 
-Implement a **normalized-content dedup key** before split assignment — e.g.
-whitespace/comment-normalized token stream, or MinHash/LSH with a
-split-ownership rule — as a separate task (`NEAR-2`), with:
+Two mechanisms are needed, and the original single-task recommendation was
+over-scoped:
 
-1. a normalization function (pure, tested) that maps formatting variants to one
-   key without changing the stored `full_code`;
-2. split ownership by the normalized key (the existing `content_index` schema
-   stays; the key changes);
-3. a migration note: existing split assignments are unaffected unless the
-   corpus is re-materialized with the new key (a re-harvest or a one-off
-   re-key pass);
-4. acceptance: the 69 cross-split pairs collapse to 0 on the current corpus,
-   exact-content dedup behavior is unchanged, and the split leak tests stay
-   green.
+1. **NEAR-2 — canonical (formatting) split ownership.** DONE 2026-11-30:
+   token-based canonical key, first-owner-wins, schema v6, automatic backfill
+   at compaction. Collapsed the 9 formatting pairs to 0; no record loss.
+2. **NEAR-3 — approximate (MinHash/LSH) ownership.** NOT DONE, scheduled. The
+   60 token-differing pairs (13 at J >= 0.9, 2 at J >= 0.95) need a
+   similarity-threshold ownership rule: for each record, query an LSH index of
+   already-owned corpus content; if Jaccard >= T, adopt the nearest owner's
+   split, with a deterministic tie-break. Acceptance: cross-split pairs at the
+   chosen threshold collapse to 0, unique records keep their split, no record
+   deletion, and the split leak tests stay green. Choose T deliberately: 0.9
+   targets 13 pairs; 0.95 targets 2; 0.8 targets 60 and risks over-merging.
 
-Alternative (accept): document the 69-pair rate as a known quality residual and
-keep exact-content dedup only. Not recommended if the corpus is used for
+Alternative (accept): keep exact + canonical ownership and document the
+token-differing residual. Not recommended if the corpus is used for
 evaluation-sensitive training.
 
 ## Caveats

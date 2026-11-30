@@ -187,9 +187,12 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   (500 chars) before it can reach a cache row, and the harvest
   summary gains per-category max_chars + freshness_strategy scalars
   (the G4 passthrough-visibility closure). HARVESTER_VERSION is
-  0.9.0-live4 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
+  0.9.0-live5 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
   extraction when prose precedes it; LIVE-4 zero-candidate discovery
-  warning + the DOC-2 quarantine-semantics manifest note).
+  warning + the DOC-2 quarantine-semantics manifest note; NEAR-2
+  canonical-content split ownership — formatting variants of the same
+  code share their first-seen owner's split, closing the measured
+  cross-split near-duplicate leak without deleting any record).
 """
 
 import argparse
@@ -672,8 +675,12 @@ _KNOWN_STATUS_CODES = frozenset(
 # 4 = R-8 license capture (`license` column, populated on every recording);
 # 5 = R-13 schema-map cache (`schema_map_cache` table; CREATE TABLE IF NOT
 #     EXISTS in HarvesterStateDB.__init__ doubles as the migration for
-#     pre-R-13 databases).
-SCHEMA_VERSION = 5
+#     pre-R-13 databases);
+# 6 = NEAR-2 canonical-content split ownership (`canonical_owner` table;
+#     CREATE TABLE IF NOT EXISTS in HarvesterStateDB.__init__ doubles as
+#     the migration for pre-NEAR-2 databases — the table starts empty and
+#     compaction claims ownership on its first pass).
+SCHEMA_VERSION = 6
 
 # R-9: coarse code-state marker for the run manifest. Bumped per
 # remediation task that changes observable behavior. R-16 -> "0.9.0-r16"
@@ -682,7 +689,10 @@ SCHEMA_VERSION = 5
 # "0.9.0-live1" (fence stripping at the normalize_row input boundary).
 # LIVE-3 -> "0.9.0-live3" (first-fenced-block extraction when prose
 # precedes the block). LIVE-4 -> "0.9.0-live4" (zero-candidate discovery
-# warning + the DOC-2 quarantine-semantics manifest note).
+# warning + the DOC-2 quarantine-semantics manifest note). NEAR-2 ->
+# "0.9.0-live5" (canonical-content split ownership: formatting variants
+# of the same code share their first-seen owner's split at compaction;
+# no record deletion, no full_code/content-hash/schema change).
 #
 # Re-qualification truthfulness (LIVE-1 auditor commit-gate): this
 # constant is consulted by NO eligibility path — needs_harvest() keys
@@ -698,7 +708,7 @@ SCHEMA_VERSION = 5
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live4"
+HARVESTER_VERSION = "0.9.0-live5"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -968,6 +978,28 @@ class HarvesterStateDB:
             )
             """
         )
+        # NEAR-2: canonical-content split-ownership table. One row per
+        # canonical content key (the tokenize-based, comment/whitespace-
+        # insensitive _canonical_content_key): the FIRST-SEEN content
+        # sha256 to claim the key is its owner, and every formatting
+        # variant sharing the key follows the owner's content_index split
+        # at compaction. This closes the measured cross-split near-
+        # duplicate leak (69 pairs on the LIVE python corpus, NEAR-1)
+        # without deleting or merging any record and without touching
+        # full_code, the exact content hashes, or the record schema.
+        # CREATE TABLE IF NOT EXISTS doubles as the v5 -> v6 migration
+        # for pre-NEAR-2 databases (schema < 6): the table starts empty
+        # and compaction claims ownership on its first pass, so existing
+        # owner splits are preserved and only variants move.
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS canonical_owner (
+                canonical_key TEXT PRIMARY KEY,
+                content_sha256 TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL
+            )
+            """
+        )
         # Backfill for DBs upgraded mid-flight from the iteration-1 schema:
         # a content_index row means its owning category was written, so
         # mirror it into the presence ledger. INSERT OR IGNORE keeps
@@ -1231,6 +1263,38 @@ class HarvesterStateDB:
     # volumes ever make the per-row fsync measurable; concurrent-run
     # races are out of scope by the single-process L-8 design (the R-16
     # run lockfile serializes whole runs).
+
+    def lookup_canonical_owner(self, canonical_key: str) -> Optional[str]:
+        """
+        NEAR-2: the content_sha256 that first claimed a canonical content
+        key (the split-ownership owner of that canonical content), or None.
+        """
+        row = self.conn.execute(
+            "SELECT content_sha256 FROM canonical_owner WHERE canonical_key=?",
+            (canonical_key,),
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    def claim_canonical_owner(self, canonical_key: str, content_sha256: str) -> bool:
+        """
+        NEAR-2: records the first (owning) content sha for a canonical
+        content key; returns True only for the FIRST claimant.
+        INSERT OR IGNORE, mirroring claim_content: a later claimant never
+        overwrites the original owner, so a formatting variant that
+        arrives after its canonical peer follows that peer's split forever.
+        """
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO canonical_owner"
+            " (canonical_key, content_sha256, first_seen_at)"
+            " VALUES (?, ?, ?)",
+            (
+                canonical_key,
+                content_sha256,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        self.conn.commit()
+        return cur.rowcount == 1
 
     def lookup_category_occurrence(self, content_sha256: str, category: str) -> Optional[Dict[str, str]]:
         """Returns the first-write record for (sha256(full_code), category), or None."""
@@ -2169,9 +2233,10 @@ def is_eval_holdout(record: Dict[str, Any], ratio: float) -> bool:
 # can still grow: (a) the .corrupt sidecars themselves — bounded by
 # the number of DISTINCT torn lines ever observed (ordered-dedup
 # merge; an operator can inspect and delete them, they are never
-# re-read as data), and (b) content_index / content_category rows —
-# one per distinct content sha ever claimed, the deliberate price of
-# global split stability (never rebuilt, never purged). Compaction
+# re-read as data), and (b) content_index / content_category /
+# canonical_owner rows — one per distinct content sha (or canonical
+# key) ever claimed, the deliberate price of global split stability
+# (never rebuilt, never purged). Compaction
 # cost note (carried R-2/R-14): materializing the split files re-reads
 # and re-writes the whole category staging set, O(corpus) x 2 per
 # category per run — the fixed price of "staging is the source of
@@ -2254,6 +2319,63 @@ def _record_content_sha(record: Dict[str, Any]) -> Optional[str]:
     if not isinstance(code, str) or not code:
         return None
     return _content_sha256(code)
+
+
+# NEAR-2: token classes EXCLUDED from the canonical content key — pure
+# formatting noise (comment text, blank/structural newlines, indentation
+# structure) that must NOT influence split ownership. Every other token's
+# string is preserved verbatim (tokenize never rewrites tok.string), so
+# string contents survive and any real token difference changes the key.
+# ENCODING never appears on the generate_tokens (str) path and ENDMARKER
+# carries no code text; both are skipped for belt-and-braces symmetry.
+_CANONICAL_SKIP_TOKENS = frozenset(
+    {
+        tokenize.COMMENT,
+        tokenize.NL,
+        tokenize.NEWLINE,
+        tokenize.INDENT,
+        tokenize.DEDENT,
+        tokenize.ENCODING,
+        tokenize.ENDMARKER,
+    }
+)
+
+
+def _canonical_content_key(text: str) -> str:
+    """
+    NEAR-2: canonical content identity for split ownership.
+
+    Maps formatting variants of the same code — whitespace, indentation,
+    comment and blank-line differences — to ONE key, without touching the
+    stored full_code or the exact-content identity `_content_sha256`:
+    tokenize the text and hash the token stream minus the formatting
+    tokens (COMMENT/NL/NEWLINE/INDENT/DEDENT/ENCODING/ENDMARKER), joined
+    with a single space. Token strings are preserved verbatim, so string
+    contents are part of the key and a token difference always changes it
+    (exact-identical code trivially shares the key).
+
+    Corpus records are AST-verified upstream, so the tokenize path is the
+    NORMAL path. Prose and short code tokenizes fine; the fallback is for
+    text the tokenizer cannot stream — non-Python QA prose containing
+    tokenizer-hostile characters (e.g. an unmatched quote) and invalid
+    code (tokenize.TokenError / SyntaxError / IndentationError): it keys
+    on whitespace-normalized raw text — still pure and deterministic.
+
+    Pure and idempotent: no globals, no I/O, same input -> same key.
+    """
+    try:
+        tokens = [
+            tok.string
+            for tok in tokenize.generate_tokens(io.StringIO(text).readline)
+            if tok.type not in _CANONICAL_SKIP_TOKENS
+        ]
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        tokens = None  # non-Python / invalid text -> fallback below
+    if tokens is None:
+        return hashlib.sha256(
+            re.sub(r"\s+", " ", text).strip().encode("utf-8")
+        ).hexdigest()
+    return hashlib.sha256(" ".join(tokens).encode("utf-8")).hexdigest()
 
 
 def _read_jsonl(path: Path) -> List[Dict[str, Any]]:
@@ -2614,10 +2736,15 @@ def _compact_category(out_dir: Path, category: str, state_db: HarvesterStateDB, 
     - Content-level dedup: identical sha256(full_code) is physically
       impossible to duplicate in the materialized output (compaction is the
       ultimate dedup authority — it also collapses any staging duplicates).
-    - The split side of every record comes from its content_index ownership
-      claim (stored split wins, R-4 invariant); claimless content (legacy
-      migration) is assigned and claimed here. content_index is NEVER
-      rebuilt or purged.
+    - The split side of every record comes from its CANONICAL content's
+      ownership claim (NEAR-2): the first-seen content sha for a canonical
+      key (formatting-insensitive _canonical_content_key) owns the key,
+      and every formatting variant follows the owner's claimed split —
+      whitespace/indentation/comment variants of the same code can never
+      straddle train/eval. Unique records own themselves, so their split
+      is unchanged. claimless owner content (legacy migration) is
+      assigned and claimed here. content_index is NEVER rebuilt or
+      purged; canonical_owner is claimed once per key, never rewritten.
     - The content_category presence ledger is rebuilt from this category's
       materialized corpus — a derived cache — which structurally repairs
       phantom presence rows (claims with no physical backing).
@@ -2637,12 +2764,27 @@ def _compact_category(out_dir: Path, category: str, state_db: HarvesterStateDB, 
     presence_rows: List[Tuple[str, str, str, str]] = []
     now = datetime.now(timezone.utc).isoformat()
     for content_sha, rec in corpus.items():
-        claim = state_db.lookup_content(content_sha)
+        # NEAR-2: split ownership at the CANONICAL-content level.
+        # Formatting variants of the same code (whitespace / indentation /
+        # comment differences -> one canonical key) share ONE owner: the
+        # first-seen variant in this deterministic staging order claims the
+        # canonical key, and every later variant follows the OWNER's
+        # exact-content split claim. Unique records own themselves (their
+        # first-seen content sha IS the owner), so their split is exactly
+        # what it was before NEAR-2. Variants are never deleted or merged;
+        # presence rows keep each record's OWN exact sha, and the exact-
+        # content dedup guard above is untouched.
+        canonical_key = _canonical_content_key(rec["full_code"])
+        owner_sha = state_db.lookup_canonical_owner(canonical_key)
+        if owner_sha is None:
+            state_db.claim_canonical_owner(canonical_key, content_sha)
+            owner_sha = content_sha
+        claim = state_db.lookup_content(owner_sha)
         if claim is not None:
             split = claim["split"]
         else:
             split = "eval" if is_eval_holdout(rec, holdout_ratio) else "train"
-            state_db.claim_content(content_sha, split, str(rec.get("source_dataset") or "unknown"), category)
+            state_db.claim_content(owner_sha, split, str(rec.get("source_dataset") or "unknown"), category)
         (eval_records if split == "eval" else train_records).append(rec)
         ds_id = str(rec.get("source_dataset") or "unknown")
         seen_at = str(rec.get("harvested_at") or now)

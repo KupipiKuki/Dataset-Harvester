@@ -380,11 +380,15 @@ Owner resolution of the post-LIVE-2 findings:
   The one out-of-fence edit (`tests/test_remediation_r9.py`, additive key-order
   pin) was accepted by both gates as forced by DOC-2.
 - `NEAR-1` measured the 13,657-record corpus (`qa_qc/reports/NEAR-1_corpus_measurement.md`):
-  **272 near-duplicate pairs** (94 at J ≥ 0.9), **69 of them cross-split** —
-  formatting/whitespace variants of the same code straddling train/eval. The
+  **272 near-duplicate pairs** (94 at J ≥ 0.9), **69 of them cross-split**. The
   exact-content guarantee is intact; this is A-1 residual 1, now quantified.
-  **D-4 recommendation flips to implement**: a normalized-content dedup key
-  (`NEAR-2`) with a migration note, acceptance = the 69 pairs collapse to 0.
+  **Correction (2026-11-30):** the first write-up implied all 69 were formatting
+  variants; the measured decomposition is **9 canonical-key + 60
+  token-differing** (13 at J ≥ 0.9, 2 at ≥ 0.95).
+- **NEAR-2** (canonical split ownership) closed the 9 formatting pairs to **0**
+  with no record loss. The 60 token-differing pairs need approximate
+  ownership; **NEAR-3 is scheduled** (choose T = 0.9 or 0.95 deliberately).
+  A broader exact key over-merges 1,725 records (QAQC), so it is rejected.
 
 ### 2026-11-30 — HYG-1 done; TEST-1 in progress
 
@@ -398,6 +402,23 @@ Owner resolution of the post-LIVE-2 findings:
   `sys.exit(0)` — a blind spot the auditor found in iteration 1 and the final
   gate verified with independent mutants. Suite **642 passed / 1 skipped**;
   pyflakes 0; probes unchanged; probe and module hash-identical to HEAD.
-- Remaining adopted work: **`SPLIT-1`** (module split). New from the live data:
-  **`NEAR-2`** (normalized dedup; 69 cross-split pairs) and the four QA
-  categories. `JAVA-1` remains the gate for ever adding java.
+- **NEAR-2 complete** (2 iterations): canonical-content split ownership
+  (schema v6, first-owner-wins, no record loss). Same-canonical-key cross-split
+  pairs **9 → 0**; the 60 token-differing residual is documented below.
+  Suite **661 passed / 1 skipped**.
+- Remaining adopted work: **`SPLIT-1`** (module split, next dedicated session),
+  **`NEAR-3`** (approximate ownership for the 60 residual pairs), and the four
+  QA category passes (running next). `JAVA-1` remains the gate for java.
+
+### 2026-11-30 — final decisions (owner)
+
+| Item | Resolution | Consequence |
+|---|---|---|
+| **SPLIT-1** | **Next dedicated session** | The 5,899-line split (design B, one stage per commit) gets its own cycle and rollback window; the current endpoint stays stable |
+| **NEAR-2** | **Implement now; acceptance re-scoped 2026-11-30** | Canonical-content split ownership (first-owner-wins, no record deletion); acceptance = **0 same-canonical-key cross-split pairs** (the 9 formatting pairs); the 60 token-differing residual is documented and handed to **NEAR-3** |
+| **QA categories** | **Run all four now** | physics, chemistry, biology, electrical on `configs/production_categories.yaml`; passthrough freshness documented; run **after** NEAR-2 lands so every pass uses one code state |
+| **JAVA-1** | Unchanged gate | java is not run until a built-in freshness check exists |
+
+Ordering note: NEAR-2 precedes the QA passes deliberately — a live harvest must
+not run while the module is being edited, and all four passes should be produced
+by the same code state.

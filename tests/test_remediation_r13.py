@@ -853,7 +853,7 @@ def test_migration_v4_to_v5_creates_cache_table(tmp_path):
     db_path = str(tmp_path / "v4.db")
     _seed_v4_db(db_path)
 
-    assert gh.SCHEMA_VERSION == 5
+    assert gh.SCHEMA_VERSION == 6
     db = HarvesterStateDB(db_path)  # migrates: table created + version bumped
     tables = {
         row[0]

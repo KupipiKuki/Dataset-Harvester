@@ -1368,7 +1368,9 @@ def test_migration_v4_to_v5_preserves_every_field_full_compare(tmp_path):
     db = HarvesterStateDB(db_path)  # migrates 4 -> 5
 
     after = _snapshot(db_path)
-    assert set(after) - set(before) == {"schema_map_cache"}  # the only new table
+    # the only new tables: schema_map_cache (v5) + canonical_owner (v6,
+    # NEAR-2's canonical-content split-ownership table)
+    assert set(after) - set(before) == {"schema_map_cache", "canonical_owner"}
     for table, rows in before.items():
         if table == "content_category":
             continue  # the version-gated backfill mirror is the designed delta
