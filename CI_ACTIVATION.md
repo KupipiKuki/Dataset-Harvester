@@ -1,9 +1,20 @@
 # CI activation checklist
 
-Current state (2026-11-29): the **local** repository is initialized and carries
-the audit chain through `e1f3c40` (R-16 is `12e46db`). There is **no remote**, so
-GitHub Actions has never executed — the one R-16 acceptance clause that only a
-push can satisfy.
+**Activated 2026-11-30.** Remote: `https://github.com/KupipiKuki/Dataset-Harvester`
+(public, Apache-2.0 from the initial commit). The local history was pushed as
+**`main`**; the temporary `master` branch used for the first push was deleted and
+`main` is the repository default. Workflow: `.github/workflows/ci.yml` (triggers on
+every push and pull request).
+
+**First run: SUCCESS** — [run 46328096542](https://github.com/KupipiKuki/Dataset-Harvester/actions/runs/46328096542)
+completed green: `lint`, `test (3.11)`, `test (3.13)`, `test (3.14)`, and `speed`
+(best-of-3) all succeeded. This satisfies the R-16 acceptance clause **C1 "CI
+green on push"**, previously "static + local-equivalent". Evidence is recorded in
+`qa_qc/cycle_log.md` under the CI activation entry.
+
+The previous state (recorded 2026-11-29) was: local repository only, audit chain
+through `e1f3c40` (R-16 `12e46db`), no remote, GitHub Actions never executed —
+the one R-16 acceptance clause that only a push can satisfy.
 
 ## 1. Create the remote repository
 

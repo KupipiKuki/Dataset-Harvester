@@ -4,8 +4,9 @@
 |---|---|
 | Document date | 2026-11-29 |
 | Repo | `O:\Data\Programming\Github\Dataset Harvester` |
-| Branch | `master` (local only; the owner is creating a remote — see `CI_ACTIVATION.md`) |
-| HEAD | **`1d26399`** + this handoff commit — LIVE-1 closed (`18b301d` task commit); live re-run recorded |
+| Branch | `main`, tracking `origin` — `https://github.com/KupipiKuki/Dataset-Harvester` (public, Apache-2.0; CI active, see `CI_ACTIVATION.md`) |
+| HEAD | **`7793cfa`** + this docs commit — LIVE-1 closed (`18b301d`), live re-run recorded, pushed to `main` |
+| CI | **green on push** — run `46328096542`: lint + test (3.11/3.13/3.14) + speed all success |
 | Working tree | clean except `qwen-filesystem-mcp-reference.md` (owner file, untracked) |
 | Module | `gemma_dataset_harvester.py`, 5,899 lines, `HARVESTER_VERSION = "0.9.0-live1"`, `SCHEMA_VERSION = 5` |
 | Tests | **619 passed, 1 skipped** |
@@ -59,9 +60,10 @@
    staging; re-harvest re-stages and the self-presence rewrite preserves the corpus.
 
 **Open items:** the module split plan (deferred), MinHash (deferred), the external
-auditor package (stub only), the R-14 speed residual, the future
-`code_fence_policy` knob (prose preambles / loose fences), and the git remote/CI
-activation. None block a run.
+auditor package (stub only), the R-14 speed residual, and the future
+`code_fence_policy` knob (prose preambles / loose fences). The git remote and CI
+are **activated** (`origin/main`, first push green — `CI_ACTIVATION.md`). None
+block a run.
 
 **Do not:** edit source/tests/probes as the orchestrator; weaken tests; change the
 speed test/threshold/`_SIM_LLM_MS`; commit `live_smoke/` or `harvester_state.db`.
@@ -126,6 +128,10 @@ python qa_qc/probe_findings.py
 
 # 5. CLI surface
 python gemma_dataset_harvester.py --help
+
+# 6. CI (remote: origin/main, public)
+#    First push run 46328096542: lint + test (3.11/3.13/3.14) + speed all green.
+#    https://github.com/KupipiKuki/Dataset-Harvester/actions
 ```
 
 Coverage was **99%** at R-14 and re-measured **99%** at the R-16 gate (1666 statements / 22 missed). Re-measure with:
@@ -168,6 +174,7 @@ python -m coverage report -m
 | `e1f3c40` | A-1 | audit-closure addendum |
 | `18b301d` | LIVE-1 | fence stripping before verification — first live defect closed |
 | `1d26399` | live | LIVE-1 re-run recorded (quarantine 130→41, corpus 196→247) |
+| `7793cfa` | remote | adopt `main` as the default branch; keep the Apache-2.0 `LICENSE` from the initial commit; push to GitHub |
 
 ### 3.2 Historical: the R-16 delivery (committed in `12e46db`)
 
