@@ -5,14 +5,14 @@
 | Document date | 2026-11-29 |
 | Repo | `O:\Data\Programming\Github\Dataset Harvester` |
 | Branch | `main`, tracking `origin` — `https://github.com/KupipiKuki/Dataset-Harvester` (public, Apache-2.0; CI active, see `CI_ACTIVATION.md`) |
-| HEAD | **`22ce978`** + this docs commit — LIVE-1 closed, live re-run recorded, remote/CI active, completion sub-plan on file |
-| Plan | **`COMPLETION_SUBPLAN.md`** — 12 owner decisions adopted 2026-11-30; Waves 0-4 (next: `LIVE-2` production harvest) |
-| CI | **green on push** — run `46328096542`: lint + test (3.11/3.13/3.14) + speed all success |
+| HEAD | **`002177d`** + this docs commit — LIVE-1/2/3/4, DOC-1/2, CI-1, META-1, TEST-1, NEAR-1/2 closed; remote/CI active |
+| Plan | **`COMPLETION_SUBPLAN.md`** — all decisions adopted; remaining: `SPLIT-1` (next session), `NEAR-3`, four QA passes |
+| CI | **green on push** — latest run `46356554924`: lint + test (3.11/3.13/3.14) + speed all success |
 | Working tree | clean except `qwen-filesystem-mcp-reference.md` (owner file, untracked) |
-| Module | `gemma_dataset_harvester.py`, 5,899 lines, `HARVESTER_VERSION = "0.9.0-live1"`, `SCHEMA_VERSION = 5` |
-| Tests | **619 passed, 1 skipped** |
+| Module | `gemma_dataset_harvester.py`, 6,146 lines, `HARVESTER_VERSION = "0.9.0-live5"`, `SCHEMA_VERSION = 6` |
+| Tests | **661 passed, 1 skipped** |
 | Probes | **0/13 confirmed**; `--expect-fixed` exits 0 |
-| Bands | P0 ✅ · P1 ✅ · P2 ✅ · P3 ✅ · A-1 ✅ · **LIVE-1 ✅** — audit backlog closed; first live defect closed |
+| Bands | P0 ✅ · P1 ✅ · P2 ✅ · P3 ✅ · A-1 ✅ · **LIVE-1…4 ✅** · **NEAR-2 ✅** — audit backlog closed; live defects and the formatting near-dup class closed |
 | Cycle transport | **in-harness rig restored** (`.opencode/`); portable handoffs remain canonical. Coder `opencode-go/glm-5.3-flash` · QAQC `opencode-go/minimax-m3.1-flash` · Auditor `opencode-go/qwen3.8-flash` |
 
 > **State:** R-16 was committed (`12e46db`) and the cycle closed (`e1f3c40`).
@@ -34,7 +34,7 @@
    ```powershell
    git log -1 --oneline
    git status --porcelain
-   python -m pytest tests -q                       # expect 619 passed, 1 skipped
+   python -m pytest tests -q                       # expect 661 passed, 1 skipped
    python qa_qc/probe_findings.py --expect-fixed   # expect exit 0
    ```
 
@@ -63,11 +63,12 @@
    COUNT-CAPPED and already re-eligible. Deleting a state row never deletes
    staging; re-harvest re-stages and the self-presence rewrite preserves the corpus.
 
-**Open items:** the module split plan (deferred), MinHash (deferred), the external
-auditor package (stub only), the R-14 speed residual, and the future
-`code_fence_policy` knob (prose preambles / loose fences). The git remote and CI
-are **activated** (`origin/main`, first push green — `CI_ACTIVATION.md`). None
-block a run.
+**Open items:** **`SPLIT-1`** (module split, next dedicated session),
+**`NEAR-3`** (approximate ownership for the 60 token-differing pairs), the
+external auditor package (stub kept), the R-14 speed residual (closed for
+monitoring), and the future `code_fence_policy` knob (prose preambles / loose
+fences / docstring fences). The git remote and CI are **activated**
+(`origin/main`, green on push). None block a run.
 
 **Do not:** edit source/tests/probes as the orchestrator; weaken tests; change the
 speed test/threshold/`_SIM_LLM_MS`; commit `live_smoke/` or `harvester_state.db`.
@@ -96,6 +97,7 @@ What exists now, end-to-end:
 - **A schema-map cache** keyed by column fingerprint + category (skips the LLM when columns are unchanged).
 - **R-16 ops baseline** (committed `12e46db`): packaging (`pyproject.toml`), CI workflow, logging migration, `ensure_ascii=False` paired with newline-exact readers, run lockfile (exit code 2), `.tmp` sweep, operator recovery CLI (`--recover`, `--clear-schema-cache`, `--no-schema-cache`, `--list-deadletters`, `--unlock`), probe sentinel, and the carried precision fixes.
 - **LIVE-1 fence normalization** (committed `18b301d`): `normalize_row` strips exactly one wrapping markdown fence (optional language tag; blanks outside the pair ignored; byte-identical when unfenced; CRLF→LF only on strip) before the raw-code slicer, record construction, and the `python_ast` verifier. Live effect: quarantine 130 → 41, corpus 196 → 247, `flytech/python-codes-25k` `HARVESTED_EMPTY` → `HARVESTED`.
+- **NEAR-2 canonical split ownership** (committed `002177d`, schema v6): a tokenize-based canonical key ignores comments/whitespace/indentation but preserves string and token content; a global `canonical_owner` table routes each record's split through its first-seen owner. Formatting near-duplicate leaks 9 → 0, no record loss. The 60 token-differing residual is scheduled as NEAR-3.
 
 **Remaining work: none required.** R-16 (`12e46db`) and the A-1 addendum (`e1f3c40`) discharged the remediation mandate; LIVE-1 (`18b301d`) closed the first live defect and its re-run is recorded (`1d26399`). What remains is the owner-decision list (§8) and optional deferred work (§0).
 
@@ -108,7 +110,7 @@ Run these from the repo root. Expected values are what the current tree produces
 ```powershell
 # 1. Full suite
 python -m pytest tests -q
-# → 619 passed, 1 skipped (LIVE-1 added 10)
+# → 661 passed, 1 skipped
 #   STATUS (2026-11-30): the bimodality did not reproduce after R-16.
 #   3/3 local samples at 3.19-3.28x and CI best-of-3 green (run 46328096542).
 #   Closed with monitoring per COMPLETION_SUBPLAN D-7; the test, the 3.0
@@ -234,7 +236,7 @@ run(argv)
   train.jsonl / eval.jsonl / quarantine.jsonl / revised.jsonl   (materialized)
   .staging/…                                                    (versioned per-dataset staging)
   .staging/…/<name>.corrupt                                     (torn-line hygiene, R-6/R-16)
-<state_db>            SQLite, PRAGMA user_version = 5
+<state_db>            SQLite, PRAGMA user_version = 6
 <state_db>.lock       run lockfile (pid/mode/start time; 7-day stale auto-replace)
 harvest_manifest.json  run header + per-category summaries + per-dataset entries + notes
 ```
@@ -252,12 +254,13 @@ Rules that must not be broken: one shared consecutive-failure streak; any `(sha,
 
 ### 4.4 Schema
 
-`SCHEMA_VERSION = 5`. Migrations are `user_version`-gated and idempotent:
+`SCHEMA_VERSION = 6`. Migrations are `user_version`-gated and idempotent:
 
 - v2: versioned staging/compaction
 - v3: `next_eligible_at` (R-5)
 - v4: `license` column (R-8)
 - v5: `schema_map_cache` table (R-13)
+- v6: `canonical_owner` table (NEAR-2)
 
 ### 4.5 CLI
 
@@ -307,7 +310,7 @@ remediation mandate. R-16 is committed at **`12e46db`** with its full evidence t
 | Auditor report | `qa_qc/reports/R-16_iter2_audit.md` (APPROVE, 0 required changes) |
 | Raw evidence | `qa_qc/reports/logs/` + the three manifests |
 
-Final gate at R-16: **609 passed, 1 skipped** (619 after LIVE-1); **99%** coverage (1666 stmts then / 1678 now, 22 missed);
+Final gate at R-16: **609 passed, 1 skipped** (661 after NEAR-2); **99%** coverage (1666 stmts then / 1712 now, 22 missed);
 probes **0/13** (default exit 1, sentinel exit 0); tree audit PASS.
 
 **Two flags, both adjudicated:** (1) falsification method — **CLOSED**; the
@@ -359,7 +362,7 @@ CLOSED" and durable rulings D1-D7). Kept for the record with its resolution:
 1. **Module split plan** — **resolved**: `MODULE_SPLIT_PLAN.md` exists (design A/B,
    staged execution); the split is deferred by owner decision D-5
    (`COMPLETION_SUBPLAN.md` §3) to after the first production harvest. Module is
-   **5,899 lines** at this HEAD.
+   **6,146 lines** at this HEAD.
 2. **L-7 second half** (`server_close()`) — **resolved: explicit DROP** (durable
    ruling D2): `shutdown()` stops the serve loop, the thread is a daemon, the
    socket is released at process exit, and the suite is green in both worlds.
@@ -467,11 +470,11 @@ See §8. The main candidates: run a first live harvest, decide the record budget
 | 5 | Python-version-dependent behavior (3.12 tokenization, decorator anchoring) | portability | CI matrix 3.11/3.13/3.14; pins exist for 3.14 |
 | 6 | Legacy pre-R-16 corpora byte-diff on re-materialization for non-ASCII records | migration | documented; no live corpus existed at change time |
 | 7 | Pre-fix historical attribution limits (append-era records) | provenance | documented at R-2; one-time |
-| 8 | Module is 5,899 lines; plan on file, split not executed | maintainability | **decided/deferred** (D-5): `MODULE_SPLIT_PLAN.md` design B runs as `SPLIT-1` after the first production harvest |
+| 8 | Module is 6,146 lines; plan on file, split not executed | maintainability | **decided/deferred** (D-5): `MODULE_SPLIT_PLAN.md` design B runs as `SPLIT-1` after the first production harvest |
 | 9 | Live-harvest behavior of the full catalog | integration | **partially closed**: 3 live runs on python (smoke, 31B retry, LIVE-1 re-run) — 247 records, exit 0; full-catalog behavior is the `LIVE-2` production run |
 | 10 | CI execution | ops | **closed 2026-11-30**: green on push twice (`46328096542`, `46328352807`); remote `origin/main` |
 | 11 | `datasets` compatibility evidence is documentary, not test-pinned | ops | **closing**: CI installs it on 3.11/3.13/3.14 (`-e ".[dev]"`); `CI-1` adds an explicit import + version print |
-| 12 | Coverage figure | quality | **measured after LIVE-1: 99% (1678 stmts / 22 missed)**; residue is defensive/entry-point only |
+| 12 | Coverage figure | quality | **measured after NEAR-2: 99% (1712 stmts / 22 missed)**; residue is defensive/entry-point only |
 | 13 | **R-14 speed leg: the ~2.0 s slow mode did not reproduce in QAQC iteration 2, the orchestrator re-run, or the auditor run.** Both trees were tight and overlapping; 0/3 fail each. Earlier R-16-only samples (2.28/2.37x, parallel 8.05–8.40 s) remain unexplained | correctness / perf | **carried to A-1** (auditor ruling). Not disproven; three warm-session samples per tree cannot exclude an intermittent mode. Not to be fixed by editing the test, the 3.0 threshold or `_SIM_LLM_MS`. **2026-11-30: 3/3 local samples 3.19-3.28x and CI best-of-3 green; closed for monitoring per D-7** |
 | 14 | Seven pre-existing tracked files have CRLF in the working tree while their blobs are LF (git reports them clean; `core.autocrlf` is overridden to false locally). They are not R-16 changes | hygiene | recorded as INFO by `qa_qc/tree_audit.py`; a future repo-wide `--renormalize` is optional, not part of R-16 |
 
@@ -587,7 +590,7 @@ If a task exhausts 3 iterations: stop, write a BLOCKED entry in `qa_qc/cycle_log
 
 | Path | Role |
 |---|---|
-| `gemma_dataset_harvester.py` | the entire pipeline (5,899 lines) |
+| `gemma_dataset_harvester.py` | the entire pipeline (6,146 lines) |
 | `categories.yaml` | category roster + harvester config (validated; unknown keys rejected) |
 | `AUDIT_REPORT.md` | findings, optimizations, §6 backlog of record |
 | `REMEDIATION_PLAN.md` | binding per-task briefs + carried auditor addenda + band criteria |
