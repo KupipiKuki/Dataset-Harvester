@@ -236,3 +236,50 @@ Reading: the pipeline is production-ready for the verified python path —
 13k records, leak-free splits, no `GEMMA_ERROR` left, 0/2,712 wrapped-fence
 quarantines. The remaining yield lever is prose-prefixed code (`LIVE-3`), and
 the remaining roster decision is power_systems (`D-13`).
+
+## 2026-11-30 — LIVE-3 live re-run (0.9.0-live3, python only)
+
+`LIVE-3` (commit `ac6efc2`) extracts the first fenced block when prose precedes
+it. The six owning datasets were re-qualified (five `HARVESTED` rows deleted;
+`jtatman/combined_coder_python` was already `HARVESTED_EMPTY`, count-capped), and
+the python category re-ran. Exit 0; 60 checked, 47 settled, 6 harvested,
+**753 new records (670 train / 83 eval)**.
+
+| Measure | Before LIVE-3 | After | Delta |
+|---|---|---|---|
+| Corpus (python) | 13,009 (11,727 / 1,282) | **13,657 (12,302 / 1,355)** | **+648** |
+| Quarantine queue | 4,745 | **4,539** | **−206** |
+| Quarantine events with prose+fence | 691 | **69** | **−622** |
+| Wrapping-fence quarantines | 0 | 0 | 0 |
+
+Per owner:
+
+| Dataset | Before | After |
+|---|---|---|
+| `jtatman/combined_coder_python` | `HARVESTED_EMPTY`, 0 saved / 225 q | **`HARVESTED`**, 70 / 19 q |
+| `jtatman/python-code-dataset-500k` | `HARVESTED`, 11 / 225 q | `HARVESTED`, **500** (cap) / 18 q |
+| `Programming-Language/codeagent-python` | `HARVESTED`, 52 / 214 q | `HARVESTED`, **140** / 34 q |
+| `jean1/45k_python_code_chinese_instruction` | `HARVESTED`, 500 / 66 q | `HARVESTED`, 500 / **0 q** |
+| `ananyarn/Algorithm_and_Python_Source_Code` | `HARVESTED`, 329 / 69 q | 329 / 68 q (the predicted ~1 drop) |
+| `ronantakizawa/python-code-instructions-japanese` | `HARVESTED`, 359 / 90 q | 360 / 89 q |
+
+Notes:
+
+- The gains exceed the auditor's ~280-record estimate because the
+  `HARVESTED_EMPTY` datasets (led by `jtatman/combined_coder_python`, whose 225
+  quarantine events were not all in the 691-owner count) also recovered, and
+  `jtatman/python-code-dataset-500k` filled to its 500 cap.
+- `ananyarn` and `ronantakizawa` each lost one previously-harvested record: the
+  auditor's real-corpus differential predicted exactly this class (2 stored
+  records change to a body that fails parsing). Net corpus still +648; no
+  corrupt record was harvested.
+- Three datasets reached `YIELD_EXHAUSTED` (the zero-yield cap) and four remain
+  `HARVESTED_EMPTY`; their residual records have no fence at all and are
+  correctly quarantined.
+- 69 prose+fence events remain in staging from datasets not re-qualified in this
+  pass; a future re-qualification would recover them. 0 wrapping fences remain.
+
+Reading: LIVE-3 is closed. The python corpus is **13,657 records** with a
+**4,539**-record quarantine queue; the remaining yield work is the deferred
+`code_fence_policy` (multi-line/docstring fences, whitespace bodies) and the
+zero-result discovery warning (`LIVE-4`).

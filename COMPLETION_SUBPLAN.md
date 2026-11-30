@@ -353,7 +353,7 @@ Owner resolution of the post-LIVE-2 findings:
     queue depth).
 - CI at the LIVE-2 record commit `6b4143c`: **green** (run `46338662645`).
 
-### 2026-11-30 — LIVE-3 code done (live re-run pending)
+### 2026-11-30 — LIVE-3 done (live re-run recorded)
 
 - `LIVE-3` implemented, QAQC PASS, auditor **APPROVE** with 0 required changes:
   `_strip_code_fence` now extracts the first fenced block when prose precedes it;
@@ -366,5 +366,8 @@ Owner resolution of the post-LIVE-2 findings:
   recovery is **~280 unique records**, not the 499 event headline.
 - Recorded limitation (for the future `code_fence_policy`): a flush-left fenced
   docstring inside real code can be extracted and truncated — fresh but lossy.
-- Next: the LIVE-3 live re-run (delete the six owner rows; record the measured
-  recovery), then the LIVE-4 + DOC-2 cycle.
+- Live re-run recorded: corpus **13,009 → 13,657 (+648)**, quarantine queue
+  **4,745 → 4,539**, prose+fence quarantine events **691 → 69**. The two
+  single-record drops are the auditor-predicted class (changed to a parse-failing
+  body, never a corrupt harvest). CI green on the task commit (`46347064213`).
+- Next: the LIVE-4 + DOC-2 cycle.
