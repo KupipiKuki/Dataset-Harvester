@@ -187,12 +187,16 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   (500 chars) before it can reach a cache row, and the harvest
   summary gains per-category max_chars + freshness_strategy scalars
   (the G4 passthrough-visibility closure). HARVESTER_VERSION is
-  0.9.0-live5 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
+  0.9.0-live6 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
   extraction when prose precedes it; LIVE-4 zero-candidate discovery
   warning + the DOC-2 quarantine-semantics manifest note; NEAR-2
   canonical-content split ownership — formatting variants of the same
   code share their first-seen owner's split, closing the measured
-  cross-split near-duplicate leak without deleting any record).
+  cross-split near-duplicate leak without deleting any record; the
+  canonical key's non-Python fallback is interpreter-stable — a
+  non-whitespace tokenize.ERRORTOKEN routes to the fallback like the
+  exception path, because Python 3.11 yields ERRORTOKENs where 3.12+
+  raises).
 """
 
 import argparse
@@ -692,7 +696,12 @@ SCHEMA_VERSION = 6
 # warning + the DOC-2 quarantine-semantics manifest note). NEAR-2 ->
 # "0.9.0-live5" (canonical-content split ownership: formatting variants
 # of the same code share their first-seen owner's split at compaction;
-# no record deletion, no full_code/content-hash/schema change).
+# no record deletion, no full_code/content-hash/schema change). NEAR-2
+# iteration 3 -> "0.9.0-live6" (interpreter-stable canonical key: a
+# non-whitespace tokenize.ERRORTOKEN routes to the whitespace-collapse
+# fallback exactly like the exception path — Python 3.11's lenient
+# tokenizer yields ERRORTOKENs where 3.12+ raises, which previously
+# made the fallback contract version-dependent).
 #
 # Re-qualification truthfulness (LIVE-1 auditor commit-gate): this
 # constant is consulted by NO eligibility path — needs_harvest() keys
@@ -708,7 +717,7 @@ SCHEMA_VERSION = 6
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live5"
+HARVESTER_VERSION = "0.9.0-live6"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -2358,17 +2367,48 @@ def _canonical_content_key(text: str) -> str:
     NORMAL path. Prose and short code tokenizes fine; the fallback is for
     text the tokenizer cannot stream — non-Python QA prose containing
     tokenizer-hostile characters (e.g. an unmatched quote) and invalid
-    code (tokenize.TokenError / SyntaxError / IndentationError): it keys
-    on whitespace-normalized raw text — still pure and deterministic.
+    code: it keys on whitespace-normalized raw text — still pure and
+    deterministic.
+
+    The fallback signal is TWO-SHAPED, and both shapes are checked
+    explicitly:
+      - Python 3.12+ (including this repo's 3.14 runtime): the tokenizer
+        RAISES (tokenize.TokenError / SyntaxError / IndentationError) on
+        such text.
+      - Python 3.11 is lenient: the same text tokenizes without raising
+        and surfaces the garbage as ERRORTOKENs. Any non-whitespace
+        ERRORTOKEN therefore means "this is not clean Python" and routes
+        to the same fallback (whitespace-only ERRORTOKENs, which 3.11
+        can emit for stray layout characters, are ignored). Valid
+        Python — the AST-verified corpus — never produces a
+        non-whitespace ERRORTOKEN, so this check changes NO corpus key
+        on ANY interpreter (fingerprint-verified on 3.11 and 3.14); it
+        exists because the leniency alone would make the documented
+        "non-Python -> fallback" contract version-dependent (observed:
+        3.14 key != 3.11 key for the same prose, before the explicit
+        check).
+
+    Canonical keys are PER-INTERPRETER by construction: the token stream
+    itself is CPython-version dependent (PEP 701 f-string tokenization
+    from 3.12; 3.11's CR leniency), so ~1.85% of the live corpus (253
+    AST-valid records at the fingerprint measurement) keys differently
+    on 3.11 than on 3.14. This is accepted, not hidden: the state DB and
+    staging tree are environment-local, the production runtime is 3.14,
+    and split ownership is stable within one environment. NO
+    cross-interpreter key identity is claimed or guaranteed.
 
     Pure and idempotent: no globals, no I/O, same input -> same key.
     """
+    tokens: Optional[List[str]] = []
     try:
-        tokens = [
-            tok.string
-            for tok in tokenize.generate_tokens(io.StringIO(text).readline)
-            if tok.type not in _CANONICAL_SKIP_TOKENS
-        ]
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.ERRORTOKEN and tok.string.strip():
+                # non-whitespace ERRORTOKEN (3.11 leniency): not clean
+                # Python -> the documented fallback, same as raising
+                tokens = None
+                break
+            if tok.type not in _CANONICAL_SKIP_TOKENS:
+                tokens.append(tok.string)
     except (tokenize.TokenError, SyntaxError, IndentationError):
         tokens = None  # non-Python / invalid text -> fallback below
     if tokens is None:

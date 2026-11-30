@@ -1073,7 +1073,7 @@ def test_harvester_version_bumped():
     """The twice-deferred bump landed (carried R-12/R-13 audits (b)):
     the run manifest marker names the R-16 state; r6's literal pin
     moved with it in the same change."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live5"
+    assert gh.HARVESTER_VERSION == "0.9.0-live6"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():

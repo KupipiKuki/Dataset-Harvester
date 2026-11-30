@@ -27,9 +27,11 @@ the owner-routing compaction did not exist there.
 """
 
 import hashlib
+import io
 import re
 import sqlite3
 import sys
+import tokenize
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -151,6 +153,49 @@ def test_canonical_key_non_python_prose_fallback_stable():
     # whitespace-variant prose -> same fallback key
     variant = "What is the capital of France?\nIt's Paris."
     assert gh._canonical_content_key(variant) == expected
+
+
+def test_canonical_key_prose_fallback_and_valid_python_token_path():
+    """Interpreter-stability pin (NEAR-2 iteration 3, Python 3.11 CI):
+    prose whose token stream carries a NON-WHITESPACE tokenize.ERRORTOKEN
+    takes the documented whitespace-collapse fallback — on 3.12+ the same
+    text RAISES (TokenError/SyntaxError) and reaches the fallback through
+    the exception path, so the key must be identical on both. Valid
+    Python never produces a non-whitespace ERRORTOKEN and must NOT take
+    the fallback: its key is the token-stream hash, not the whitespace-
+    normalized raw-text hash."""
+    prose = "What is the capital of   France?\nIt's Paris."
+    expected = hashlib.sha256(
+        re.sub(r"\s+", " ", prose).strip().encode("utf-8")
+    ).hexdigest()
+    # fallback on both interpreters (3.11: ERRORTOKEN; 3.12+: raises)
+    assert gh._canonical_content_key(prose) == expected
+    variant = "What is the capital of France?\nIt's Paris."
+    assert gh._canonical_content_key(variant) == expected
+
+    # explicit pin of the fallback SIGNAL being one of exactly two shapes:
+    # the tokenizer either RAISES (3.12+) or yields a non-whitespace
+    # ERRORTOKEN (3.11) for this prose — never a clean token stream
+    stream_errs = False
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(prose).readline):
+            if tok.type == tokenize.ERRORTOKEN and tok.string.strip():
+                stream_errs = True
+                break
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        stream_errs = True
+    assert stream_errs
+
+    # valid Python takes the TOKEN path: not the whitespace-normalized
+    # hash of its raw text, and formatting variants still share the key
+    assert gh._canonical_content_key(CODE) != hashlib.sha256(
+        re.sub(r"\s+", " ", CODE).strip().encode("utf-8")
+    ).hexdigest()
+    assert (
+        gh._canonical_content_key(CODE)
+        == gh._canonical_content_key("  " + CODE)
+        == gh._canonical_content_key("# note\n" + CODE)
+    )
 
 
 def test_canonical_key_pure_and_idempotent():

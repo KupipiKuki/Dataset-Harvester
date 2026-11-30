@@ -254,3 +254,58 @@ Battery (observed):
   concurrent edits only: COMPLETION_SUBPLAN.md and
   qa_qc/reports/NEAR-1_corpus_measurement.md (NEAR-2 measurement correction +
   NEAR-3 scheduling, made by the owner session during this iteration; not mine).
+
+## Iteration 3 — Python 3.11 ERRORTOKEN fallback
+
+CI was red on 3.11: `test_canonical_key_non_python_prose_fallback_stable`
+failed. Confirmed locally on 3.11.18 (`$env:TEMP\venv311`): the tokenizer is
+lenient and YIELDS a non-whitespace `ERRORTOKEN` (observed strings `'?'` and
+`"'"`) for the prose fixture where the 3.14 tokenizer RAISES `TokenError`,
+so the documented "non-Python -> whitespace-collapse fallback" contract was
+version-dependent (different keys per interpreter).
+
+Module fix (behavior of valid-Python keys unchanged): in
+`_canonical_content_key`, a NON-WHITESPACE `ERRORTOKEN` in the stream now
+routes to the same whitespace-collapse fallback as the exception path
+(whitespace-only ERRORTOKENs ignored). Docstring documents the rule and the
+3.11-vs-3.12+ leniency (why the explicit check exists, not just the except).
+Nothing else changed: string contents preserved, token differences preserved,
+comments/formatting ignored, fallback regex unchanged. Observed: the prose
+fixture now keys `27f388d7…` on BOTH interpreters; valid Python keys
+(`2961b5dd…` for the CODE fixture) are identical on both and untouched.
+
+Tests: the existing 19 kept unweakened; one new
+`test_canonical_key_prose_fallback_and_valid_python_token_path` pins (a) the
+prose key == whitespace-normalized hash on BOTH interpreters, (b) the fallback
+SIGNAL is exactly one of the two shapes (raises, or yields a non-whitespace
+ERRORTOKEN — asserted by probing the stream), (c) valid Python does NOT take
+the fallback (key != whitespace-normalized hash) and token-path variants still
+share the key. NEAR-2 file: 20 tests.
+
+Version: `HARVESTER_VERSION` -> `"0.9.0-live6"`; docstring + version comment +
+r6:434 and r16:1076 literals updated.
+
+Cross-version verification (observed):
+- 3.14: `python -m pytest tests -q` -> **662 passed, 1 skipped**;
+  `tests/test_remediation_near2.py -v` -> **20 passed**; pyflakes 0;
+  probes 0/13 exit 1; `--expect-fixed` SENTINEL exit 0.
+- 3.11.18 venv: `pytest tests -q` -> **661 passed, 2 skipped** (same 663
+  collected, zero failures). The skip delta is pre-existing and documented,
+  not a regression: `test_remediation_r15.py:1442` is version-gated by design
+  ("3.12+ tokenizer ... on <=3.11 — R-16 CI matrix must cover 3.11"), plus the
+  freshness-auditor `importorskip` in that venv.
+  `tests/test_remediation_near2.py` -> 20 passed on 3.11. 3.11 pyflakes 0.
+- Real-corpus meter unchanged: records 13657, pairs_ge_0.9 94,
+  cross_split_pairs 60.
+
+Falsification (executed): worktree detached at `002177d`, only the new
+`tests/test_remediation_near2.py` copied in, run with the 3.11 venv:
+**2 failed, 18 passed** — the existing prose test AND the new ERRORTOKEN pin
+both fail there (reproducing the CI failure); worktree removed
+(`git worktree list` shows only main), no stash.
+
+Tree audit: PASS declaring `gemma_dataset_harvester.py,
+tests/test_remediation_near2.py, tests/test_remediation_r6.py,
+tests/test_remediation_r16.py` (+ report under the qa_qc/reports/ allowance).
+The orchestrator's `COMPLETION_SUBPLAN.md` edit was committed at fecc8ed and
+is no longer dirty. No live harvest run; nothing committed.
