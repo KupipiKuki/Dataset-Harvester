@@ -312,3 +312,13 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - gate: 637 passed / 1 skipped; pyflakes 0; probes 0/13 (sentinel exit 0); tree audit PASS (r9 added to --expect).
 - auditor: branch boundary 2-of-3 vs 3-of-3 verified; exactly one line per zero-candidate call; pathological query truncates to 800 chars, one line; sparse flag rides the manifest categories verbatim and never the dataset entries; DOC-2 note is factually accurate (event counter vs deduped queue); the r9 pin remains a strict exact-list assertion (it fails if the emission is removed).
 - carries: ops-doc note that ``discovery_empty`` is deliberately sparse; next-touch tests: per-dataset ``discovery_empty`` leak pin and the DOC-2 anchor-number pin.
+
+## TEST-1 - probe sentinel exit-semantics pin - DONE 2026-11-30
+- test-only. Iterations: 2 (auditor REJECT on iteration 1 -> iteration 2 APPROVE; 0 QAQC fails; cap usage 1 of 3).
+- iteration 1 pinned the fixed-state contract (default exit 1, sentinel exit 0, codes differ, wording) but not "sentinel exits 1 when a defect re-confirms"; a mutant with an unconditional ``sys.exit(0)`` in the sentinel branch passed all four pins. The auditor caught it empirically.
+- iteration 2 adds ``test_sentinel_exits_one_when_a_defect_reconfirms``: copy the module to a temp repo, apply the P2b async-slicer revert with a hard ``count(old) == 1`` drift assert, run the real probe with ``--expect-fixed``, assert exit 1 + exactly one BUG-CONFIRMED (P2b) + 12 INFO + ``PROBES COMPLETE: 1/13`` + the regression wording. Docstrings now map each D-10 failure mode to its owning pin.
+- files: ``tests/test_remediation_test1.py`` (5 subprocess pins), ``qa_qc/reports/TEST-1_iter{1,2}_{coder,qa,audit}.md``.
+- gate: **642 passed / 1 skipped**; pyflakes 0; probes 0/13 (default exit 1, sentinel exit 0); both worlds green; ``probe_findings.py`` and ``gemma_dataset_harvester.py`` hash-identical to HEAD.
+- non-vacuity (independent, QAQC and auditor): constant-0 sentinel -> only the new pin fails (the four fixed-state pins still pass); source drift -> loud count assert; missing probe -> all fail.
+- process note: the auditor's iteration-1 report carried one CR; normalized to LF (content unchanged) before commit; the iteration-2 report is LF.
+- carried: tighten the lead sentence to "one owning pin (or pin-set)" on the next touch; four drift-sensitive literals now documented as must-update-together (``0/13``, the two contract strings, the ``isinstance`` target at ``gemma_dataset_harvester.py:1565``).

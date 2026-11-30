@@ -385,3 +385,19 @@ Owner resolution of the post-LIVE-2 findings:
   exact-content guarantee is intact; this is A-1 residual 1, now quantified.
   **D-4 recommendation flips to implement**: a normalized-content dedup key
   (`NEAR-2`) with a migration note, acceptance = the 69 pairs collapse to 0.
+
+### 2026-11-30 — HYG-1 done; TEST-1 in progress
+
+- **HYG-1 complete**: the seven tracked files that carried CRLF in the working
+  tree were rewritten to LF; their blobs were already LF, so `git` reports no
+  content change and `CR = 0` now holds for all of them (the `tree_audit` INFO
+  class is gone).
+- LIVE-4 evidence artifacts (QAQC/auditor ad-hoc probes) committed.
+- **TEST-1 complete** (2 iterations): five subprocess pins, including the
+  re-confirm pin that catches a sentinel neutered to an unconditional
+  `sys.exit(0)` — a blind spot the auditor found in iteration 1 and the final
+  gate verified with independent mutants. Suite **642 passed / 1 skipped**;
+  pyflakes 0; probes unchanged; probe and module hash-identical to HEAD.
+- Remaining adopted work: **`SPLIT-1`** (module split). New from the live data:
+  **`NEAR-2`** (normalized dedup; 69 cross-split pairs) and the four QA
+  categories. `JAVA-1` remains the gate for ever adding java.
