@@ -402,10 +402,22 @@ Owner resolution of the post-LIVE-2 findings:
   `sys.exit(0)` — a blind spot the auditor found in iteration 1 and the final
   gate verified with independent mutants. Suite **642 passed / 1 skipped**;
   pyflakes 0; probes unchanged; probe and module hash-identical to HEAD.
-- **NEAR-2 complete** (2 iterations): canonical-content split ownership
+- **NEAR-2 complete** (3 iterations): canonical-content split ownership
   (schema v6, first-owner-wins, no record loss). Same-canonical-key cross-split
   pairs **9 → 0**; the 60 token-differing residual is documented below.
-  Suite **661 passed / 1 skipped**.
+  Iteration 3 fixed a real Python 3.11 CI failure (the lenient 3.11 tokenizer
+  emits non-whitespace `ERRORTOKEN`s where 3.12+ raises; the fallback is now
+  explicit). Suite **662 passed / 1 skipped** (3.14); 661/2 on 3.11 (same 663
+  collected; the extra skip is a pre-existing 3.12+ gate).
+- **Documented limitation (NEAR-3 input):** canonical keys are
+  **per-interpreter** — PEP 701 f-string tokenization and 3.11 CR leniency make
+  253 AST-valid records (~1.85%) key differently on 3.11 vs 3.14. The live DB
+  and staging are environment-local; the production runtime is 3.14; the leak
+  closure is per-interpreter. Also: the token path of comment-only code and the
+  fallback of whitespace-only text both hash the *empty join*, so the two key
+  spaces are not fully disjoint (benign on 3.14; the amplifier of one 13-member
+  false-merge group under a 3.11 view). NEAR-3 should consider path-tagged
+  hashing (which re-keys the owners table and needs its own migration).
 - Remaining adopted work: **`SPLIT-1`** (module split, next dedicated session),
   **`NEAR-3`** (approximate ownership for the 60 residual pairs), and the four
   QA category passes (running next). `JAVA-1` remains the gate for java.
@@ -422,3 +434,24 @@ Owner resolution of the post-LIVE-2 findings:
 Ordering note: NEAR-2 precedes the QA passes deliberately — a live harvest must
 not run while the module is being edited, and all four passes should be produced
 by the same code state.
+
+### 2026-11-30 — QA passes complete; new finding LIVE-5
+
+All four QA passes ran on `0.9.0-live6`, one category per run, exit 0:
+
+| Category | Corpus (train/eval) | Harvested | Rejected | Blocked | Empty | Dup-only | Load-error |
+|---|---|---|---|---|---|---|---|
+| physics | 4,519 (4,080/439) | 13 | 10 | 5 | 0 | 0 | 32 |
+| chemistry | 4,292 (3,894/398) | 17 | 10 | 3 | 0 | 0 | 30 |
+| biology | 3,745 (3,446/299) | 17 | 5 | 3 | 1 | 0 | 34 |
+| electrical | 2,992 (2,713/279) | 7 | 0 | 1 | 1 | 3 | 18 |
+
+Project corpus: **29,205 records** (python 13,657 + QA 15,548). QA freshness is
+the documented passthrough (unverified text); quarantine is 0 by construction.
+
+**New finding — LIVE-5 (proposed):** 92 of 114 QA `LOAD_ERROR` rows are
+`Bad split` — the loader assumes `split="train"` and these datasets expose a
+different split (or a config set). A split/config fallback would recover them.
+Recommendation: implement (0.5 dd), then re-qualify the `LOAD_ERROR` rows.
+Optional deployment choice: install `pdfplumber` / `torchcodec` for PDF/video
+datasets.

@@ -283,3 +283,48 @@ Reading: LIVE-3 is closed. The python corpus is **13,657 records** with a
 **4,539**-record quarantine queue; the remaining yield work is the deferred
 `code_fence_policy` (multi-line/docstring fences, whitespace bodies) and the
 zero-result discovery warning (`LIVE-4`).
+
+## 2026-11-30 — QA category passes (physics, chemistry, biology, electrical)
+
+First promoted passes for the four science/QA categories, one category per run
+(`--category <cat>`, `--timeout 900`), on `0.9.0-live6` after NEAR-2. All four
+exited **0**; no discovery errors.
+
+Each category uses a **passthrough** freshness verifier (`sympy_symbolic` /
+`factual_qa`), the documented no-op, so **quarantine is 0 by construction** —
+the schema gate (`REJECTED_BY_GEMMA`) and the license gate did the filtering.
+
+| Category | Checked | Harvested | Rejected | License-blocked | Empty | Dup-only | Load-error | Corpus (train/eval) |
+|---|---|---|---|---|---|---|---|---|
+| physics | 60 | 13 | 10 | 5 | 0 | 0 | 32 | **4,519** (4,080 / 439) |
+| chemistry | 60 | 17 | 10 | 3 | 0 | 0 | 30 | **4,292** (3,894 / 398) |
+| biology | 60 | 17 | 5 | 3 | 1 | 0 | 34 | **3,745** (3,446 / 299) |
+| electrical | 30 | 7 | 0 | 1 | 1 | 3 | 18 | **2,992** (2,713 / 279) |
+
+Project corpus after these passes: **29,205 records** — python 13,657 + QA
+15,548; the python quarantine queue stays at 4,539. `electrical` reported 4
+cross-category duplicates skipped, so the global ledger is working across
+categories.
+
+### New finding — `LOAD_ERROR` is dominated by "Bad split" (92 datasets)
+
+The loader requests `split="train"`. Across the four categories, **92 of 114
+`LOAD_ERROR` rows** are `Bad split` (physics 24, chemistry 24, biology 29,
+electrical 15): the dataset is readable but exposes a different split name (or a
+config set). Smaller classes: "Config name is missing" (7), PDF (`pdfplumber`,
+3), video (`torchcodec`, 1), one charmap decode error, one bad JSON, one cast
+failure.
+
+This is a **yield lever, not a transport bug**: the same fallback pattern that
+worked for dataset versions (R-12 stream re-open) applies to split selection.
+Proposal **LIVE-5**: on `Bad split`, retry the dataset with the first available
+split (and, when configs are required, the first config), recording the chosen
+split in the dataset entry; no status/taxonomy change. Estimated 0.5 dd; the
+recovered datasets would be re-qualified by deleting their `LOAD_ERROR` rows.
+
+Optional: install `pdfplumber` / `torchcodec` to unlock PDF/video datasets — a
+deployment choice, not a code change.
+
+Reading: the QA corpora are **unverified text** (passthrough freshness). They
+are usable for language/QA specialists but must not be treated as
+verifiable-answer data. The code path (python) retains the built-in AST check.
