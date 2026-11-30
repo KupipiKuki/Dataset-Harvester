@@ -1,0 +1,23 @@
+﻿emission lines removed: 2
+remaining 'quarantine_semantics' mentions: 1
+>           assert list(snap) == ["run", "categories", "datasets",
+E           AssertionError: assert ['run', 'categories', 'datasets', 'retention_policy', 'records_saved_semantics', 'scan_semantics'] == ['run', 'categories', 'datasets', 'retention_policy', 'records_saved_semantics', 'scan_semantics', 'quarantine_semantics']
+E             
+E             Right contains one more item: 'quarantine_semantics'
+E             
+E             Full diff: (-: missing in left side, +: extra in left side)
+E               [
+E                   'run',
+E                   'categories',
+E                   'datasets',
+E                   'retention_policy',
+E                   'records_saved_semantics',
+E                   'scan_semantics',
+E             -     'quarantine_semantics',
+E               ]
+tests\test_remediation_r9.py:376: AssertionError
+FAILED tests/test_remediation_r9.py::test_run_category_failure_isolated_and_manifest_incremental - AssertionError: assert ['run', 'categories', 'datasets', 'retention_policy', 'records_saved_semantics', 'scan_semantics'] == ['run', 'categories', 'datasets', 'retention_policy', 'records_saved_semantics', 'scan_semantics', 'quarantine_semantics']
+  Full diff: (-: missing in left side, +: extra in left side)
+  -     'quarantine_semantics',
+LEG2_EXIT=1
+scratch removed.

@@ -1,0 +1,54 @@
+﻿=== LEG 1: module AS LANDED (quarantine_semantics emitted) ===
+plugins: anyio-4.15.1, Faker-40.43.0
+collecting ... collected 1 item
+
+tests/test_remediation_r9.py::test_run_category_failure_isolated_and_manifest_incremental PASSED [100%]
+
+============================== 1 passed in 0.36s ==============================
+LEG1_EXIT=0
+
+=== LEG 2: DOC-2 emission REMOVED from the scratch module ===
+occurrences of the harvest-writer emission line: 1
+remaining 'quarantine_semantics' mentions in the scratch module: 1
+E             Full diff: (-: missing in left side, +: extra in left side)
+E               [
+E                   'run',
+E                   'categories',...
+E             
+E             ...Full output truncated, use '-vv' to show
+
+tests\test_remediation_r9.py:376: AssertionError
+---------------------------- Captured stdout call -----------------------------
+Completed 'cat1': {'category': 'cat1', 'datasets_harvested': 1}
+Completed 'cat2': {'category': 'cat2', 'datasets_harvested': 1}
+FAILED 'cat3': RuntimeError: kaboom
+Completed 'cat4': {'category': 'cat4', 'datasets_harvested': 1}
+Completed 'cat5': {'category': 'cat5', 'datasets_harvested': 1}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-734\test_run_category_failure_isol0\out\harvest_manifest.json
+------------------------------ Captured log call ------------------------------
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5949 Completed 'cat1': {'category': 'cat1', 'datasets_harvested': 1}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5949 Completed 'cat2': {'category': 'cat2', 'datasets_harvested': 1}
+ERROR    gemma_dataset_harvester:gemma_dataset_harvester.py:5961 FAILED 'cat3': RuntimeError: kaboom
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5949 Completed 'cat4': {'category': 'cat4', 'datasets_harvested': 1}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5949 Completed 'cat5': {'category': 'cat5', 'datasets_harvested': 1}
+INFO     gemma_dataset_harvester:gemma_dataset_harvester.py:5973 Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\pytest-of-jmc53\pytest-734\test_run_category_failure_isol0\out\harvest_manifest.json
+=========================== short test summary info ===========================
+FAILED tests/test_remediation_r9.py::test_run_category_failure_isolated_and_manifest_incremental
+============================== 1 failed in 0.48s ==============================
+LEG2_EXIT=1
+
+scratch removed; repo working tree untouched:
+ M gemma_dataset_harvester.py
+ M tests/test_remediation_r16.py
+ M tests/test_remediation_r6.py
+ M tests/test_remediation_r9.py
+?? qa_qc/reports/LIVE-4_iter1_coder.md
+?? qa_qc/reports/LIVE-4_iter1_diag.py
+?? qa_qc/reports/LIVE-4_iter1_diag_out.txt
+?? qa_qc/reports/LIVE-4_iter1_r9_pin_check.ps1
+?? qa_qc/reports/LIVE-4_iter1_r9_pin_check_out.txt
+?? qa_qc/reports/LIVE-4_iter1_shape_probe.py
+?? qa_qc/reports/LIVE-4_iter1_shape_probe_out.txt
+?? qa_qc/reports/LIVE-4_iter1_slice_check.py
+?? qa_qc/reports/NEAR-1_corpus_measurement.md
+?? tests/test_remediation_live4.py

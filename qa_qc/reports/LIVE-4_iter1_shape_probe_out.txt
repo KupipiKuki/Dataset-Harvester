@@ -1,0 +1,43 @@
+﻿== A. warning shape on the zero-candidate path ==
+  [OK] exactly ONE warning record :: n=1
+    message (174 chars): "WARNING 'power_systems': discovery returned ZERO candidates for search_query 'power systems grid' ù check search_query against the Hub; the category harvests nothing this run"
+  [OK] no raw newline in the message
+  [OK] bounded (<= 800 chars) :: len=174
+  [OK] names the category
+  [OK] names the exact query
+  [OK] carries the check-search_query hint
+  [OK] logged at WARNING level
+  [OK] exactly one ZERO-candidates console line
+  [OK] discovery_empty is True
+  [OK] discovery_errors stays empty
+  [OK] datasets_checked == 0
+== B. pathological config (embedded newline, 2000-char query) ==
+  [OK] exactly ONE warning record :: n=1
+  [OK] no raw newline survives sanitisation
+  [OK] bounded (<= 800 chars) :: len=800
+  [OK] one console line only
+  [OK] discovery_empty is True
+== C. partial outage: error rides the same line ==
+  [OK] exactly ONE warning record :: n=1
+    message: "WARNING 'python': discovery returned ZERO candidates for search_query 'q' ù check search_query against the Hub; the category harvests nothing this run; partial discovery failures: likes: RuntimeError: 429 Too Many Requests (simulated outage)"
+  [OK] partial error rides the line
+  [OK] discovery_empty still set
+  [OK] discovery_errors still lists the source
+== D. sparse flag: absent on the normal and the all-fail path ==
+  [OK] new module: 'discovery_empty' absent from the normal summary
+  [OK] base module has no such key either
+  [OK] summary key sets identical to the BASE module :: new-only=[] base-only=[]
+  [OK] summary VALUES identical to the BASE module :: {}
+  [OK] all-sources-failed still raises RuntimeError('all rank sources failed')
+  [OK] all-sources-failed emits NO warning
+== E. the flag never reaches a per-dataset manifest entry ==
+  [OK] non-empty run exits 0 :: rc=0
+  [OK] no dataset entry carries discovery_empty
+  [OK] category summary of a normal run has no discovery_empty
+  [OK] normal run keeps the pre-existing manifest key set + note :: ['run', 'categories', 'datasets', 'retention_policy', 'records_saved_semantics', 'scan_semantics', 'quarantine_semantics']
+  [OK] quarantine_semantics == _QUARANTINE_SEMANTICS_NOTE
+  [OK] zero-result run() still exits 0 (no exit-code change) :: rc=0
+  [OK] zero-result run(): category summary carries discovery_empty=True :: {'category': 'python', 'datasets_checked': 0, 'datasets_skipped': 0, 'datasets_harvested': 0, 'datasets_rejected': 0, 'train_rows': 0, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross
+  [OK] zero-result run(): no dataset entries leak the flag
+
+SHAPE PROBE: PASS (all checks)

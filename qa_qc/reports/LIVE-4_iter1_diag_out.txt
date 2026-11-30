@@ -1,0 +1,62 @@
+﻿HAS_FRESHNESS_AUDITOR (new module): False
+HAS_FRESHNESS_AUDITOR (base module): False
+
+NEW summary:
+   category = 'python'
+   cross_category_duplicates = 0
+   datasets_checked = 1
+   datasets_dup_only = 0
+   datasets_harvested = 0
+   datasets_rejected = 0
+   datasets_skipped = 0
+   discovery_errors = []
+   duplicates_skipped = 0
+   error_exhausted = 0
+   eval_rows = 0
+   freshness_strategy = 'python_ast'
+   harvested_empty = 1
+   license_blocked = 0
+   max_chars = 1200
+   quarantined = 0
+   schema_cache_hits = 0
+   schema_cache_misses = 1
+   schema_invalid = 0
+   staging_warnings = []
+   train_rows = 0
+   yield_exhausted = 0
+NEW rows: [('org/a', 'python', 'downloads', 'sha1', '2026-01-01', None, 'HARVESTED_EMPTY', 0, 0, '{"license_warning": "license information unavailable; proceeded under license_missing_policy=allow", "accept": true, "reason": "raw python source", "header_col": null, "target_col": "content", "test_col": null, "is_raw_code_file": true, "duplicates_skipped": 0, "rows_scanned": 1}', 1, None, '2026-11-30T04:00:14.385899+00:00')]
+
+BASE summary:
+   category = 'python'
+   cross_category_duplicates = 0
+   datasets_checked = 1
+   datasets_dup_only = 0
+   datasets_harvested = 0
+   datasets_rejected = 0
+   datasets_skipped = 0
+   discovery_errors = []
+   duplicates_skipped = 0
+   error_exhausted = 0
+   eval_rows = 0
+   freshness_strategy = 'python_ast'
+   harvested_empty = 1
+   license_blocked = 0
+   max_chars = 1200
+   quarantined = 0
+   schema_cache_hits = 0
+   schema_cache_misses = 1
+   schema_invalid = 0
+   staging_warnings = []
+   train_rows = 0
+   yield_exhausted = 0
+BASE rows: [('org/a', 'python', 'downloads', 'sha1', '2026-01-01', None, 'HARVESTED_EMPTY', 0, 0, '{"license_warning": "license information unavailable; proceeded under license_missing_policy=allow", "accept": true, "reason": "raw python source", "header_col": null, "target_col": "content", "test_col": null, "is_raw_code_file": true, "duplicates_skipped": 0, "rows_scanned": 1}', 1, None, '2026-11-30T04:00:14.451068+00:00')]
+
+key sets equal: True
+new-only keys: []
+base-only keys: []
+VALUE DIFFS (base -> new): {}
+
+console output of a NON-empty run: ''
+console output of the ZERO run, all lines:
+    "WARNING 'python': discovery returned ZERO candidates for search_query 'q' ù check search_query against the Hub; the category harvests nothing this run"
+ZERO-candidates lines: 1 ["WARNING 'python': discovery returned ZERO candidates for search_query 'q' ù check search_query against the Hub; the category harvests nothing this run"]
