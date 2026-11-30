@@ -74,11 +74,15 @@ is read-only.
 ## 4. Promote to a real run
 
 Only after the smoke run is clean. The production profile is
-`configs/production_categories.yaml` (owner decision 2026-11-29): code categories
-(python, java, power_systems) get `seq_len: 300` → **1200 chars**; the four QA
+`configs/production_categories.yaml` (owner decisions 2026-11-29/30): code
+categories (python, java) get `seq_len: 300` → **1200 chars**; the four QA
 categories stay at `seq_len: 256` → **1024 chars**. The shipped
 `categories.yaml` remains at 256/1024 so the R-11 disclosure pin stays true — the
 profile is a separate file and must be kept in sync if the template changes.
+
+Two deliberate profile differences: `power_systems` is **excluded** (Hub search
+returns numeric/grid data, not code — D-13), and `java` must not be run until
+`JAVA-1` adds a built-in freshness check (D-2).
 
 1. Run the preflight against the production config (drop `--chat` if you want
    zero model calls at preflight):

@@ -6,7 +6,17 @@
 # operator's actual run: code categories get seq_len: 300 -> 1200 chars;
 # the QA categories stay at 256 -> 1024 chars.
 #
-# Keep this file in sync when categories.yaml changes. Run with:
+# Keep this file in sync when categories.yaml changes, with two DELIBERATE
+# differences (owner decisions D-2/D-13, 2026-11-30):
+#   - `power_systems` is absent: the Hub surfaces numeric/grid time-series and
+#     repo metadata for it, not code or QA; the 2026-11-30 LIVE-2 run produced
+#     0 records from 4 candidates. The template keeps it as a documented
+#     empty-yield category.
+#   - `java` is present but must not be run until JAVA-1 (a built-in Java
+#     freshness check) lands: without the external auditor package it passes
+#     every record as fresh.
+#
+# Run with:
 #   python gemma_dataset_harvester.py --config configs/production_categories.yaml
 
 harvester:
@@ -59,11 +69,6 @@ categories:
     modality: "science_qa"
     seq_len: 256          # 1024 chars
     verifier: "sympy_symbolic"
-  power_systems:
-    search_query: "power system"
-    modality: "code_or_qa"
-    seq_len: 300          # 1200 chars (code)
-    verifier: "python_ast_exec"
   python:
     search_query: "python code"
     modality: "code"

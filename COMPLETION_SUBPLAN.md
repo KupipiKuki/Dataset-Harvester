@@ -336,3 +336,19 @@ pure helper, 10-ish tests, falsification at `18b301d`), and its own live re-run
 would measure the 499-record recovery. LIVE-4 is a one-line observability
 change. DOC-2 is documentation only. None of them blocks the corpus already
 produced.
+
+### 2026-11-30 — new items adopted
+
+Owner resolution of the post-LIVE-2 findings:
+
+- **D-13 resolved: drop `power_systems` from the production profile.** Removed
+  from `configs/production_categories.yaml`; kept in `categories.yaml` as a
+  documented empty-yield example. The production header records the deliberate
+  divergence (and the java gate).
+- **LIVE-3, LIVE-4, DOC-2 adopted** (recommended form):
+  - `LIVE-3` — first-fenced-block extraction (code + tests + cycle; live re-run
+    to measure the 499-record recovery).
+  - `LIVE-4` — one WARNING when every rank source returns zero candidates.
+  - `DOC-2` — a `quarantine_semantics` manifest note (event count vs deduped
+    queue depth).
+- CI at the LIVE-2 record commit `6b4143c`: **green** (run `46338662645`).

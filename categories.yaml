@@ -55,6 +55,10 @@ categories:
     modality: "science_qa"
     seq_len: 256
     verifier: "sympy_symbolic"
+  # Documented empty-yield (owner decision D-13, 2026-11-30): Hub search for
+  # this domain returns numeric/grid time-series and repository metadata, not
+  # code or QA. Kept as a template example; excluded from the production
+  # profile (configs/production_categories.yaml).
   power_systems:
     search_query: "power system"
     modality: "code_or_qa"
