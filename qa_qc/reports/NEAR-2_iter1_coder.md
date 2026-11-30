@@ -309,3 +309,68 @@ tests/test_remediation_near2.py, tests/test_remediation_r6.py,
 tests/test_remediation_r16.py` (+ report under the qa_qc/reports/ allowance).
 The orchestrator's `COMPLETION_SUBPLAN.md` edit was committed at fecc8ed and
 is no longer dirty. No live harvest run; nothing committed.
+
+## Iteration 3 — commit-gate docstring
+
+Auditor APPROVE with one required correction: the `_canonical_content_key`
+docstring's clause "corpus keys are identical across interpreters" was FALSE —
+the auditor's fingerprints show **253 AST-valid corpus records (~1.85%)** key
+differently on 3.11 vs 3.12+ because the token stream itself is
+CPython-version dependent (PEP 701 f-string tokenization from 3.12; 3.11 CR
+leniency). Only the narrower clause "unchanged by this check" was true.
+
+Hunk (docstring only — no behavior, no test, no version change):
+
+```diff
+@@ def _canonical_content_key docstring @@
+-        to the same fallback (whitespace-only ERRORTOKENs, which 3.11
+-        can emit for stray layout characters, are ignored). Valid
+-        Python — the AST-verified corpus — never produces a
+-        non-whitespace ERRORTOKEN, so corpus keys are identical across
+-        interpreters and unchanged by this check; it exists because the
+-        leniency alone would make the documented "non-Python -> fallback"
+-        contract version-dependent (observed: 3.14 key != 3.11 key for
+-        the same prose, before the explicit check).
++        to the same fallback (whitespace-only ERRORTOKENs, which 3.11
++        can emit for stray layout characters, are ignored). Valid
++        Python — the AST-verified corpus — never produces a
++        non-whitespace ERRORTOKEN, so this check changes NO corpus key
++        on ANY interpreter (fingerprint-verified on 3.11 and 3.14); it
++        exists because the leniency alone would make the documented
++        "non-Python -> fallback" contract version-dependent (observed:
++        3.14 key != 3.11 key for the same prose, before the explicit
++        check).
++
++    Canonical keys are PER-INTERPRETER by construction: the token stream
++    itself is CPython-version dependent (PEP 701 f-string tokenization
++    from 3.12; 3.11's CR leniency), so ~1.85% of the live corpus (253
++    AST-valid records at the fingerprint measurement) keys differently
++    on 3.11 than on 3.14. This is accepted, not hidden: the state DB and
++    staging tree are environment-local, the production runtime is 3.14,
++    and split ownership is stable within one environment. NO
++    cross-interpreter key identity is claimed or guaranteed.
+```
+
+Residual-claim sweep of the module (no other interpreter-identity claim):
+- module docstring line ~196 and version comment line ~700 say "the canonical
+  key's NON-PYTHON FALLBACK is interpreter-stable" — scoped to the fallback
+  path, where both interpreters route the same non-Python text to the same
+  whitespace-collapse hash (TRUE; the 253 differing records are token-path,
+  AST-valid records, not fallback records). Not a corpus-key-identity claim.
+- `_canonical_content_key`'s docstring now explicitly disclaims
+  cross-interpreter key identity.
+
+Verification (observed):
+- `python -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py`
+  -> exit 0
+- 3.14: `python -m pytest tests -q` -> **662 passed, 1 skipped**
+- 3.11.18 venv: `pytest tests -q` -> **661 passed, 2 skipped** (same 663
+  collected, 0 failures; extra skip = pre-existing documented r15:1442 3.12+
+  gate + freshness-auditor importorskip)
+- Doc-only change: no test edited, no code path touched.
+
+Note for the auditor: while this docstring edit was in the working tree, the
+orchestrator committed the in-flight iteration-3 state as `7970e19`, which
+therefore ALSO contains this commit-gate docstring fix; the remaining dirty
+file `PROJECT_STATE_HANDOFF.md` is the orchestrator's (not mine). Nothing
+committed by this session.

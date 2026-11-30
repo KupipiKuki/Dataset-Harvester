@@ -9,3 +9,5 @@ harvested_datasets/
 coverage/
 stub-site/
 *.egg-info/
+# R-16 run lockfile (<state_db>.lock): runtime state, never committed.
+*.db.lock
