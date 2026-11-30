@@ -370,10 +370,12 @@ def test_run_category_failure_isolated_and_manifest_incremental(tmp_path, monkey
         # rows_scanned precedent): the manifest gains the scan_semantics
         # note key (R-12 audit (e) — surface rows_scanned/truncated so
         # consumers need no docstring archaeology) at its fixed end
-        # position.
+        # position. LIVE-4/DOC-2 adaptation (same precedent): the second
+        # note key quarantine_semantics (the event-vs-queue semantics
+        # note) extends that fixed end position.
         assert list(snap) == ["run", "categories", "datasets",
                              "retention_policy", "records_saved_semantics",
-                             "scan_semantics"]
+                             "scan_semantics", "quarantine_semantics"]
         assert len(snap["categories"]) == idx
         assert isinstance(snap["retention_policy"], str)
 

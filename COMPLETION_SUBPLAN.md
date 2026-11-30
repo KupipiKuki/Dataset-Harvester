@@ -371,3 +371,17 @@ Owner resolution of the post-LIVE-2 findings:
   single-record drops are the auditor-predicted class (changed to a parse-failing
   body, never a corrupt harvest). CI green on the task commit (`46347064213`).
 - Next: the LIVE-4 + DOC-2 cycle.
+
+### 2026-11-30 — LIVE-4 + DOC-2 done; NEAR-1 measured
+
+- `LIVE-4` + `DOC-2` implemented, QAQC PASS, auditor **APPROVE** (0 required
+  changes; two commit-gate doc rewords applied). Gate: 637 passed / 1 skipped,
+  pyflakes 0, probes 0/13, tree audit PASS; falsification 6F/0P at `5412a79`.
+  The one out-of-fence edit (`tests/test_remediation_r9.py`, additive key-order
+  pin) was accepted by both gates as forced by DOC-2.
+- `NEAR-1` measured the 13,657-record corpus (`qa_qc/reports/NEAR-1_corpus_measurement.md`):
+  **272 near-duplicate pairs** (94 at J ≥ 0.9), **69 of them cross-split** —
+  formatting/whitespace variants of the same code straddling train/eval. The
+  exact-content guarantee is intact; this is A-1 residual 1, now quantified.
+  **D-4 recommendation flips to implement**: a normalized-content dedup key
+  (`NEAR-2`) with a migration note, acceptance = the 69 pairs collapse to 0.

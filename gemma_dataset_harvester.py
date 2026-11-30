@@ -162,8 +162,11 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   manifest's run header.
 - Ops baseline (R-16, L-1..L-5 + L-8): every console line rides ONE
   module logger whose stdout handler run() installs — library paths
-  emit nothing (the R-14 coordinator/worker print-safety contract
-  is preserved and strengthened: no thread class logs at all), and
+  emit nothing except harvest_category's single LIVE-4 zero-candidate
+  WARNING (coordinator-thread only, emitted after fetch_top_datasets's
+  discovery pool has joined and before the row-loop pools exist; no
+  worker thread ever logs, so the R-14 coordinator/worker print-safety
+  contract is preserved), and
   bounded exception text is newline-sanitized before it can reach a
   console line, summary, or the manifest (a crafted server body can
   no longer fake console lines). Record lines are written
@@ -184,9 +187,9 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   (500 chars) before it can reach a cache row, and the harvest
   summary gains per-category max_chars + freshness_strategy scalars
   (the G4 passthrough-visibility closure). HARVESTER_VERSION is
-  0.9.0-live3 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
-  extraction when prose precedes it; the R-16 bump landed with its
-  r6 pin move).
+  0.9.0-live4 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
+  extraction when prose precedes it; LIVE-4 zero-candidate discovery
+  warning + the DOC-2 quarantine-semantics manifest note).
 """
 
 import argparse
@@ -678,7 +681,8 @@ SCHEMA_VERSION = 5
 # with the r6:434 literal-pin move it was waiting on). LIVE-1 ->
 # "0.9.0-live1" (fence stripping at the normalize_row input boundary).
 # LIVE-3 -> "0.9.0-live3" (first-fenced-block extraction when prose
-# precedes the block).
+# precedes the block). LIVE-4 -> "0.9.0-live4" (zero-candidate discovery
+# warning + the DOC-2 quarantine-semantics manifest note).
 #
 # Re-qualification truthfulness (LIVE-1 auditor commit-gate): this
 # constant is consulted by NO eligibility path — needs_harvest() keys
@@ -694,7 +698,7 @@ SCHEMA_VERSION = 5
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live3"
+HARVESTER_VERSION = "0.9.0-live4"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -729,9 +733,13 @@ GEMMA_TIMEOUT_SECONDS = 60.0
 # goes through ONE module logger; run() (and therefore main(), which only
 # wraps run()) installs the console handler. Library paths
 # (harvest_category, revise_category, fetch_top_datasets, ...) emit
-# NOTHING — the R-14 coordinator/worker print-safety contract is
-# preserved and strengthened: neither thread class logs at all, so the
-# logging migration cannot smuggle a worker-side write.
+# NOTHING — the sole, documented exception is harvest_category's LIVE-4
+# zero-candidate WARNING: coordinator-thread only, emitted after
+# fetch_top_datasets's discovery pool has already joined and before the
+# row-loop pools exist (the row-loop phases own the workers), so the R-14
+# coordinator/worker print-safety contract is preserved and strengthened:
+# no worker thread ever logs, so the logging migration cannot smuggle a
+# worker-side write.
 #
 # Console semantics are the pre-R-16 print() surface, deliberately: a
 # single StreamHandler on sys.stdout with a bare "%(message)s"
@@ -4243,6 +4251,42 @@ def harvest_category(
             + ")"
         )
 
+    # LIVE-4 (live/LIVE_RUN_NOTES.md 2026-11-30 finding 3): a search_query
+    # that matches NOTHING on the Hub used to be a silent no-op —
+    # datasets_checked: 0, discovery_errors: [], exit 0 — which hid a
+    # broken query ("power systems grid") for a whole production pass.
+    # This branch is the complement of the loud abort above: here every
+    # source that ANSWERED did so with zero results (a success by the
+    # fetch_top_datasets contract, so the category still runs), possibly
+    # with the partial failures below carried in discovery_errors. One
+    # operator-facing WARNING names the category and the exact query so
+    # the config bug surfaces on the FIRST run, and the SPARSE
+    # discovery_empty summary flag (set HERE ONLY — normal runs keep the
+    # existing summary key set) gives the manifest a machine-readable
+    # marker. Deliberately unchanged: the exit code (no raise — zero data
+    # is an ops signal, not a failure), the 11-status taxonomy, and
+    # discovery_errors semantics. Coordinator-thread only: this runs
+    # after fetch_top_datasets's discovery pool has already joined and
+    # before the row-loop pools exist (the row-loop phases below own the
+    # workers), so the R-14 print-safety contract is not affected. The
+    # line is
+    # newline-sanitized (R-16 discipline) even though every component is
+    # already bounded — the discovery_errors entries at
+    # _describe_exception, category/query from operator config.
+    if not candidates:
+        zero_msg = (
+            f"WARNING '{category}': discovery returned ZERO candidates for"
+            f" search_query '{cat_cfg['search_query']}' — check search_query"
+            " against the Hub; the category harvests nothing this run"
+        )
+        if discovery_errors:
+            zero_msg += (
+                "; partial discovery failures: "
+                + "; ".join(summary["discovery_errors"])
+            )
+        LOG.warning(_sanitize_single_line(zero_msg, 800))
+        summary["discovery_empty"] = True
+
     # R-2 (C-2): versioned outputs. The staging directory
     # <out>/<category>/staging/ is the source of truth; train/eval/
     # quarantine.jsonl are materialized views of it. Compaction runs at
@@ -5264,6 +5308,17 @@ _RECORDS_SAVED_NOTE = (
     " count only NEW rows staged this run; records_saved does not."
 )
 
+_QUARANTINE_SEMANTICS_NOTE = (
+    "quarantined = this dataset's per-dataset freshness-failure EVENTS,"
+    " summed in the category summary (each quarantined record counts once"
+    " per dataset pass that produced it). The materialized quarantine.jsonl"
+    " is the R-6 WORK QUEUE, not the event ledger: _compact_category dedups"
+    " it by sha256(full_code) (first owner wins), so its line count can be"
+    " lower than the summed counter — the counter is NOT queue depth."
+    " LIVE-2 anchor: 6,680 quarantine events across the two production"
+    " passes compacted to 4,745 unique records in quarantine.jsonl."
+)
+
 
 def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> List[Dict[str, Any]]:
     """
@@ -5822,6 +5877,7 @@ def run(argv: Optional[List[str]] = None) -> int:
                 "retention_policy": _RETENTION_POLICY_NOTE,
                 "records_saved_semantics": _RECORDS_SAVED_NOTE,
                 "scan_semantics": _SCAN_SEMANTICS_NOTE,
+                "quarantine_semantics": _QUARANTINE_SEMANTICS_NOTE,
             }
             manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
             try:
@@ -5876,6 +5932,7 @@ def run(argv: Optional[List[str]] = None) -> int:
             "retention_policy": _RETENTION_POLICY_NOTE,
             "records_saved_semantics": _RECORDS_SAVED_NOTE,
             "scan_semantics": _SCAN_SEMANTICS_NOTE,
+            "quarantine_semantics": _QUARANTINE_SEMANTICS_NOTE,
         }
         manifest_path = Path(global_cfg["output_dir"]) / "harvest_manifest.json"
 
