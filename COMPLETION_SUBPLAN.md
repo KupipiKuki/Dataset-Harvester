@@ -299,7 +299,9 @@ The project is closed when **all** of these are true:
   section; `MODULE_SPLIT_PLAN.md` counts refreshed; `AUDIT_REPORT.md` §8.8 dated
   post-closure note appended (addendum not rewritten).
 - **CI-1 complete**: the test job now asserts `datasets` / `huggingface_hub` /
-  `pyyaml` import and prints versions (closes A-1 residual 11 on green).
+  `pyyaml` import and prints versions. Green on `e54df93` — run
+  `46331090315` (lint, test 3.11/3.13/3.14, speed all success), which closes
+  A-1 residual 11 empirically.
 - **META-1 complete**: `pyproject.toml` license aligned to Apache-2.0 (matches
   `LICENSE`).
 - Gate at this commit: 619 passed / 1 skipped; pyflakes 0; probes 0/13 (sentinel

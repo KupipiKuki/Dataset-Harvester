@@ -286,3 +286,10 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - first run: **SUCCESS** - https://github.com/KupipiKuki/Dataset-Harvester/actions/runs/46328096542 (2026-11-30). Jobs: `lint` success, `test (3.11)` success, `test (3.13)` success, `test (3.14)` success, `speed` success.
 - R-16 acceptance C1 "CI green on push" moves from "static + local-equivalent" to **EXECUTED**; the run URL is the evidence. The R-14 speed residual did not flake on this run (best-of-3 passed).
 - note: the local suite remains the governing gate (619 passed / 1 skipped, pyflakes 0, probes 0/13 sentinel exit 0). CI adds independent POSIX + 3.11/3.13/3.14 evidence.
+
+## POST-CLOSURE PLAN - 2026-11-30 - decisions adopted; DOC-1 / CI-1 / META-1 done
+- `COMPLETION_SUBPLAN.md`: the review of the whole implementation (baseline re-run, doc cross-check, coverage/speed evidence) and the 12-row owner decision register. All 12 adopted as recommended (§3.1). Java is excluded from `LIVE-2`; `JAVA-1` gates any future java run.
+- DOC-1: handoff §2 speed caveat, §5.4 (all seven disposition items marked resolved with their R-16 rulings), §7 rows 8/10/13, §9 file map, Appendix C; `live/README.md` §5 + java warning; `README.md` quickstart + License section; `MODULE_SPLIT_PLAN.md` counts; `AUDIT_REPORT.md` §8.8 dated post-closure note (addendum not rewritten).
+- CI-1: the test job asserts `datasets` / `huggingface_hub` / `pyyaml` imports and prints versions. Green on `e54df93` - run **46331090315** (lint, test 3.11/3.13/3.14, speed all success). This closes A-1 residual 11 (datasets evidence) empirically.
+- META-1: `pyproject.toml` license was MIT while `LICENSE` is Apache-2.0 (the host's initial commit). Aligned to Apache-2.0; README states the license.
+- gate at `e54df93`: 619 passed / 1 skipped; pyflakes 0; probes 0/13 (sentinel exit 0); YAML/TOML parse checks pass.
