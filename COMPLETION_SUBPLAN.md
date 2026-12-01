@@ -449,9 +449,9 @@ All four QA passes ran on `0.9.0-live6`, one category per run, exit 0:
 Project corpus: **29,205 records** (python 13,657 + QA 15,548). QA freshness is
 the documented passthrough (unverified text); quarantine is 0 by construction.
 
-**New finding — LIVE-5 (proposed):** 92 of 114 QA `LOAD_ERROR` rows are
+**New finding — LIVE-5 (adopted, in cycle):** 92 of 114 QA `LOAD_ERROR` rows are
 `Bad split` — the loader assumes `split="train"` and these datasets expose a
-different split (or a config set). A split/config fallback would recover them.
-Recommendation: implement (0.5 dd), then re-qualify the `LOAD_ERROR` rows.
-Optional deployment choice: install `pdfplumber` / `torchcodec` for PDF/video
-datasets.
+different split (or a config set). A split/config fallback recovers them; the
+chosen split/config is recorded in `schema_json`. Acceptance also re-qualifies
+the `LOAD_ERROR` rows and re-runs the QA passes. Optional deployment choice:
+install `pdfplumber` / `torchcodec` for PDF/video datasets.

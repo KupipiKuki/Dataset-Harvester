@@ -187,7 +187,7 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   (500 chars) before it can reach a cache row, and the harvest
   summary gains per-category max_chars + freshness_strategy scalars
   (the G4 passthrough-visibility closure). HARVESTER_VERSION is
-  0.9.0-live6 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
+  0.9.0-live7 (LIVE-1 fence stripping; LIVE-3 first-fenced-block
   extraction when prose precedes it; LIVE-4 zero-candidate discovery
   warning + the DOC-2 quarantine-semantics manifest note; NEAR-2
   canonical-content split ownership — formatting variants of the same
@@ -196,7 +196,15 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   canonical key's non-Python fallback is interpreter-stable — a
   non-whitespace tokenize.ERRORTOKEN routes to the fallback like the
   exception path, because Python 3.11 yields ERRORTOKENs where 3.12+
-  raises).
+  raises; LIVE-5 split/config fallback — a stream-open failure saying
+  "Bad split" or "Config name is missing" is retried from the
+  dataset's first available split/config (metadata via
+  get_dataset_split_names / get_dataset_config_names, at most one
+  retry per class, three opens total) instead of load-erroring a
+  readable dataset, and the resolved choice is recorded on the
+  accepted-verdict and EMPTY_DATASET schema_json as an INFORMATIONAL
+  signal ("split" always, "config" only when chosen — never a status,
+  never on LOAD_ERROR, whose error detail stands)).
 """
 
 import argparse
@@ -226,6 +234,24 @@ try:
     from datasets import load_dataset as hf_load_dataset
 except ImportError:
     hf_load_dataset = None
+
+# LIVE-5 (live/LIVE_RUN_NOTES.md 2026-11-30 finding "Bad split", 92 QA
+# datasets lost): split/config METADATA seams from the same optional
+# `datasets` package, consulted only AFTER a stream-open has failed.
+# Guarded by `except Exception` — deliberately broader than the
+# ImportError guard above — because a broken/partial `datasets`
+# install can raise from the import machinery in ways ImportError does
+# not cover; a missing seam degrades the LIVE-5 fallback to the exact
+# pre-LIVE-5 behavior (the original LOAD_ERROR stands). Module-level
+# names so the test suite can monkeypatch them (`datasets` may be
+# installed in the test environment; the LIVE-5 tests monkeypatch both
+# seams, so no test reaches the network).
+try:
+    from datasets import get_dataset_split_names as hf_get_dataset_split_names
+    from datasets import get_dataset_config_names as hf_get_dataset_config_names
+except Exception:
+    hf_get_dataset_split_names = None
+    hf_get_dataset_config_names = None
 
 try:
     from huggingface_hub import HfApi
@@ -701,7 +727,13 @@ SCHEMA_VERSION = 6
 # non-whitespace tokenize.ERRORTOKEN routes to the whitespace-collapse
 # fallback exactly like the exception path — Python 3.11's lenient
 # tokenizer yields ERRORTOKENs where 3.12+ raises, which previously
-# made the fallback contract version-dependent).
+# made the fallback contract version-dependent). LIVE-5 ->
+# "0.9.0-live7" (split/config fallback on stream-open failure: a
+# "Bad split" / "Config name is missing" dataset is retried from its
+# first available split/config — at most one retry per class, three
+# opens total — and the resolved choice rides the accepted-verdict and
+# EMPTY_DATASET schema_json as an informational signal; LOAD_ERROR
+# stands unchanged when no fallback resolves).
 #
 # Re-qualification truthfulness (LIVE-1 auditor commit-gate): this
 # constant is consulted by NO eligibility path — needs_harvest() keys
@@ -717,7 +749,7 @@ SCHEMA_VERSION = 6
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live6"
+HARVESTER_VERSION = "0.9.0-live7"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -4093,6 +4125,13 @@ class _HarvestPlanItem:
     happens on the coordinator thread between phases, so no
     synchronization beyond the executor's own submit/join happens-before
     is required.
+
+    LIVE-5: split/config record the dataset-stream choice this item's
+    corpus rows come from. They start at the canonical defaults
+    ("train"/None), are adopted from the preview result on the
+    coordinator thread (the preview worker may have resolved a
+    fallback), and ride the accepted-verdict and EMPTY_DATASET
+    schema_json recordings as INFORMATIONAL signals — never statuses.
     """
 
     __slots__ = (
@@ -4106,6 +4145,8 @@ class _HarvestPlanItem:
         "preview_keys",
         "col_fingerprint",
         "verdict",
+        "split",
+        "config",
     )
 
     def __init__(self, ds_id: str, rank_source: str, sha: Optional[str], last_mod: str) -> None:
@@ -4119,11 +4160,168 @@ class _HarvestPlanItem:
         self.preview_keys: set = set()
         self.col_fingerprint: Optional[str] = None
         self.verdict: Optional[Dict[str, Any]] = None
+        # LIVE-5: the loader's canonical request shape until a preview
+        # open resolves a fallback.
+        self.split: str = "train"
+        self.config: Optional[str] = None
+
+
+def _choose_fallback_split(names: Optional[Iterable[str]]) -> Optional[str]:
+    """
+    LIVE-5: pick the fallback split from a get_dataset_split_names
+    result. Prefers the loader's canonical default "train" (so a split
+    list that still contains it never produces a pointless retry),
+    otherwise the FIRST non-empty name in the API's own order (the hub
+    returns splits in a stable order; preserving it keeps the fallback
+    deterministic — no sorting, no set()). Blank/empty names and non-
+    string entries are skipped; None (and an empty sequence) yield None
+    — "no fallback available", the caller re-raises the original error.
+    """
+    if names is None:
+        return None
+    first_usable: Optional[str] = None
+    for name in names:
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if name == "train":
+            return "train"
+        if first_usable is None:
+            first_usable = name
+    return first_usable
+
+
+def _choose_fallback_config(names: Optional[Iterable[str]]) -> Optional[str]:
+    """
+    LIVE-5: pick the fallback config from a get_dataset_config_names
+    result — the FIRST non-empty name in the API's own order (there is
+    no canonical config name to prefer; "default" is not universal).
+    None (and an empty sequence) yield None — no fallback available.
+    """
+    if names is None:
+        return None
+    for name in names:
+        if isinstance(name, str) and name.strip():
+            return name
+    return None
+
+
+def _open_dataset_stream(
+    loader: Callable[..., Iterable[Dict[str, Any]]],
+    ds_id: str,
+    split: str = "train",
+    config: Optional[str] = None,
+) -> Tuple[Iterable[Dict[str, Any]], str, Optional[str]]:
+    """
+    LIVE-5: open a streaming dataset view, falling back to the first
+    available split and/or config when the hub refuses the requested
+    shape. Returns (stream, split_used, config_used) — the caller
+    records the choice as an INFORMATIONAL schema_json signal (never a
+    status; the taxonomy stays frozen at 11).
+
+    Attempt plan (bounded at THREE opens per call):
+      1. the requested (split, config) — `name` is passed to the loader
+         ONLY when config is not None, so every existing test double
+         with the (ds_id, split, streaming) signature keeps working;
+      2. on a "Bad split" error: the first available split
+         (hf_get_dataset_split_names via _choose_fallback_split), the
+         config request unchanged — retried once. The split metadata
+         call is CONFIG-AWARE (iteration-2 QAQC defect, live-verified
+         on vidore/vidore_v3_physics): the real get_dataset_split_names
+         RAISES "Config name is missing." for config-set datasets when
+         asked without config_name, so a resolved config is passed
+         through as config_name=current_config (the bare ds_id call is
+         kept only while no config is known);
+      3. on a "Config name is missing" / "pick one among the available
+         configs" error (including one raised BY attempt 2): the first
+         available config (hf_get_dataset_config_names via
+         _choose_fallback_config), the split request as attempt 2
+         resolved it — retried once.
+
+    Each fallback class retries at most once; the class order per
+    failed attempt is split-then-config (the live failure shape: a
+    config-set dataset is asked for a split first and answers with the
+    config error). If every attempt fails, the LAST exception is
+    raised — the caller bounds its text into LOAD_ERROR's
+    error_detail. A seam call that itself raises (Hub outage while
+    listing splits) degrades to the original stream error — the
+    dataset records LOAD_ERROR exactly as pre-LIVE-5, never a crash.
+
+    Purity (the R-14 worker contract): touches no DB, no summary, no
+    log — safe on a preview pool thread.
+    """
+    current_split: str = split
+    current_config: Optional[str] = config
+    split_retry_used = False
+    config_retry_used = False
+    last_error: Optional[Exception] = None
+    for _attempt in range(3):
+        try:
+            if current_config is not None:
+                stream = loader(ds_id, name=current_config, split=current_split, streaming=True)
+            else:
+                stream = loader(ds_id, split=current_split, streaming=True)
+            return stream, current_split, current_config
+        except Exception as exc:
+            last_error = exc
+            message = str(exc).lower()
+            if (
+                not split_retry_used
+                and "bad split" in message
+                and hf_get_dataset_split_names is not None
+            ):
+                split_retry_used = True
+                try:
+                    # Iteration-2 QAQC defect (live-verified on
+                    # vidore/vidore_v3_physics): the real
+                    # get_dataset_split_names RAISES "Config name is
+                    # missing." for config-set datasets when called
+                    # without config_name — so the split lookup must be
+                    # CONFIG-AWARE: a config resolved by attempt 1's
+                    # config fallback (or supplied by the caller) rides
+                    # along as config_name.
+                    if current_config is not None:
+                        split_names = hf_get_dataset_split_names(
+                            ds_id, config_name=current_config
+                        )
+                    else:
+                        split_names = hf_get_dataset_split_names(ds_id)
+                    chosen = _choose_fallback_split(split_names)
+                except Exception:
+                    # The metadata lookup is best-effort: degrade to the
+                    # original stream error (LOAD_ERROR stands).
+                    raise last_error
+                if chosen and chosen != current_split:
+                    current_split = chosen
+                    continue
+                raise last_error
+            if (
+                not config_retry_used
+                and (
+                    "config name is missing" in message
+                    or "pick one among the available configs" in message
+                )
+                and hf_get_dataset_config_names is not None
+            ):
+                config_retry_used = True
+                try:
+                    chosen_cfg = _choose_fallback_config(hf_get_dataset_config_names(ds_id))
+                except Exception:
+                    raise last_error
+                if chosen_cfg and chosen_cfg != current_config:
+                    current_config = chosen_cfg
+                    continue
+                raise last_error
+            # Unrecognized failure, retries exhausted, or no fallback
+            # available: the last exception stands.
+            raise last_error
+    # Unreachable — every iteration above returns or raises — kept so
+    # the control flow is total for readers.
+    raise last_error  # pragma: no cover
 
 
 def _preview_fetch(
     loader: Callable[..., Iterable[Dict[str, Any]]], item: _HarvestPlanItem
-) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
+) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str], Optional[str], Optional[str]]:
     """
     R-14 phase-1 worker body: open this dataset's PREVIEW stream, pull at
     most 3 rows, close the stream. Runs inline on the coordinator when
@@ -4139,12 +4337,21 @@ def _preview_fetch(
     frame (the pre-R-14 `del stream, iterator` line's intent); the BULK
     stream is a separate fresh open in the coordinator's row loop.
 
+    LIVE-5: the open goes through _open_dataset_stream, so a "Bad
+    split" / "Config name is missing" dataset is fetched from its first
+    available split/config instead of load-erroring; the resolved
+    (split, config) ride the return tuple for the coordinator to adopt
+    onto the plan item. On ANY failure the split/config halves are
+    (None, None) — nothing was loaded, so there is no choice to record.
+
     Exceptions are converted here into a bounded error string (M-6
     discipline) — the COORDINATOR records LOAD_ERROR; a worker never
     records anything.
     """
     try:
-        stream = loader(item.ds_id, split="train", streaming=True)
+        stream, used_split, used_config = _open_dataset_stream(
+            loader, item.ds_id, split=item.split, config=item.config
+        )
         preview_rows: List[Dict[str, Any]] = []
         iterator = iter(stream)
         for _ in range(3):
@@ -4155,9 +4362,9 @@ def _preview_fetch(
         # Closing on the EMPTY_DATASET path too: the stream answered, it
         # is simply finished.
         _close_stream_best_effort(stream)
-        return preview_rows, None
+        return preview_rows, None, used_split, used_config
     except Exception as exc:
-        return None, str(exc)[:500]
+        return None, str(exc)[:500], None, None
 
 
 def _llm_fetch(
@@ -4590,7 +4797,9 @@ def harvest_category(
         resolved_workers,
     )
     verdict_pending: List[_HarvestPlanItem] = []
-    for item, (preview_rows, preview_error) in zip(plans, preview_results):
+    for item, (preview_rows, preview_error, preview_split, preview_config) in zip(
+        plans, preview_results
+    ):
         if preview_error is not None:
             # Engineering note (DB/staging interplay, pre-row-loop
             # failures): after a pre-row-loop failure the DB row's sha
@@ -4600,20 +4809,39 @@ def harvest_category(
             # and needs_harvest re-runs this dataset.
             # R-5/M-6: short code in status; bounded detail in schema_json
             # (the error string was bounded inside the worker).
+            # LIVE-5: deliberately NO split/config here — the error
+            # detail stands alone (nothing loaded, no choice recorded).
             _record_item(
                 item,
                 "LOAD_ERROR",
                 schema_map={**item.license_note, "error_detail": preview_error},
             )
             continue
+        # LIVE-5: adopt the worker's resolved stream choice on the
+        # COORDINATOR thread before the verdict phase (plan-item fields
+        # are coordinator-written per the R-14 thread-safety map). A
+        # preview_split of None cannot happen on a successful open, but
+        # defaulting keeps the item's canonical "train" rather than a
+        # None ever reaching schema_json.
+        if preview_split:
+            item.split = preview_split
+        item.config = preview_config
         if not preview_rows:
             # The stream answered, it is simply finished (R-12: the
             # preview stream was still closed on this path; EMPTY_DATASET
-            # is version-stable, R-5).
+            # is version-stable, R-5). LIVE-5: the recording carries the
+            # resolved split (always) and config (only when one was
+            # chosen) — informational schema_json signals, not statuses.
+            empty_payload: Dict[str, Any] = {
+                **item.license_note,
+                "split": item.split,
+            }
+            if item.config is not None:
+                empty_payload["config"] = item.config
             _record_item(
                 item,
                 "EMPTY_DATASET",
-                schema_map=item.license_note or None,
+                schema_map=empty_payload,
             )
             continue
         item.preview_rows = preview_rows
@@ -4809,8 +5037,18 @@ def harvest_category(
         # acceptance records LOAD_ERROR like the preview open would have
         # (bounded detail, R-5 backoff applies) instead of killing the
         # category mid-loop.
+        # LIVE-5: the fresh open goes through _open_dataset_stream with
+        # the PREVIEW-RESOLVED split/config (usually the same "train"/
+        # None the loader canonicalizes; the fallback-resolved choice
+        # when the preview needed one) — so the bulk pass opens the SAME
+        # stream shape the verdict was formed on, with its own one-shot
+        # fallback should the hub refuse it again. The error detail of a
+        # failed open stays bounded in LOAD_ERROR alone (no split/config
+        # recorded there; the error detail stands).
         try:
-            stream = loader(ds_id, split="train", streaming=True)
+            stream, bulk_split, bulk_config = _open_dataset_stream(
+                loader, ds_id, split=item.split, config=item.config
+            )
             bulk_iterator = iter(stream)
         except Exception as exc:
             _record(
@@ -4819,6 +5057,11 @@ def harvest_category(
                 license=license_value,
             )
             continue
+        # LIVE-5: the schema_json signals record the split/config THIS
+        # open actually used — normally identical to the preview-chosen
+        # (item.split/item.config); if the bulk open needed its own
+        # fallback, the recorded signal follows the stream consumed.
+        record_split, record_config = bulk_split, bulk_config
 
         saved_count = 0
         quar_count = 0
@@ -5041,6 +5284,17 @@ def harvest_category(
             # every row-loop recording, so "records_saved < configured
             # target" is now explainable from the DB alone).
             "rows_scanned": rows_scanned,
+            # LIVE-5: the stream choice as INFORMATIONAL schema_json
+            # signals (never statuses; the taxonomy stays frozen at 11
+            # and they change no re-eligibility semantics) — which
+            # split/config the consumed stream exposed. "split" rides
+            # every accepted-verdict recording (the loader's canonical
+            # default "train" or the fallback actually used); "config"
+            # only when a config was chosen, keeping the sparse-flag
+            # idiom. They are appended AFTER the verdict merge so a
+            # map's own keys can never shadow the recorded choice.
+            "split": record_split,
+            **({} if record_config is None else {"config": record_config}),
         }
         # R-12 audit finding 12 (R-16): provenance independence — never
         # carry a map-supplied or legacy 'truncated' into a fresh
