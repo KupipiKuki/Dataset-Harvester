@@ -328,3 +328,49 @@ deployment choice, not a code change.
 Reading: the QA corpora are **unverified text** (passthrough freshness). They
 are usable for language/QA specialists but must not be treated as
 verifiable-answer data. The code path (python) retains the built-in AST check.
+
+## 2026-11-30 — LIVE-5 re-qualification (0.9.0-live7)
+
+The 121 `LOAD_ERROR` rows (114 QA + 6 python + 1 power_systems) were deleted and
+the five configured categories re-ran, one per run, `--timeout 900`. All exited
+**0**.
+
+| Measure | Before | After |
+|---|---|---|
+| `LOAD_ERROR` rows | **121** | **23** |
+| Corpus (all categories) | 29,205 | **30,237** (+1,032) |
+
+Per category:
+
+| Category | Corpus before → after | Harvested | Dup-only | Rejected | Load-error | Notes |
+|---|---|---|---|---|---|---|
+| python | 13,657 → **14,157** (+500) | 33 → 35 | 0 | 6 | 6 → 6 | 8 `HARVESTED_EMPTY` escalated to 7 `YIELD_EXHAUSTED`; quarantine 4,539 → 4,542 |
+| physics | 4,519 → 4,519 (0) | 13 → 13 | 0 | 10 → 15 | 32 → **7** | recovered datasets were judged non-code/non-QA |
+| chemistry | 4,292 → **4,304** (+12) | 17 → 20 | 0 → 22 | 10 | 30 → **5** | most recovered content already owned elsewhere |
+| biology | 3,745 → **3,757** (+12) | 17 → 20 | 0 → 21 | 5 → 11 | 34 → **3** | one transient `GEMMA_ERROR` |
+| electrical | 2,992 → **3,500** (+508) | 7 → 10 | 3 → 16 | 0 | 18 → **2** | |
+
+Reading:
+
+- **81% of the `LOAD_ERROR` population was recoverable** (98 of 121). The
+  split/config fallback did its job; the remaining 23 are genuinely unusable —
+  PDF-only (`pdfplumber`), video (`torchcodec`), no supported data files, or a
+  cast/decode error. They are a deployment choice (optional decoders), not a code
+  defect.
+- **59 recovered datasets were `HARVESTED_DUP_ONLY`**: their content was already
+  in the corpus via another dataset. That is the global dedup ledger working, not
+  lost yield — the records were counted once.
+- **11 recovered datasets became new `HARVESTED`** and added **1,032 records**
+  (python +500, electrical +508, chemistry +12, biology +12; physics recovered
+  only rejected/duplicate datasets).
+- **9 harvested datasets used a non-`train` split** (python 1, chemistry 3,
+  biology 3, electrical 2) — the recorded `schema_json.split` makes the choice
+  auditable.
+- Project corpus is now **30,237 records** across five categories (python 14,157;
+  physics 4,519; chemistry 4,304; biology 3,757; electrical 3,500). Python
+  quarantine queue: 4,542.
+
+Reading: LIVE-5 is closed and the re-qualification is recorded. The corpus is
+production-sized for the verified code path and the four QA categories. Remaining
+work is the scheduled architectural/quality tasks (`SPLIT-1`, `NEAR-3`) and the
+optional decoder deployment.
