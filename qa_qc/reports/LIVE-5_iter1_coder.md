@@ -253,4 +253,82 @@ r16:1076 literals are untouched and still pass).
 - Tree audit with the orchestrator's `COMPLETION_SUBPLAN.md` +
   `LIVE_WORK_PLAN.md` declared -> **TREE AUDIT: PASS** (scope,
   byte-identity, EOL).
-- No live harvests run. Nothing committed.
+- No live harvests run. Nothing committed. Worked from the repo root.
+
+## Commit-gate doc fixes
+
+The auditor APPROVED with three false documentation claims (docstrings /
+comments only — zero behavior change). Fixed hunks:
+
+1. `gemma_dataset_harvester.py` seams comment (~:241-248) — the
+   parenthetical "the `datasets` package is NOT imported anywhere in
+   the test environment" replaced with the truthful rationale:
+
+```python
+-# names so the test suite can monkeypatch them (the `datasets` package
+-# is NOT imported anywhere in the test environment).
++# names so the test suite can monkeypatch them (`datasets` may be
++# installed in the test environment; the LIVE-5 tests monkeypatch both
++# seams, so no test reaches the network).
+```
+
+2. `tests/test_remediation_live5.py` header (~:24-37) — "tests 1-14"
+   -> "tests 1-15" with the extra pin named, and the "never imported"
+   claim reworded:
+
+```text
+-Pinned here (tests 1-14): ... and the no-status/taxonomy-change rule.
++Pinned here (tests 1-15): ... and the no-status/taxonomy-change rule —
++plus the config-aware split-seam pin
++(`test_split_fallback_seam_is_config_aware`, test 15), which reproduces
++the real `get_dataset_split_names` contract that RAISES for a
++config-set dataset asked without `config_name`.
+
+-No network access; the `datasets` package is never imported (the tests
+-monkeypatch the module-level seams and pass dataset_loader doubles).
++No network access; `datasets` may be installed, but every test
++monkeypatches both LIVE-5 seams, so no test reaches the network.
+```
+
+3. `tests/test_remediation_live5.py` `_patch_seams` stub docstring
+   (~:131) — the same false-claim class the grep gate forbids, fixed in
+   the same pass: "(the `datasets` package is not imported in the test
+   environment)" -> "(`datasets` may be installed in the test
+   environment; monkeypatching these stubs is what keeps every test off
+   the network)".
+
+4. `tests/test_remediation_live5.py`
+   `test_missing_seam_records_load_error_no_crash` docstring —
+   "this environment's import-time shape" was false (the environment
+   simply has no `datasets` installed OR has it; the doc must not claim
+   the shape is the environment's):
+
+```text
+-The no-`datasets`-installed world (this environment's import-time
+-shape, forced here explicitly): ...
++The no-`datasets`-installed world (not this environment's
++import-time shape; both seams are forced to None here explicitly): ...
+```
+
+Grep gate: no remaining claim that `datasets` is never imported / not
+installed in the test environment, and no "tests 1-14" (the only
+remaining "not installed" strings in the module refer to the unrelated
+`dataset_freshness_auditor` package — pre-existing R-6/R-15 claims,
+outside this task's fences).
+
+### Observed numbers (commit-gate doc pass)
+
+- `python -m pyflakes gemma_dataset_harvester.py tests
+  qa_qc/probe_findings.py` -> **exit 0**.
+- `python -m pytest tests -q` -> **677 passed, 1 skipped**.
+- `& "$env:TEMP\venv311\Scripts\python.exe" -m pytest tests -q` ->
+  **676 passed, 2 skipped** (pre-existing r15 3.12+ gate).
+- Probes: default **0/13 confirmed, exit 1**; `--expect-fixed` ->
+  **exit 0**.
+- Git note: the orchestrator committed LIVE-5 as `9184832` ("live7, 15
+  tests [audited; APPROVE, 2 iterations]") AFTER these doc edits landed
+  in the working tree, so the commit already contains them (verified:
+  the commit's module diff carries the "monkeypatch both seams"
+  wording) and the working tree is clean relative to HEAD; this
+  iteration's only uncommitted delta is this report section. No commit
+  was made by the coder.
