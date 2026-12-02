@@ -213,13 +213,15 @@ def test_canonical_key_pure_and_idempotent():
 # ========================= 2. schema v6 + canonical_owner helpers
 
 
-def test_fresh_db_sets_schema_v6_and_creates_canonical_owner(tmp_path):
+def test_fresh_db_sets_current_schema_and_creates_canonical_owner(tmp_path):
     """Opening a fresh DB creates the canonical_owner table and stamps
-    schema v6 (PRAGMA user_version)."""
-    assert gh.SCHEMA_VERSION == 6
+    the current schema version (PRAGMA user_version). P0-3 (remediation
+    report 2026-12-02) bumped the schema to v7 (license_decisions); the
+    pin follows the constant."""
+    assert gh.SCHEMA_VERSION == 7
     db = HarvesterStateDB(str(tmp_path / "state.db"))
     version = db.conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == gh.SCHEMA_VERSION == 6
+    assert version == gh.SCHEMA_VERSION == 7
     tables = {
         row[0]
         for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -248,7 +250,9 @@ def test_migration_v5_to_v6_creates_canonical_owner(tmp_path):
     conn.close()
 
     db = HarvesterStateDB(db_path)
-    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    # P0-3 bumped the schema to v7; a pre-NEAR-2 DB migrates straight to
+    # the current version (CREATE-IF-NOT-EXISTS migrations compose).
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 7
     tables = {
         row[0]
         for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")

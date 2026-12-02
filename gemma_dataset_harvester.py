@@ -211,6 +211,7 @@ import argparse
 import ast
 import fnmatch
 import hashlib
+import inspect
 import io
 import json
 import logging
@@ -710,7 +711,12 @@ _KNOWN_STATUS_CODES = frozenset(
 #     CREATE TABLE IF NOT EXISTS in HarvesterStateDB.__init__ doubles as
 #     the migration for pre-NEAR-2 databases — the table starts empty and
 #     compaction claims ownership on its first pass).
-SCHEMA_VERSION = 6
+# 7 = P0-3 (remediation report 2026-12-02) export-gate decisions
+#     (`license_decisions` table; CREATE TABLE IF NOT EXISTS doubles as
+#     the migration for pre-P0-3 databases — the table starts empty and
+#     the strict export gate treats every decision-less contributor as
+#     un-resolved until reviewed).
+SCHEMA_VERSION = 7
 
 # R-9: coarse code-state marker for the run manifest. Bumped per
 # remediation task that changes observable behavior. R-16 -> "0.9.0-r16"
@@ -733,7 +739,14 @@ SCHEMA_VERSION = 6
 # first available split/config — at most one retry per class, three
 # opens total — and the resolved choice rides the accepted-verdict and
 # EMPTY_DATASET schema_json as an informational signal; LOAD_ERROR
-# stands unchanged when no fallback resolves).
+# stands unchanged when no fallback resolves). LIVE-8 ->
+# "0.9.0-live8" (P0/P1 remediation, report 2026-12-02: P0-1
+# revision-pinned loader/seam calls + bulk-shape gate + provenance
+# sidecars; P0-2 split-role policy — the fallback refuses holdout
+# splits; P0-3 strict export gate (--export-check / --decide-license,
+# schema v7); P1-5 stream failures isolated to the failing dataset;
+# P1-7 composite schema-cache fingerprint (shape/feature types/model/
+# prompt); java out of the production roster).
 #
 # Re-qualification truthfulness (LIVE-1 auditor commit-gate): this
 # constant is consulted by NO eligibility path — needs_harvest() keys
@@ -749,7 +762,7 @@ SCHEMA_VERSION = 6
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live7"
+HARVESTER_VERSION = "0.9.0-live8"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -1038,6 +1051,32 @@ class HarvesterStateDB:
                 canonical_key TEXT PRIMARY KEY,
                 content_sha256 TEXT NOT NULL,
                 first_seen_at TEXT NOT NULL
+            )
+            """
+        )
+        # P0-3 (remediation report 2026-12-02, "Enforce license policy at
+        # promotion"): the review-decision ledger behind the strict export
+        # gate. One row per (dataset, category, revision): the operator's
+        # recorded verdict for a contributor whose license metadata alone
+        # cannot resolve the export decision (missing / "other" /
+        # ambiguous multi-license / policy-tightened cases). `sha` holds
+        # the STAGING SHA-KEY (the _dataset_sha_key form — "unknown"
+        # sentinel included) so decisions join the corpus/staging
+        # identity directly. CREATE TABLE IF NOT EXISTS doubles as the
+        # v6 -> v7 migration for pre-P0-3 databases: the table starts
+        # empty, and the gate treats a decision-less contributor as
+        # un-resolved until reviewed — never as allowed by silence.
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS license_decisions (
+                dataset_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                sha TEXT NOT NULL,
+                decision TEXT NOT NULL CHECK (decision IN ('allow', 'block')),
+                decided_by TEXT,
+                decided_at TEXT NOT NULL,
+                note TEXT,
+                PRIMARY KEY (dataset_id, category, sha)
             )
             """
         )
@@ -1378,6 +1417,72 @@ class HarvesterStateDB:
         )
         self.conn.commit()
 
+    # ------------------- P0-3 (strict export gate) review-decision ledger
+
+    def set_license_decision(
+        self,
+        dataset_id: str,
+        category: str,
+        sha: str,
+        decision: str,
+        decided_by: Optional[str] = None,
+        note: Optional[str] = None,
+    ) -> None:
+        """
+        Records (or overwrites) the operator's review decision for one
+        contributor (dataset, category, staging sha-key). `decision` is
+        "allow" or "block" — enforced by the CHECK constraint and
+        re-validated here so direct callers fail loudly, not at COMMIT.
+        The revision re-records the review timestamp; a re-harvest at a
+        NEW revision produces a new sha-key and therefore needs its own
+        decision (the ledger is per-REVISION by design — the report's
+        "resolve a reviewed policy decision for every contributor and
+        revision").
+        """
+        normalized = str(decision).strip().lower()
+        if normalized not in ("allow", "block"):
+            raise ValueError(
+                f"license decision must be 'allow' or 'block', got {decision!r}"
+            )
+        self.conn.execute(
+            """
+            INSERT INTO license_decisions
+                (dataset_id, category, sha, decision, decided_by, decided_at, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dataset_id, category, sha) DO UPDATE SET
+                decision=excluded.decision,
+                decided_by=excluded.decided_by,
+                decided_at=excluded.decided_at,
+                note=excluded.note
+            """,
+            (
+                dataset_id,
+                category,
+                sha,
+                normalized,
+                decided_by,
+                datetime.now(timezone.utc).isoformat(),
+                note,
+            ),
+        )
+        self.conn.commit()
+
+    def get_license_decision(self, dataset_id: str, category: str, sha: str) -> Optional[Dict[str, Any]]:
+        """The recorded decision for one contributor, or None."""
+        row = self.conn.execute(
+            "SELECT decision, decided_by, decided_at, note FROM license_decisions"
+            " WHERE dataset_id=? AND category=? AND sha=?",
+            (dataset_id, category, sha),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "decision": row[0],
+            "decided_by": row[1],
+            "decided_at": row[2],
+            "note": row[3],
+        }
+
     # ------------------------------------------- R-13 (Opt-1) schema-map cache
 
     def lookup_schema_map(self, category: str, dataset_id: str, col_fingerprint: str) -> Optional[str]:
@@ -1594,6 +1699,69 @@ def _column_fingerprint(columns: Iterable[str]) -> str:
     already holds.
     """
     return json.dumps(sorted(columns))
+
+
+# P1-7 (remediation report, "Invalidate settled decisions when inputs or
+# policy change"): the schema-map cache key now composes the column union
+# with the OTHER inputs the schema decision actually consumed — the
+# resolved stream shape (split/config), the preview rows' feature types,
+# the model identity, and the prompt text. The old design comment
+# ("deliberately no prompt-version in the key") is SUPERSEDED by the
+# report: a verdict that reused a rejection after values, types, splits,
+# model, prompt or modality changed is exactly the stale-decision class
+# the report closes. Bumping SCHEMA_CACHE_FINGERPRINT_VERSION (or any
+# input change) invalidates every cached verdict once — the recovery is
+# one LLM consultation per affected dataset, the cost the old decision
+# optimized for; the new decision prioritizes never serving a verdict
+# whose inputs moved. The keys remain sha/last_modified-free (R-13's
+# core: a version bump with unchanged shape reuses the verdict; the
+# R-5 eligibility and R-3 re-validation stay authoritative for content).
+SCHEMA_CACHE_FINGERPRINT_VERSION = 2
+
+
+def _preview_feature_types(preview_rows: List[Dict[str, Any]]) -> List[List[str]]:
+    """
+    The (column, value-type-name) pairs observed across a dataset's
+    preview rows — the feature-shape component of the P1-7 schema-cache
+    fingerprint. Sorted for order stability; type NAMES only (the type
+    object itself is not JSON-serializable and str/repr is unstable).
+    """
+    pairs = {
+        (str(key), type(value).__name__)
+        for row in preview_rows
+        if isinstance(row, dict)
+        for key, value in row.items()
+    }
+    return [[name, type_name] for name, type_name in sorted(pairs)]
+
+
+def _schema_cache_fingerprint(
+    columns: Iterable[str],
+    feature_types: List[List[str]],
+    split: str,
+    config: Optional[str],
+    model: str,
+) -> str:
+    """
+    The P1-7 composite schema-cache key: version tag + sorted column
+    union + observed feature types + resolved stream shape (split,
+    config) + model identity + the prompt text's hash. Collision-safe
+    by construction (the payload is a canonical JSON document, hashed);
+    the "v2:" prefix keeps composite keys distinguishable from the
+    legacy column-array keys (which simply miss and are re-consulted
+    once — the deliberate invalidation).
+    """
+    payload = [
+        SCHEMA_CACHE_FINGERPRINT_VERSION,
+        sorted(columns),
+        feature_types,
+        str(split),
+        None if config is None else str(config),
+        str(model),
+        hashlib.sha256(GEMMA_SCHEMA_PROMPT.encode("utf-8")).hexdigest()[:16],
+    ]
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+    return f"v2:{digest}"
 
 
 def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[str, str]]:
@@ -2354,6 +2522,84 @@ def _staging_sha_key_from_name(name: str) -> Optional[str]:
     return stem[: -len(".jsonl")] if stem.endswith(".jsonl") else stem
 
 
+# P0-1: the provenance sidecar's self-describing schema tag.
+PROVENANCE_SCHEMA_VERSION = "provenance.v1"
+# P0-1: how a staged record locates its source row. Rows are consumed
+# from a fresh streaming pull in order; the (staging file, line index)
+# pair IS the stable locator (staging is append-only per file and
+# deduplicated at materialization, so line order is the record's
+# provenance coordinate).
+_SOURCE_ROW_LOCATOR = "staging_line_index"
+
+
+def _provenance_path(out_dir: Path, dataset_id: str, sha: Optional[str]) -> Path:
+    """
+    P0-1: the per-(dataset, revision) provenance sidecar path — sits
+    beside the staging file it describes, in the same injective-stem
+    naming scheme, so the superseded-staging purge and the reconciler's
+    ownership model apply to it uniformly.
+    """
+    return out_dir / "staging" / f"{_staging_stem(dataset_id)}@{_dataset_sha_key(sha)}.provenance.json"
+
+
+def _write_staging_provenance(
+    out_dir: Path,
+    dataset_id: str,
+    sha: Optional[str],
+    *,
+    split: str,
+    config: Optional[str],
+    rows_scanned: int,
+    records_staged: int,
+    quarantined_staged: int,
+    truncated: bool,
+    probe_error: Optional[str],
+) -> None:
+    """
+    P0-1 (remediation report, "Store the resolved SHA, config, split,
+    source row locator and transformation version in a ... stable
+    provenance sidecar"): writes the sidecar documenting exactly what
+    this dataset's row loop consumed. Atomic (_atomic_write_json, the
+    manifest discipline); failure propagates — a provenance write that
+    cannot land must not let the DB commit a revision the evidence
+    doesn't describe. Callers: the harvest row loop AFTER the staging
+    writes (the same stage-then-commit ordering).
+    """
+    payload: Dict[str, Any] = {
+        "schema": PROVENANCE_SCHEMA_VERSION,
+        "dataset_id": dataset_id,
+        "revision": _dataset_sha_key(sha),
+        "split": split,
+        "split_role": _source_split_role(split),
+        "config": config,
+        "source_row_locator": _SOURCE_ROW_LOCATOR,
+        "rows_scanned": rows_scanned,
+        "records_staged": records_staged,
+        "quarantined_staged": quarantined_staged,
+        "scan_truncated": bool(truncated),
+        "transform_version": HARVESTER_VERSION,
+        "written_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if probe_error is not None:
+        payload["probe_error"] = probe_error
+    _atomic_write_json(_provenance_path(out_dir, dataset_id, sha), payload)
+
+
+def _read_staging_provenance(
+    out_dir: Path, dataset_id: str, sha: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """P0-1: the sidecar for (dataset, revision), or None when absent
+    (legacy provenance — pre-P0 staging). Tolerant of JSON damage:
+    returns None rather than raising (the gate flags, it doesn't
+    crash)."""
+    path = _provenance_path(out_dir, dataset_id, sha)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
 def _record_content_sha(record: Dict[str, Any]) -> Optional[str]:
     """Content identity of a staged record; None when it has no full_code."""
     code = record.get("full_code")
@@ -2627,6 +2873,16 @@ def _purge_superseded_staging(out_dir: Path, ds_id: str, sha: Optional[str]) -> 
             if path.name != keep + ".jsonl":
                 path.unlink()
         for path in list(sub.glob(prefix + "*.jsonl.tmp")):
+            path.unlink()
+    # P0-1: the provenance sidecars ride the same superseded-version rule
+    # (only the corpus class carries sidecars, but the glob stays scoped to
+    # the same injective prefix).
+    staging_root = out_dir / "staging"
+    if staging_root.exists():
+        for path in list(staging_root.glob(prefix + "*.provenance.json")):
+            if path.name != keep + ".provenance.json":
+                path.unlink()
+        for path in list(staging_root.glob(prefix + "*.provenance.json.tmp")):
             path.unlink()
 
 
@@ -4166,16 +4422,126 @@ class _HarvestPlanItem:
         self.config: Optional[str] = None
 
 
+# ---------------------------------------------------------------------------
+# P0-2 (remediation report 2026-12-02, "Keep upstream held-out splits out of
+# training"): explicit source-split roles. LIVE-5's fallback restored yield by
+# choosing the FIRST available split when `train` is absent — which could be
+# `test`/`validation`/`dev`, routing evaluation data into the training corpus.
+# The policy: training acquisition prefers train-role names (train + explicit
+# aliases), NEVER falls back to a NAMED evaluation split (withheld), and an
+# unknown role (e.g. `filedata`) stays allowed but is flagged in the record
+# payload for review. Both roles are operator-configurable (keys
+# `train_split_aliases` / `heldout_source_splits` in the `harvester` section;
+# DEFAULT-BOTH, same pattern as the license pair).
+DEFAULT_TRAIN_SPLIT_ALIASES: Tuple[str, ...] = ("train", "training")
+DEFAULT_HOLDOUT_SOURCE_SPLITS: Tuple[str, ...] = (
+    "test",
+    "validation",
+    "val",
+    "dev",
+    "eval",
+    "evaluate",
+    "holdout",
+)
+# Single-writer seam (the RUN_PARALLEL_SETTINGS / verifier-seam pattern):
+# run() resolves the config ONCE per run()-entry before any pool exists;
+# every consumer reads it inline. Tests may mutate it directly.
+SPLIT_ROLE_POLICY: Dict[str, Tuple[str, ...]] = {
+    "train_aliases": DEFAULT_TRAIN_SPLIT_ALIASES,
+    "holdout_splits": DEFAULT_HOLDOUT_SOURCE_SPLITS,
+}
+
+
+def _apply_split_role_policy(global_cfg: Dict[str, Any]) -> None:
+    """
+    Resolves the split-role policy from the config (P0-2), run()-entry only:
+    resets to the module defaults FIRST, then applies present keys — one
+    process running two configs can never inherit the previous run's policy.
+    validate_config guarantees list-of-non-empty-strings when present.
+    """
+    SPLIT_ROLE_POLICY["train_aliases"] = tuple(
+        str(item).strip().lower()
+        for item in global_cfg.get("train_split_aliases", DEFAULT_TRAIN_SPLIT_ALIASES)
+        if isinstance(item, str) and item.strip()
+    ) or tuple(DEFAULT_TRAIN_SPLIT_ALIASES)
+    SPLIT_ROLE_POLICY["holdout_splits"] = tuple(
+        str(item).strip().lower()
+        for item in global_cfg.get("heldout_source_splits", DEFAULT_HOLDOUT_SOURCE_SPLITS)
+        if isinstance(item, str) and item.strip()
+    ) or tuple(DEFAULT_HOLDOUT_SOURCE_SPLITS)
+
+
+def _source_split_role(split_name: Any) -> str:
+    """
+    The source split's role under SPLIT_ROLE_POLICY: "train" (eligible for
+    training acquisition), "holdout" (a named evaluation split — never
+    harvested into training), or "other" (review flag, e.g. `filedata`).
+    Case-insensitive, whitespace-trimmed; non-string names are "other".
+    """
+    if not isinstance(split_name, str):
+        return "other"
+    name = split_name.strip().lower()
+    if not name:
+        return "other"
+    if name in SPLIT_ROLE_POLICY["train_aliases"]:
+        return "train"
+    if name in SPLIT_ROLE_POLICY["holdout_splits"]:
+        return "holdout"
+    return "other"
+
+
+def _function_accepts_kwarg(fn: Any, kwarg: str) -> bool:
+    """
+    True when `fn` can be called with keyword `kwarg` (an explicit named
+    parameter or a **kwargs sink). Used to pass `revision` into the Hub
+    loader/metadata seams WITHOUT breaking the suite's test doubles, whose
+    signatures intentionally mirror only the pre-P0 shape. Un-inspectable
+    callables fail CLOSED (False): the call proceeds unversioned, exactly
+    the pre-P0 behavior, instead of a TypeError mid-stream.
+    """
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    for param in params.values():
+        if param.kind is inspect.Parameter.VAR_KEYWORD:
+            return True
+        if param.name == kwarg:
+            return True
+    return False
+
+
+# P1-5 (remediation report, "Isolate stream failures to the failing
+# dataset"): the stream/transport failure classes a mid-scan exception is
+# CLASSIFIED against at the dataset boundary. OSError covers ConnectionError
+# and (3.10+) TimeoutError; ValueError covers UnicodeDecodeError and
+# json.JSONDecodeError; RuntimeError covers PEP-479's
+# "generator raised StopIteration". Anything OUTSIDE these families
+# (KeyError/TypeError/AttributeError/AssertionError/...) is a software or
+# invariant failure and stays LOUD at category level, per the report's
+# "keep software and publication invariant failures visible".
+EXPECTED_STREAM_ERROR_TYPES: Tuple[type, ...] = (
+    OSError,
+    EOFError,
+    ValueError,
+    RuntimeError,
+)
+
+
 def _choose_fallback_split(names: Optional[Iterable[str]]) -> Optional[str]:
     """
     LIVE-5: pick the fallback split from a get_dataset_split_names
-    result. Prefers the loader's canonical default "train" (so a split
-    list that still contains it never produces a pointless retry),
-    otherwise the FIRST non-empty name in the API's own order (the hub
-    returns splits in a stable order; preserving it keeps the fallback
-    deterministic — no sorting, no set()). Blank/empty names and non-
-    string entries are skipped; None (and an empty sequence) yield None
-    — "no fallback available", the caller re-raises the original error.
+    result. Prefers the FIRST train-role name in the API's own order
+    (the hub returns splits in a stable order; preserving it keeps the
+    fallback deterministic — no sorting, no set()). P0-2 (remediation
+    report 2026-12-02): NAMED EVALUATION SPLITS are refused — a dataset
+    whose only splits are test/validation/dev/... yields None (no
+    fallback available; the caller re-raises the original error and the
+    dataset load-errors) so upstream hold-out data can never enter the
+    training corpus via the fallback. Unknown roles (e.g. `filedata`)
+    stay allowed but are flagged by the caller via _source_split_role.
+    Blank/empty names and non-string entries are skipped; None (and an
+    empty sequence) yield None.
     """
     if names is None:
         return None
@@ -4183,9 +4549,9 @@ def _choose_fallback_split(names: Optional[Iterable[str]]) -> Optional[str]:
     for name in names:
         if not isinstance(name, str) or not name.strip():
             continue
-        if name == "train":
-            return "train"
-        if first_usable is None:
+        if _source_split_role(name) == "train":
+            return name
+        if first_usable is None and _source_split_role(name) != "holdout":
             first_usable = name
     return first_usable
 
@@ -4210,6 +4576,7 @@ def _open_dataset_stream(
     ds_id: str,
     split: str = "train",
     config: Optional[str] = None,
+    revision: Optional[str] = None,
 ) -> Tuple[Iterable[Dict[str, Any]], str, Optional[str]]:
     """
     LIVE-5: open a streaming dataset view, falling back to the first
@@ -4217,6 +4584,17 @@ def _open_dataset_stream(
     shape. Returns (stream, split_used, config_used) — the caller
     records the choice as an INFORMATIONAL schema_json signal (never a
     status; the taxonomy stays frozen at 11).
+
+    P0-1 (remediation report 2026-12-02, "Pin dataset bytes to the
+    recorded revision"): when the caller supplies a non-None `revision`
+    AND the loader (or metadata seam) can accept it — probed via
+    inspect.signature so the suite's loader doubles keep their pre-P0
+    signatures — it is passed through on EVERY attempt (initial and
+    fallback) and on both metadata lookups, so the preview and bulk
+    opens can never follow upstream `main` independently. A loader that
+    cannot take `revision` fails CLOSED to the pre-P0 behavior (the
+    caller's shape/role checks and the export gate's provenance rules
+    still apply).
 
     Attempt plan (bounded at THREE opens per call):
       1. the requested (split, config) — `name` is passed to the loader
@@ -4254,12 +4632,24 @@ def _open_dataset_stream(
     split_retry_used = False
     config_retry_used = False
     last_error: Optional[Exception] = None
+    # P0-1: the revision kwarg, built once — passed on every attempt.
+    rev_kwargs: Dict[str, Any] = (
+        {"revision": revision}
+        if revision is not None and _function_accepts_kwarg(loader, "revision")
+        else {}
+    )
     for _attempt in range(3):
         try:
             if current_config is not None:
-                stream = loader(ds_id, name=current_config, split=current_split, streaming=True)
+                stream = loader(
+                    ds_id,
+                    name=current_config,
+                    split=current_split,
+                    streaming=True,
+                    **rev_kwargs,
+                )
             else:
-                stream = loader(ds_id, split=current_split, streaming=True)
+                stream = loader(ds_id, split=current_split, streaming=True, **rev_kwargs)
             return stream, current_split, current_config
         except Exception as exc:
             last_error = exc
@@ -4278,13 +4668,12 @@ def _open_dataset_stream(
                     # without config_name — so the split lookup must be
                     # CONFIG-AWARE: a config resolved by attempt 1's
                     # config fallback (or supplied by the caller) rides
-                    # along as config_name.
+                    # along as config_name. P0-1: the lookup is also
+                    # revision-pinned when the seam accepts it.
+                    split_kwargs: Dict[str, Any] = dict(rev_kwargs)
                     if current_config is not None:
-                        split_names = hf_get_dataset_split_names(
-                            ds_id, config_name=current_config
-                        )
-                    else:
-                        split_names = hf_get_dataset_split_names(ds_id)
+                        split_kwargs["config_name"] = current_config
+                    split_names = hf_get_dataset_split_names(ds_id, **split_kwargs)
                     chosen = _choose_fallback_split(split_names)
                 except Exception:
                     # The metadata lookup is best-effort: degrade to the
@@ -4304,7 +4693,10 @@ def _open_dataset_stream(
             ):
                 config_retry_used = True
                 try:
-                    chosen_cfg = _choose_fallback_config(hf_get_dataset_config_names(ds_id))
+                    cfg_kwargs: Dict[str, Any] = dict(rev_kwargs)
+                    chosen_cfg = _choose_fallback_config(
+                        hf_get_dataset_config_names(ds_id, **cfg_kwargs)
+                    )
                 except Exception:
                     raise last_error
                 if chosen_cfg and chosen_cfg != current_config:
@@ -4347,10 +4739,17 @@ def _preview_fetch(
     Exceptions are converted here into a bounded error string (M-6
     discipline) — the COORDINATOR records LOAD_ERROR; a worker never
     records anything.
+
+    P0-1: the open is revision-pinned (`revision=item.sha`) — the
+    preview bytes are the recorded revision's bytes, not a moving head.
+    P1-5: the stream is closed in a `finally` — a mid-preview read
+    error (the pre-P1-5 code closed only on the success path) releases
+    the stream before the error string is returned.
     """
+    stream: Any = None
     try:
         stream, used_split, used_config = _open_dataset_stream(
-            loader, item.ds_id, split=item.split, config=item.config
+            loader, item.ds_id, split=item.split, config=item.config, revision=item.sha
         )
         preview_rows: List[Dict[str, Any]] = []
         iterator = iter(stream)
@@ -4360,11 +4759,14 @@ def _preview_fetch(
             except StopIteration:
                 break
         # Closing on the EMPTY_DATASET path too: the stream answered, it
-        # is simply finished.
-        _close_stream_best_effort(stream)
+        # is simply finished. (P1-5: the finally below owns the close on
+        # EVERY path — success, empty, and read failure alike.)
         return preview_rows, None, used_split, used_config
     except Exception as exc:
         return None, str(exc)[:500], None, None
+    finally:
+        if stream is not None:
+            _close_stream_best_effort(stream)
 
 
 def _llm_fetch(
@@ -4861,7 +5263,18 @@ def harvest_category(
         # 3 rows).
         preview_keys = {key for row in item.preview_rows for key in row}
         item.preview_keys = preview_keys
-        item.col_fingerprint = _column_fingerprint(preview_keys)
+        # P1-7: the cache key now composes the column union with the
+        # resolved stream shape, the preview rows' feature types, the
+        # model identity and the prompt text — a verdict can no longer
+        # be served after any of those inputs changed (the legacy
+        # column-only keys simply miss once and are re-consulted).
+        item.col_fingerprint = _schema_cache_fingerprint(
+            preview_keys,
+            _preview_feature_types(item.preview_rows),
+            item.split,
+            item.config,
+            str(llm_cfg.get("model") or ""),
+        )
         # R-16 (R-13 lever): --no-schema-cache — this run's verdicts
         # bypass cache READS (fresh LLM consultation for every dataset;
         # fresh maps are still stored, healing any poisoned row). The
@@ -5040,14 +5453,18 @@ def harvest_category(
         # LIVE-5: the fresh open goes through _open_dataset_stream with
         # the PREVIEW-RESOLVED split/config (usually the same "train"/
         # None the loader canonicalizes; the fallback-resolved choice
-        # when the preview needed one) — so the bulk pass opens the SAME
-        # stream shape the verdict was formed on, with its own one-shot
-        # fallback should the hub refuse it again. The error detail of a
-        # failed open stays bounded in LOAD_ERROR alone (no split/config
-        # recorded there; the error detail stands).
+        # when the preview needed one).
+        # P0-1 (remediation report 2026-12-02): the open is
+        # REVISION-PINNED (`revision=sha`) and its resolved shape is
+        # REQUIRED to match the schema decision — the pre-P0 code
+        # silently adopted a different fallback resolution here, which
+        # could stream different bytes (or a different split/config)
+        # than the ones Gemma judged. A mismatch is a moving/upstream-
+        # changed source: LOAD_ERROR with a restart-qualification
+        # detail, never a silent shape change.
         try:
             stream, bulk_split, bulk_config = _open_dataset_stream(
-                loader, ds_id, split=item.split, config=item.config
+                loader, ds_id, split=item.split, config=item.config, revision=sha
             )
             bulk_iterator = iter(stream)
         except Exception as exc:
@@ -5057,10 +5474,48 @@ def harvest_category(
                 license=license_value,
             )
             continue
+        # P0-1: the bulk config/split MUST match the schema decision, or
+        # qualification restarts (the dataset load-errors this run and is
+        # re-attempted under the R-5 backoff).
+        if (bulk_split, bulk_config) != (item.split, item.config):
+            _close_stream_best_effort(stream)
+            _record(
+                "LOAD_ERROR",
+                schema_map={
+                    **license_note,
+                    "error_detail": (
+                        f"bulk open resolved (split={bulk_split!r}, config={bulk_config!r})"
+                        f" but the schema decision was formed on (split={item.split!r},"
+                        f" config={item.config!r}); restarting qualification against a"
+                        " stable revision"
+                    )[:500],
+                },
+                license=license_value,
+            )
+            continue
+        # P0-2: split-role guard (defense in depth — the fallback chooser
+        # can no longer return a holdout role, so this fires only when the
+        # canonical/default stream shape itself is a named evaluation
+        # split). Such a dataset is withheld from the training corpus.
+        if _source_split_role(bulk_split) == "holdout":
+            _close_stream_best_effort(stream)
+            _record(
+                "LOAD_ERROR",
+                schema_map={
+                    **license_note,
+                    "error_detail": (
+                        f"source split {bulk_split!r} is a held-out split; withheld"
+                        " from the training corpus by the split-role policy"
+                    )[:500],
+                },
+                license=license_value,
+            )
+            continue
         # LIVE-5: the schema_json signals record the split/config THIS
-        # open actually used — normally identical to the preview-chosen
-        # (item.split/item.config); if the bulk open needed its own
-        # fallback, the recorded signal follows the stream consumed.
+        # open actually used — identical to the preview-chosen
+        # (item.split/item.config) by the shape gate above; the sparse
+        # "split_role" signal (added to the payload below) flags any
+        # non-train-role source split for review.
         record_split, record_config = bulk_split, bulk_config
 
         saved_count = 0
@@ -5100,12 +5555,24 @@ def harvest_category(
         # exhaustion and not on the saved target. Feeds the truncation
         # decision after the loop.
         scan_cap_reached = False
+        # P1-5 (remediation report, "Isolate stream failures to the
+        # failing dataset"): set when a mid-scan PULL raises an expected
+        # read/transport failure — the dataset then records
+        # LOAD_ERROR(phase=scan) and the category CONTINUES with the
+        # next dataset; the previously published contribution stays
+        # (no staging, no purge). Software/invariant failures outside
+        # EXPECTED_STREAM_ERROR_TYPES are not classified here and stay
+        # loud at category level.
+        scan_error: Optional[str] = None
         for _ in range(scan_cap):
             if saved_count >= max_rows:
                 break
             try:
                 raw_row = next(bulk_iterator)
             except StopIteration:
+                break
+            except EXPECTED_STREAM_ERROR_TYPES as scan_exc:
+                scan_error = f"{type(scan_exc).__name__}: {str(scan_exc)[:400]}"
                 break
             rows_scanned += 1
             # R-11: max_chars is this category's seq_len-derived budget.
@@ -5203,13 +5670,43 @@ def harvest_category(
         # BEFORE the bulk stream is closed — a closer-armed stream (e.g. a
         # generator's GeneratorExit) would otherwise answer the probe
         # with a false StopIteration.
+        # P1-5: a probe error is no longer swallowed into an apparently
+        # untruncated result — StopIteration and the expected read family
+        # both mean "not confirmed", but the expected-family error is
+        # recorded (sparse payload flag) so the ambiguity stays visible.
         truncated = False
+        probe_error: Optional[str] = None
         if scan_cap_reached and saved_count < max_rows:
             try:
                 next(bulk_iterator)
                 truncated = True
-            except Exception:
+            except StopIteration:
                 truncated = False
+            except EXPECTED_STREAM_ERROR_TYPES as probe_exc:
+                truncated = False
+                probe_error = f"{type(probe_exc).__name__}: {str(probe_exc)[:200]}"
+
+        # P1-5: the failing dataset stops HERE — record the failure on
+        # THIS dataset only (phase=scan, rows examined so far), keep the
+        # previously published staging untouched (no staging write, no
+        # purge — the R-2 "last complete contribution survives" rule),
+        # and let the category continue with the next dataset. Backoff
+        # for the repeated-failure case is the established LOAD_ERROR
+        # R-5 matrix.
+        if scan_error is not None:
+            _close_stream_best_effort(stream)
+            del stream, bulk_iterator
+            _record(
+                "LOAD_ERROR",
+                schema_map={
+                    **license_note,
+                    "phase": "scan",
+                    "rows_scanned": rows_scanned,
+                    "error_detail": scan_error,
+                },
+                license=license_value,
+            )
+            continue
 
         # R-12 (M-4): the bulk stream is done — close it best-effort too,
         # then drop the references.
@@ -5222,6 +5719,24 @@ def harvest_category(
             _atomic_write_jsonl(_corpus_staging_path(out_dir, ds_id, sha), pending_records)
         if pending_quarantine:
             _atomic_write_jsonl(_quarantine_staging_path(out_dir, ds_id, sha), pending_quarantine)
+        # P0-1: the per-(dataset, revision) provenance sidecar — the
+        # stable evidence location the export gate resolves policy
+        # decisions against (resolved revision, stream shape, row
+        # locator scheme, scan counts, transformation version). Written
+        # atomically next to the staging it describes; purged with the
+        # superseded staging by the purge below.
+        _write_staging_provenance(
+            out_dir,
+            ds_id,
+            sha,
+            split=record_split,
+            config=record_config,
+            rows_scanned=rows_scanned,
+            records_staged=saved_count,
+            quarantined_staged=quar_count,
+            truncated=truncated,
+            probe_error=probe_error,
+        )
         # ...then purge this dataset's superseded staging (corpus AND
         # quarantine classes) so compacted output cannot carry
         # stale-version rows; the purge precedes record_result, so the
@@ -5296,6 +5811,17 @@ def harvest_category(
             "split": record_split,
             **({} if record_config is None else {"config": record_config}),
         }
+        # P0-2/P1-5: sparse informational signals — the source split's
+        # ROLE whenever it is not a train-role name (the review flag for
+        # splits like `filedata`; the fallback refuses holdout roles
+        # outright), and the bounded probe error when the truncation
+        # probe itself hit a read failure (still "not truncated", but
+        # no longer silently swallowed).
+        record_split_role = _source_split_role(record_split)
+        if record_split_role != "train":
+            final_payload["split_role"] = record_split_role
+        if probe_error is not None:
+            final_payload["probe_error"] = probe_error
         # R-12 audit finding 12 (R-16): provenance independence — never
         # carry a map-supplied or legacy 'truncated' into a fresh
         # recording; the signal is set only from THIS scan's own probe
@@ -5428,6 +5954,8 @@ CONFIG_HARVESTER_KEYS = frozenset(
         "state_db",
         "license_allowlist",
         "license_missing_policy",
+        "train_split_aliases",
+        "heldout_source_splits",
         "local_llm",
     }
 )
@@ -5630,6 +6158,22 @@ def validate_config(cfg: Any) -> Dict[str, Any]:
                 "'harvester.license_allowlist' must be a string pattern or a list of"
                 f" string patterns, got {type(raw_allowlist).__name__}"
             )
+
+    # P0-2 (DEFAULT-BOTH, same shape as the license pair): the split-role
+    # policy keys. MISSING -> the module defaults (SPLIT_ROLE_POLICY);
+    # PRESENT values must be non-empty string lists.
+    for _key in ("train_split_aliases", "heldout_source_splits"):
+        if _key in global_cfg:
+            raw_value = global_cfg[_key]
+            if isinstance(raw_value, str):
+                raw_value = [raw_value]
+            if not isinstance(raw_value, (list, tuple)) or not all(
+                isinstance(item, str) and item.strip() for item in raw_value
+            ):
+                errors.append(
+                    f"'harvester.{_key}' must be a non-empty-string list, got"
+                    f" {_bounded_repr(global_cfg[_key])}"
+                )
 
     categories = cfg.get("categories")
     if not isinstance(categories, dict) or not categories:
@@ -5866,6 +6410,11 @@ RUN_LOCK_STALE_AFTER_SECONDS = 7 * 24 * 3600
 # Exit code for "the run lock is held" — distinct from 1 (a category
 # failed) so scripts can tell "did not run at all" from "ran, partially".
 RUN_EXIT_LOCKED = 2
+# P0-3: exit code for "the strict export gate blocked the export" — at
+# least one contributor lacks a resolving policy decision (or carries a
+# provenance violation). Distinct from 1 so release automation can tell
+# "the corpus needs license review" from "a category run failed".
+RUN_EXIT_EXPORT_BLOCKED = 3
 
 
 def _run_lock_path(global_cfg: Dict[str, Any]) -> Path:
@@ -6002,6 +6551,280 @@ def _recovery_clear_schema_cache(
     return deleted
 
 
+# ---------------------------------------------------------------------------
+# P0-3 (remediation report 2026-12-02, "Enforce license policy at
+# promotion"): the STRICT EXPORT GATE. Harvest-time license handling stays
+# permissive (discovery keeps working; missing metadata is allowed with a
+# visible warning) — but PROMOTION to a training/benchmark release must
+# resolve a policy decision for EVERY contributor and revision, against
+# the records actually exported (the materialized train/eval views), not
+# the state-DB intentions.
+#
+# Per-contributor verdicts, in resolution order:
+#   decision row (license_decisions) — "allow" -> ALLOWED, "block" ->
+#     REVOKED (the operator's recorded review outcome wins over policy);
+#   state row missing for the contributor        -> STATE_MISSING;
+#   contributor's staging revision != the state
+#     row's revision (the rows predate the state) -> REVISION_STALE;
+#   no provenance sidecar (pre-P0 staging)       -> LEGACY_PROVENANCE;
+#   sidecar split role is "holdout"              -> HOLDOUT_SPLIT;
+#   license missing                              -> REVIEW_MISSING;
+#   license "other" (the custom-license
+#     catch-all)                                 -> REVIEW_CUSTOM;
+#   multi-license value ("a | b")                -> REVIEW_AMBIGUOUS;
+#   license not matched by the allowlist         -> BLOCKED_ALLOWLIST;
+#   otherwise (single, allowlisted license)      -> ALLOWED (policy-resolved).
+#
+# Every non-ALLOWED verdict BLOCKS the export. The report is written to
+# <output_dir>/export_gate_report.json (atomic), and the run exits
+# RUN_EXIT_EXPORT_BLOCKED when anything blocked. Sidecars are produced by
+# every post-P0 harvest, so a corpus re-harvested once under this code
+# resolves LEGACY_PROVENANCE naturally.
+# ---------------------------------------------------------------------------
+EXPORT_GATE_SCHEMA_VERSION = 1
+
+
+def _license_review_kind(license_value: Optional[str]) -> Optional[str]:
+    """
+    The strict-gate review classification of a license VALUE (before any
+    allowlist check): None = resolves cleanly (single concrete value);
+    "missing" / "custom" / "ambiguous" = must go to review.
+    """
+    if license_value is None or not str(license_value).strip():
+        return "missing"
+    parts = [p for p in (seg.strip() for seg in str(license_value).split("|")) if p]
+    if not parts:
+        return "missing"
+    if len(parts) > 1:
+        return "ambiguous"
+    if parts[0].lower() == "other":
+        return "custom"
+    return None
+
+
+def build_export_gate_report(
+    out_dir: Path,
+    state_db: HarvesterStateDB,
+    categories: List[str],
+    license_allowlist: List[str],
+) -> Tuple[Dict[str, Any], bool]:
+    """
+    The P0-3 strict export gate. Reads the MATERIALIZED train/eval views
+    (what would actually be exported), groups them into per-contributor
+    (source_dataset, revision) records, resolves each per the verdict
+    order above, and returns (report_dict, all_resolved). Read-only:
+    no staging, DB-write, or manifest side effects (the report JSON is
+    written by the caller).
+    """
+    report: Dict[str, Any] = {
+        "schema": EXPORT_GATE_SCHEMA_VERSION,
+        "mode": "export-check",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "harvester_version": HARVESTER_VERSION,
+        "state_schema_version": SCHEMA_VERSION,
+        "license_allowlist": list(license_allowlist),
+        "categories": {},
+        "contributors_total": 0,
+        "contributors_blocked": 0,
+        "rows_considered": 0,
+    }
+    all_resolved = True
+    for cat in categories:
+        cat_dir = Path(out_dir) / cat
+        contributors: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        view_stats: Dict[str, Dict[str, Any]] = {}
+        for view_name in ("train.jsonl", "eval.jsonl"):
+            path = cat_dir / view_name
+            if not path.exists():
+                view_stats[view_name] = {"exists": False, "rows": 0, "sha256": None}
+                continue
+            rows = 0
+            for rec in _read_jsonl(path):
+                ds = str(rec.get("source_dataset") or "unknown")
+                sha_key = str(rec.get("sha") or _SHA_SENTINEL)
+                entry = contributors.setdefault(
+                    (ds, sha_key), {"rows": 0, "views": [], "rev": _SHA_SENTINEL}
+                )
+                entry["rows"] += 1
+                if view_name not in entry["views"]:
+                    entry["views"].append(view_name)
+                rows += 1
+            view_stats[view_name] = {
+                "exists": True,
+                "rows": rows,
+                "sha256": _file_sha256(path),
+            }
+        cat_report: Dict[str, Any] = {"views": view_stats, "contributors": [], "blocked": 0}
+        for (ds_id, sha_key), info in sorted(contributors.items()):
+            report["contributors_total"] += 1
+            report["rows_considered"] += info["rows"]
+            entry: Dict[str, Any] = {
+                "dataset_id": ds_id,
+                "revision": sha_key,
+                "category": cat,
+                "rows": info["rows"],
+                "views": sorted(info["views"]),
+            }
+            state_row = state_db.dataset_row(ds_id, cat)
+            # The sidecars live under <out_dir>/<category>/staging/ — the
+            # same category-scoped root the views were read from.
+            provenance = _read_staging_provenance(cat_dir, ds_id, sha_key)
+            if state_row is None:
+                verdict, reason = "BLOCKED", "STATE_MISSING"
+            elif _dataset_sha_key(state_row.get("sha")) != sha_key:
+                verdict, reason = "BLOCKED", "REVISION_STALE"
+            elif provenance is None:
+                verdict, reason = "BLOCKED", "LEGACY_PROVENANCE"
+            elif _source_split_role(provenance.get("split")) == "holdout":
+                verdict, reason = "BLOCKED", "HOLDOUT_SPLIT"
+            else:
+                decision = state_db.get_license_decision(ds_id, cat, sha_key)
+                if decision is not None:
+                    if decision["decision"] == "allow":
+                        verdict, reason = "ALLOWED", "DECISION_ALLOW"
+                    else:
+                        verdict, reason = "BLOCKED", "DECISION_BLOCK"
+                else:
+                    license_value = state_row.get("license")
+                    review_kind = _license_review_kind(license_value)
+                    if review_kind == "missing":
+                        verdict, reason = "REVIEW", "LICENSE_MISSING"
+                    elif review_kind == "custom":
+                        verdict, reason = "REVIEW", "LICENSE_CUSTOM"
+                    elif review_kind == "ambiguous":
+                        verdict, reason = "REVIEW", "LICENSE_AMBIGUOUS"
+                    elif not _license_allowed(str(license_value), license_allowlist):
+                        verdict, reason = "BLOCKED", "LICENSE_NOT_ALLOWED"
+                    else:
+                        verdict, reason = "ALLOWED", "POLICY_RESOLVED"
+            entry["verdict"] = verdict
+            entry["reason"] = reason
+            if state_row is not None:
+                entry["state_license"] = state_row.get("license")
+                entry["state_status"] = state_row.get("status")
+            if verdict != "ALLOWED":
+                cat_report["blocked"] += 1
+                report["contributors_blocked"] += 1
+                all_resolved = False
+            cat_report["contributors"].append(entry)
+        report["categories"][cat] = cat_report
+    return report, all_resolved
+
+
+def _file_sha256(path: Path) -> Optional[str]:
+    """Streamed sha256 of a file's bytes; None when unreadable."""
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _run_decide_license(args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]) -> int:
+    """
+    --decide-license: record the operator's review decision for one
+    contributor (the P0-3 ledger). Offline, lock-guarded, idempotent.
+    """
+    if args.decision is None:
+        raise ValueError("--decide-license requires --decision allow|block")
+    decision = args.decision.strip().lower()
+    lock_path = _run_lock_path(global_cfg)
+    if not _acquire_run_lock(lock_path, "decide-license"):
+        return RUN_EXIT_LOCKED
+    state_db = HarvesterStateDB(global_cfg["state_db"])
+    try:
+        if args.decision_sha:
+            sha_key = str(args.decision_sha)
+        else:
+            resolved: Optional[str] = None
+            for cat in target_cats:
+                row = state_db.dataset_row(args.decide_license, cat)
+                if row is not None:
+                    resolved = _dataset_sha_key(row.get("sha"))
+                    break
+            if resolved is None:
+                LOG.error(
+                    f"DECIDE {args.decide_license}: no state row in the scoped"
+                    " categories; pass --decision-sha explicitly."
+                )
+                return 1
+            sha_key = resolved
+        written_any = False
+        for cat in target_cats:
+            if args.decision_sha or state_db.dataset_row(args.decide_license, cat) is not None:
+                state_db.set_license_decision(
+                    args.decide_license,
+                    cat,
+                    sha_key,
+                    decision,
+                    decided_by=args.decided_by,
+                    note=args.decision_note,
+                )
+                LOG.info(
+                    f"DECISION {decision.upper()} recorded for {args.decide_license}"
+                    f" [{cat}] revision {sha_key}"
+                    + (f" ({args.decision_note})" if args.decision_note else "")
+                )
+                written_any = True
+        if not written_any:
+            LOG.error(
+                f"DECIDE {args.decide_license}: no state rows in the scoped"
+                f" categories ({', '.join(target_cats)}); nothing recorded."
+            )
+            return 1
+    finally:
+        state_db.close()
+        _release_run_lock(lock_path)
+    return 0
+
+
+def _run_export_check(
+    args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
+) -> int:
+    """
+    --export-check: run the strict export gate (P0-3) and write
+    <output_dir>/export_gate_report.json. Read-only apart from the
+    report file; lock-guarded so it never reads a corpus mid-harvest.
+    """
+    lock_path = _run_lock_path(global_cfg)
+    if not _acquire_run_lock(lock_path, "export-check"):
+        return RUN_EXIT_LOCKED
+    try:
+        state_db = HarvesterStateDB(global_cfg["state_db"])
+        try:
+            allowlist = _license_allowlist_from_config(global_cfg.get("license_allowlist"))
+            report, all_resolved = build_export_gate_report(
+                Path(global_cfg["output_dir"]), state_db, target_cats, allowlist
+            )
+        finally:
+            state_db.close()
+        report_path = Path(global_cfg["output_dir"]) / "export_gate_report.json"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(report_path, report)
+        LOG.info(
+            f"Export gate: {report['contributors_total']} contributor(s),"
+            f" {report['contributors_blocked']} blocked, {report['rows_considered']}"
+            f" row(s) considered -> {report_path}"
+        )
+        if not all_resolved:
+            for cat in sorted(report["categories"]):
+                cat_report = report["categories"][cat]
+                for entry in cat_report["contributors"]:
+                    if entry["verdict"] != "ALLOWED":
+                        LOG.warning(
+                            f"EXPORT-BLOCKED {entry['dataset_id']} [{cat}]"
+                            f" revision {entry['revision']}: {entry['verdict']}"
+                            f"/{entry['reason']} ({entry['rows']} row(s))"
+                        )
+            return RUN_EXIT_EXPORT_BLOCKED
+        return 0
+    finally:
+        _release_run_lock(lock_path)
+
+
 def run(argv: Optional[List[str]] = None) -> int:
     """
     R-9-hardened entry point (the pre-R-9 main() body), extended by the
@@ -6130,6 +6953,51 @@ def run(argv: Optional[List[str]] = None) -> int:
         " crashed run left it behind - force-clears even a live lock, the"
         " operator's call).",
     )
+    parser.add_argument(
+        "--export-check",
+        action="store_true",
+        help="P0-3: run the STRICT EXPORT GATE against the materialized"
+        " train/eval views - every contributor (dataset, revision) must"
+        " resolve to a policy decision (explicit via --decide-license, or a"
+        " clean single allowlist match). Writes"
+        " export_gate_report.json; exits RUN_EXIT_EXPORT_BLOCKED (3) when"
+        " anything is blocked or requires review.",
+    )
+    parser.add_argument(
+        "--decide-license",
+        type=str,
+        default=None,
+        metavar="DATASET",
+        help="P0-3: record the reviewed license decision for DATASET (with"
+        " --decision allow|block, optional --decision-sha / --decision-note"
+        " / --decided-by), resolving it in the next --export-check.",
+    )
+    parser.add_argument(
+        "--decision",
+        type=str,
+        choices=["allow", "block"],
+        default=None,
+        help="The decision value for --decide-license.",
+    )
+    parser.add_argument(
+        "--decision-sha",
+        type=str,
+        default=None,
+        help="Optional revision (staging sha-key) to scope the --decide-license"
+        " decision to; defaults to the dataset's current state-DB revision.",
+    )
+    parser.add_argument(
+        "--decision-note",
+        type=str,
+        default=None,
+        help="Optional evidence note stored with the --decide-license decision.",
+    )
+    parser.add_argument(
+        "--decided-by",
+        type=str,
+        default=None,
+        help="Optional reviewer identity stored with the --decide-license decision.",
+    )
     args = parser.parse_args(argv)
 
     # R-14: loud flag validation before any work — the same pre-work
@@ -6177,6 +7045,13 @@ def run(argv: Optional[List[str]] = None) -> int:
         return 0
 
     lock_path = _run_lock_path(global_cfg)
+
+    # P0-2: resolve the split-role policy ONCE per run()-entry, before any
+    # branch that consults it (the export gate's HOLDOUT_SPLIT check and
+    # every harvest/fallback path below) — the same single-writer shape as
+    # the verifier seam: run() is the only writer, so one process running
+    # two configs can never inherit the previous run's policy.
+    _apply_split_role_policy(global_cfg)
 
     # ------------------------- R-16 recovery actions (offline, lock-guarded)
     if args.list_deadletters or args.recover is not None or args.clear_schema_cache:
@@ -6234,6 +7109,12 @@ def run(argv: Optional[List[str]] = None) -> int:
         finally:
             _release_run_lock(lock_path)
         return 0
+
+    # ------------------------- P0-3: export gate (lock-guarded, offline)
+    if args.decide_license is not None:
+        return _run_decide_license(args, global_cfg, target_cats)
+    if args.export_check:
+        return _run_export_check(args, global_cfg, target_cats)
 
     # R-11 (M-2): wire the per-category `verifier` values into the
     # R-7 freshness strategy seam BEFORE either mode's loop — the

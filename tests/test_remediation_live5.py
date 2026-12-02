@@ -34,6 +34,14 @@ split-seam pin (`test_split_fallback_seam_is_config_aware`, test 15),
 which reproduces the real `get_dataset_split_names` contract that RAISES
 for a config-set dataset asked without `config_name`.
 
+P0-2 AMENDMENT (remediation report 2026-12-02, pinned in
+tests/test_remediation_p0.py): the fallback chooser now REFUSES named
+evaluation splits (test/validation/val/dev/eval/evaluate/holdout) — the
+mechanism tests below fall back to 'filedata' (a real-world non-train,
+non-holdout role) so each pin keeps testing its mechanism, not the old
+policy. A test/validation-only dataset records LOAD_ERROR (withheld
+from the training corpus) instead of harvesting.
+
 No network access; `datasets` may be installed, but every test
 monkeypatches both LIVE-5 seams, so no test reaches the network.
 Every test touches a LIVE-5 seam/helper, so the whole file is red on the
@@ -160,18 +168,28 @@ def _patch_seams(
 
 
 def test_choose_fallback_split_prefers_train_then_first_non_empty():
-    """The split chooser: the loader's canonical default 'train' wins when
-    the API lists it (no pointless retry), otherwise the FIRST non-empty
-    name in the API's own order (no sorting — the hub order is the
-    contract); blank/empty entries are skipped; None/empty input -> None
-    ('no fallback available')."""
+    """The split chooser: the loader's canonical default 'train' (or any
+    train-role alias) wins when the API lists it (no pointless retry),
+    otherwise the FIRST non-empty name in the API's own order (no sorting
+    — the hub order is the contract); blank/empty entries are skipped;
+    None/empty input -> None ('no fallback available').
+
+    P0-2 (remediation report 2026-12-02) amends the contract: NAMED
+    EVALUATION splits (test/validation/val/dev/eval/evaluate/holdout) are
+    REFUSED — a dataset whose only splits are held-out names yields None
+    (the original error stands -> LOAD_ERROR), so upstream evaluation
+    data can never enter the training corpus via the fallback. Unknown
+    roles (e.g. 'filedata') stay allowed."""
     choose = gh._choose_fallback_split
     assert choose(["test", "train", "validation"]) == "train"  # preferred anywhere in the order
-    assert choose(["validation", "test"]) == "validation"       # API order preserved, no sort
-    assert choose(["", "  ", "test"]) == "test"                 # blanks skipped
-    assert choose(["", "   "]) is None                          # all blank -> no fallback
-    assert choose([]) is None                                   # empty list
-    assert choose(None) is None                                 # no metadata at all
+    assert choose(["filedata"]) == "filedata"                  # unknown role: allowed
+    assert choose(["test", "filedata", "validation"]) == "filedata"  # holdout names skipped
+    # P0-2: held-out-only split lists refuse the fallback entirely.
+    assert choose(["validation", "test"]) is None
+    assert choose(["test", "dev", "validation"]) is None
+    assert choose(["", "  ", "test"]) is None                  # blanks skipped; test is holdout
+    assert choose([]) is None                                  # empty list
+    assert choose(None) is None                                # no metadata at all
 
 
 def test_choose_fallback_config_first_non_empty():
@@ -203,13 +221,15 @@ def test_open_dataset_stream_bounded_at_three_attempts(monkeypatch):
         if name is None:
             raise ValueError(CONFIG_MISSING_ERROR)  # attempt 1
         if split == "train":
-            raise ValueError("Bad split: train. Available splits: ['test']")  # attempt 2
+            raise ValueError("Bad split: train. Available splits: ['filedata']")  # attempt 2
         raise RuntimeError("transport reset on the third open")  # attempt 3
 
-    _patch_seams(monkeypatch, splits=["test"], configs=["default"])
+    # P0-2: the fallback split is a non-holdout name ('filedata', the
+    # real-world allowed-role case) — the mechanism pin is unchanged.
+    _patch_seams(monkeypatch, splits=["filedata"], configs=["default"])
     with pytest.raises(RuntimeError, match="transport reset on the third open"):
         gh._open_dataset_stream(loader, "org/x")
-    assert calls == [(None, "train"), ("default", "train"), ("default", "test")]
+    assert calls == [(None, "train"), ("default", "train"), ("default", "filedata")]
     assert len(calls) == 3  # hard ceiling: no fourth open
 
 
@@ -217,11 +237,15 @@ def test_open_dataset_stream_bounded_at_three_attempts(monkeypatch):
 
 
 def test_bad_split_falls_back_end_to_end(tmp_path, monkeypatch):
-    """The LIVE-5 headline shape: a dataset that only exposes a 'test'
-    split (the 92-dataset live class). The preview open raises
-    ValueError('Bad split: train...'), the split seam resolves 'test', the
-    retry harvests; the bulk open reuses the resolved split directly; the
-    dataset records plain HARVESTED with schema_json split='test'."""
+    """The LIVE-5 headline shape, under the P0-2 split-role policy: a
+    dataset that only exposes a non-train, NON-holdout split
+    ('filedata' — the real-world allowed-role case). The preview open
+    raises ValueError('Bad split: train...'), the split seam resolves
+    'filedata', the retry harvests; the bulk open reuses the resolved
+    split directly; the dataset records plain HARVESTED with schema_json
+    split='filedata' + split_role='other' (the review flag). The
+    test/val-only variant is withheld — pinned in
+    test_remediation_p0.py."""
     _patch_llm(monkeypatch)
     calls: List[Tuple[Optional[str], str]] = []
 
@@ -232,7 +256,7 @@ def test_bad_split_falls_back_end_to_end(tmp_path, monkeypatch):
             raise ValueError(BAD_SPLIT_ERROR)
         return iter([{"content": "row one text"}, {"content": "row two text"}])
 
-    _patch_seams(monkeypatch, splits=["test"], configs=["default"])
+    _patch_seams(monkeypatch, splits=["filedata"], configs=["default"])
     db = _db(tmp_path, "badsplit")
 
     res = harvest_category(
@@ -245,10 +269,11 @@ def test_bad_split_falls_back_end_to_end(tmp_path, monkeypatch):
     row = db.dataset_row("org/split", "physics")
     assert row["status"] == "HARVESTED"   # recovered, plain HARVESTED — no new status
     payload = _payload(db, "org/split")
-    assert payload["split"] == "test"     # the recorded choice is the fallback
+    assert payload["split"] == "filedata"  # the recorded choice is the fallback
+    assert payload["split_role"] == "other"  # P0-2: the sparse review flag
     assert "config" not in payload        # sparse-flag idiom: no config chosen, no key
-    # preview attempt (train, failed) -> preview retry (test) -> bulk open (test)
-    assert calls == [(None, "train"), (None, "test"), (None, "test")]
+    # preview attempt (train, failed) -> preview retry (filedata) -> bulk open (filedata)
+    assert calls == [(None, "train"), (None, "filedata"), (None, "filedata")]
     db.close()
 
 
@@ -305,7 +330,7 @@ def test_full_chain_config_then_split_harvested_records_both(tmp_path, monkeypat
             raise ValueError(BAD_SPLIT_ERROR)          # attempt 2 (name='default')
         return iter([{"content": "chain row one"}, {"content": "chain row two"}])
 
-    _patch_seams(monkeypatch, splits=["test"], configs=["default"])
+    _patch_seams(monkeypatch, splits=["filedata"], configs=["default"])
     db = _db(tmp_path, "chain")
 
     res = harvest_category(
@@ -317,11 +342,11 @@ def test_full_chain_config_then_split_harvested_records_both(tmp_path, monkeypat
     assert res["datasets_harvested"] == 1
     assert db.dataset_row("org/chain", "physics")["status"] == "HARVESTED"
     payload = _payload(db, "org/chain")
-    assert payload["split"] == "test"
+    assert payload["split"] == "filedata"
     assert payload["config"] == "default"
     # 3 preview-phase opens (the ceiling) + the bulk open reusing both choices
     assert calls == [
-        (None, "train"), ("default", "train"), ("default", "test"), ("default", "test"),
+        (None, "train"), ("default", "train"), ("default", "filedata"), ("default", "filedata"),
     ]
     db.close()
 
@@ -336,10 +361,12 @@ def test_split_fallback_seam_is_config_aware(tmp_path, monkeypatch):
     and the task's named second class was never recovered. The full real
     chain, config-aware at step 3: no-name open (config error) -> config
     fallback 'corpus' -> open name='corpus', split='train' (Bad split) ->
-    split seam WITH config_name='corpus' -> 'test' -> open
-    name='corpus', split='test' (success). Asserts the seam received the
-    config, the record is HARVESTED, schema_json carries split='test' +
-    config='corpus', and the preview chain stayed within 3 opens."""
+    split seam WITH config_name='corpus' -> 'filedata' -> open
+    name='corpus', split='filedata' (success). Asserts the seam received
+    the config, the record is HARVESTED, schema_json carries
+    split='filedata' + config='corpus', and the preview chain stayed
+    within 3 opens. (P0-2: the fallback split name is a non-holdout
+    role — the config-awareness pin is unchanged.)"""
     _patch_llm(monkeypatch)
     opens: List[Tuple[Optional[str], str]] = []
     split_seam_calls: List[Optional[str]] = []  # the config_name each call received
@@ -353,7 +380,7 @@ def test_split_fallback_seam_is_config_aware(tmp_path, monkeypatch):
                 "configs: ['corpus']"
             )
         if split == "train":
-            raise ValueError("Bad split: train. Available splits: ['test']")
+            raise ValueError("Bad split: train. Available splits: ['filedata']")
         return iter([{"content": "vidore row one"}, {"content": "vidore row two"}])
 
     def split_seam(ds_id: str, config_name: Optional[str] = None) -> List[str]:
@@ -362,7 +389,7 @@ def test_split_fallback_seam_is_config_aware(tmp_path, monkeypatch):
         split_seam_calls.append(config_name)
         if config_name is None:
             raise ValueError("Config name is missing.")
-        return ["test"]
+        return ["filedata"]
 
     monkeypatch.setattr(gh, "hf_get_dataset_split_names", split_seam)
     monkeypatch.setattr(gh, "hf_get_dataset_config_names", lambda ds_id: ["corpus"])
@@ -379,14 +406,14 @@ def test_split_fallback_seam_is_config_aware(tmp_path, monkeypatch):
     row = db.dataset_row("org/vidore", "physics")
     assert row["status"] == "HARVESTED"
     payload = _payload(db, "org/vidore")
-    assert payload["split"] == "test"
+    assert payload["split"] == "filedata"
     assert payload["config"] == "corpus"
     # preview chain: no-name open (config error) -> config-fallback open
     # ('corpus', train -> Bad split) -> config-aware-split open ('corpus',
-    # 'test' -> success) = exactly 3 opens (the hard ceiling); the bulk
+    # 'filedata' -> success) = exactly 3 opens (the hard ceiling); the bulk
     # open reuses both resolved choices without new fallback work.
     assert opens == [
-        (None, "train"), ("corpus", "train"), ("corpus", "test"), ("corpus", "test"),
+        (None, "train"), ("corpus", "train"), ("corpus", "filedata"), ("corpus", "filedata"),
     ]
     # the split seam was consulted exactly once — WITH the resolved config
     assert split_seam_calls == ["corpus"]
@@ -436,9 +463,9 @@ def test_failing_fallback_retry_records_retry_detail(tmp_path, monkeypatch):
         calls.append(split)
         if split == "train":
             raise ValueError(BAD_SPLIT_ERROR)
-        raise RuntimeError("transport reset while streaming test split")
+        raise RuntimeError("transport reset while streaming filedata split")
 
-    _patch_seams(monkeypatch, splits=["test"])
+    _patch_seams(monkeypatch, splits=["filedata"])
     db = _db(tmp_path, "retryfail")
 
     res = harvest_category(
@@ -448,11 +475,11 @@ def test_failing_fallback_retry_records_retry_detail(tmp_path, monkeypatch):
     )
 
     assert res["datasets_harvested"] == 0
-    assert calls == ["train", "test"]  # exactly one fallback retry
+    assert calls == ["train", "filedata"]  # exactly one fallback retry
     row = db.dataset_row("org/retry", "physics")
     assert row["status"] == "LOAD_ERROR"
     payload = _payload(db, "org/retry")
-    assert payload["error_detail"] == "transport reset while streaming test split"
+    assert payload["error_detail"] == "transport reset while streaming filedata split"
     assert "Bad split" not in payload["error_detail"]
     db.close()
 
@@ -571,7 +598,7 @@ def test_bulk_uses_preview_resolved_split_without_rerunning_fallback(tmp_path, m
         return iter([{"content": "bulk row one"}, {"content": "bulk row two"}])
 
     split_calls: Dict[str, int] = {"n": 0}
-    _patch_seams(monkeypatch, splits=["test"], split_calls=split_calls)
+    _patch_seams(monkeypatch, splits=["filedata"], split_calls=split_calls)
     db = _db(tmp_path, "bulkreuse")
 
     res = harvest_category(
@@ -581,11 +608,11 @@ def test_bulk_uses_preview_resolved_split_without_rerunning_fallback(tmp_path, m
     )
 
     assert res["datasets_harvested"] == 1
-    # preview attempt 1 failed -> preview retry (test, via the ONE seam
-    # call) -> bulk open (test, first try, no new seam call)
-    assert calls == [(None, "train"), (None, "test"), (None, "test")]
+    # preview attempt 1 failed -> preview retry (filedata, via the ONE seam
+    # call) -> bulk open (filedata, first try, no new seam call)
+    assert calls == [(None, "train"), (None, "filedata"), (None, "filedata")]
     assert split_calls["n"] == 1  # the fallback ran once, for the preview
-    assert calls[-1] == (None, "test")  # the bulk stream shape
+    assert calls[-1] == (None, "filedata")  # the bulk stream shape
     db.close()
 
 
@@ -594,9 +621,11 @@ def test_bulk_uses_preview_resolved_split_without_rerunning_fallback(tmp_path, m
 
 def test_empty_dataset_records_split_and_config_choice(tmp_path, monkeypatch):
     """EMPTY_DATASET keeps its version-stable semantics and now records
-    the resolved stream choice too: a config-set, test-split-only
-    dataset whose chosen stream yields nothing records EMPTY_DATASET
-    with split='test' + config='default' in schema_json."""
+    the resolved stream choice too: a config-set dataset whose chosen
+    (non-holdout) split stream yields nothing records EMPTY_DATASET with
+    split='filedata' + config='default' in schema_json. (P0-2: the
+    fallback split name is a non-holdout role; the recording surface is
+    unchanged.)"""
     _patch_llm(monkeypatch)
 
     def loader(ds_id: str, name: Optional[str] = None, split: str = "train",
@@ -607,7 +636,7 @@ def test_empty_dataset_records_split_and_config_choice(tmp_path, monkeypatch):
             raise ValueError(BAD_SPLIT_ERROR)
         return iter([])  # the stream answers: simply finished
 
-    _patch_seams(monkeypatch, splits=["test"], configs=["default"])
+    _patch_seams(monkeypatch, splits=["filedata"], configs=["default"])
     db = _db(tmp_path, "empty5")
 
     harvest_category(
@@ -619,7 +648,7 @@ def test_empty_dataset_records_split_and_config_choice(tmp_path, monkeypatch):
     row = db.dataset_row("org/empty5", "physics")
     assert row["status"] == "EMPTY_DATASET"
     payload = _payload(db, "org/empty5")
-    assert payload["split"] == "test"
+    assert payload["split"] == "filedata"
     assert payload["config"] == "default"
     db.close()
 
@@ -660,7 +689,8 @@ def test_load_error_status_and_frozen_taxonomy_unchanged(tmp_path, monkeypatch):
 
     # (b) recovered -> the SAME HARVESTED status code (not a new one);
     # a fresh dataset id so the first recording does not interfere.
-    monkeypatch.setattr(gh, "hf_get_dataset_split_names", lambda ds_id: ["test"])
+    # P0-2: the fallback split is a non-holdout role ('filedata').
+    monkeypatch.setattr(gh, "hf_get_dataset_split_names", lambda ds_id: ["filedata"])
     res = harvest_category(
         "physics", {"search_query": "q", "modality": "text"},
         _cfg(tmp_path, "taxonomy"), _EnrichedAPI([_DS("org/t2", "sha2", "2026-01-02")]), db,

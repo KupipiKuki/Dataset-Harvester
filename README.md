@@ -1,10 +1,10 @@
 # Gemma Local Dataset Harvester for NCM Specialist Roster
 
-Automated local dataset discovery, deduplication, schema mapping, freshness auditing, and leak-free train/eval splitting for Next-Concept Modeling (NCM) specialists.
+Automated local dataset discovery, deduplication, schema mapping, freshness auditing, and train/eval splitting for Next-Concept Modeling (NCM) specialists.
 
 ## Contents
 - `categories.yaml` — Declarative expert category roster (Physics, Chemistry, Biology, Electrical, Power Systems, Python, Java) and local Gemma endpoint config.
-- `gemma_dataset_harvester.py` — End-to-end harvester querying top-20 downloaded, liked, and trending HuggingFace datasets, tracking upstream `sha`/`last_modified` in SQLite, mapping columns via local Gemma, slicing Python ASTs, and writing zero-leakage `train.jsonl` / `eval.jsonl` / `quarantine.jsonl`.
+- `gemma_dataset_harvester.py` — End-to-end harvester querying top-20 downloaded, liked, and trending HuggingFace datasets, tracking upstream `sha`/`last_modified` in SQLite, mapping columns via local Gemma, slicing Python ASTs, and writing `train.jsonl` / `eval.jsonl` / `quarantine.jsonl`. The split guarantee is the one under test: every distinct content hash (and every formatting variant of the same canonical code) owns exactly ONE split, stable across re-runs and ratio changes. It is not a claim about semantic or question-level duplication — QA records that share a prompt but differ in answers are not grouped (see the P1-6 remediation item in `docs/HARVESTER_OPTIMIZATION_AND_REMEDIATION_REPORT.md`), and no export is release-ready until `--export-check` resolves every contributor's license decision.
 - `tests/` — Full mock test suite (no network, no `datasets` install needed): `python -m pytest tests -q`.
 - `pyproject.toml` — packaging + tested dependency ranges (see "Dependencies" below).
 - `.github/workflows/ci.yml` — GitHub Actions: pytest + pyflakes + coverage on Python 3.11/3.13/3.14, both freshness worlds, probe sentinel, parallel-speed de-flake leg.

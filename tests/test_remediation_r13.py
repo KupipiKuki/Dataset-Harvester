@@ -399,9 +399,18 @@ def test_changed_columns_miss_llm_resumes_and_new_fingerprint_cached(tmp_path, m
     assert res2["schema_cache_misses"] == 1
     assert res2["datasets_harvested"] == 1
 
-    # both fingerprints are cached (old column set kept, new one added)
+    # both fingerprints are cached (old column set kept, new one added).
+    # P1-7: the fingerprint is the COMPOSITE schema-decision key
+    # (v2:<digest>) — same inputs, same key, per column set.
     fingerprints = {row[2] for row in _cache_rows(db)}
-    assert fingerprints == {'["body"]', '["content"]'}
+    assert fingerprints == {
+        gh._schema_cache_fingerprint(
+            {"content"}, gh._preview_feature_types([{"content": CODE_A}]), "train", None, "gemma3:12b"
+        ),
+        gh._schema_cache_fingerprint(
+            {"body"}, gh._preview_feature_types([{"body": CODE_A}]), "train", None, "gemma3:12b"
+        ),
+    }
 
     # another bump of the NEW columns: hit again, zero LLM calls
     items[0] = _DS("org/ds", "sha3", "2026-03-01")
@@ -456,8 +465,17 @@ def test_poisoned_cache_row_hallucinated_column_is_miss_not_verdict(tmp_path, mo
     assert res["datasets_harvested"] == 1  # the LLM's accept verdict stands
     # the recorded map is the LLM's, never the poisoned one
     assert _payload(db, "org/ds")["target_col"] == "content"
-    # and the cache row is healed (overwritten with the validated map)
-    assert json.loads(db.lookup_schema_map("python", "org/ds", '["content"]')) == ACCEPT_MAP
+    # and the cache row is healed (overwritten with the validated map).
+    # P1-7: the cache key is the composite schema-decision fingerprint.
+    assert json.loads(
+        db.lookup_schema_map(
+            "python",
+            "org/ds",
+            gh._schema_cache_fingerprint(
+                {"content"}, gh._preview_feature_types(rows), "train", None, "gemma3:12b"
+            ),
+        )
+    ) == ACCEPT_MAP
     db.close()
 
 
@@ -853,7 +871,9 @@ def test_migration_v4_to_v5_creates_cache_table(tmp_path):
     db_path = str(tmp_path / "v4.db")
     _seed_v4_db(db_path)
 
-    assert gh.SCHEMA_VERSION == 6
+    # P0-3 (remediation report 2026-12-02) bumped the schema to v7
+    # (license_decisions); the pin follows the constant.
+    assert gh.SCHEMA_VERSION == 7
     db = HarvesterStateDB(db_path)  # migrates: table created + version bumped
     tables = {
         row[0]

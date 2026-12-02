@@ -1070,10 +1070,11 @@ def test_strict_reader_and_corrupt_hygiene_newline_exact(tmp_path):
 
 
 def test_harvester_version_bumped():
-    """The twice-deferred bump landed (carried R-12/R-13 audits (b)):
-    the run manifest marker names the R-16 state; r6's literal pin
-    moved with it in the same change."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live7"
+    """The version marker names the current code state; r6's literal pin
+    moves with it in the same change. LIVE-8 = the P0/P1 remediation
+    (revision pinning, split-role policy, export gate, stream
+    isolation, composite cache fingerprint)."""
+    assert gh.HARVESTER_VERSION == "0.9.0-live8"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():

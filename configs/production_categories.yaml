@@ -6,15 +6,21 @@
 # operator's actual run: code categories get seq_len: 300 -> 1200 chars;
 # the QA categories stay at 256 -> 1024 chars.
 #
-# Keep this file in sync when categories.yaml changes, with two DELIBERATE
-# differences (owner decisions D-2/D-13, 2026-11-30):
+# Keep this file in sync when categories.yaml changes, with three DELIBERATE
+# differences (owner decisions D-2/D-13, 2026-11-30; P0/P1 remediation
+# 2026-12-02):
 #   - `power_systems` is absent: the Hub surfaces numeric/grid time-series and
 #     repo metadata for it, not code or QA; the 2026-11-30 LIVE-2 run produced
 #     0 records from 4 candidates. The template keeps it as a documented
 #     empty-yield category.
-#   - `java` is present but must not be run until JAVA-1 (a built-in Java
-#     freshness check) lands: without the external auditor package it passes
-#     every record as fresh.
+#   - `java` is commented out (remediation report P1-6: keep Java out of the
+#     default roster until a REQUIRED check exists — the external-auditor
+#     fallback passes every Java record as fresh, and the built-in AST
+#     verifier covers Python only). Re-enable ONLY together with JAVA-1
+#     (a built-in Java freshness check).
+#   - the split-role policy keys (train_split_aliases / heldout_source_splits)
+#     are absent: DEFAULT-BOTH — the module defaults enforce train-role
+#     acquisition and withhold test/validation/dev/eval splits (P0-2).
 #
 # Run with:
 #   python gemma_dataset_harvester.py --config configs/production_categories.yaml
@@ -74,8 +80,11 @@ categories:
     modality: "code"
     seq_len: 300          # 1200 chars (code)
     verifier: "python_ast_exec"
-  java:
-    search_query: "java code"
-    modality: "code"
-    seq_len: 300          # 1200 chars (code)
-    verifier: "java_static"
+  # java (P1-6, remediation report 2026-12-02): excluded from the default
+  # roster until a REQUIRED Java freshness check exists (JAVA-1); the
+  # external-auditor fallback marks Java records fresh without checking.
+  # java:
+  #   search_query: "java code"
+  #   modality: "code"
+  #   seq_len: 300          # 1200 chars (code)
+  #   verifier: "java_static"

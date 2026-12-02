@@ -1124,12 +1124,15 @@ def test_cleanup_only_closer_double_and_raising_closer_swallowed(tmp_path, monke
     db2.close()
 
 
-def test_mid_scan_non_stopiteration_error_current_surface(tmp_path, monkeypatch):
-    """[carried R-12 (F6)] the CURRENT class of a mid-scan stream error
-    that is not StopIteration: it propagates and kills the category
-    (run()'s per-category isolation contains it; routing it to a
-    LOAD_ERROR recording is R-16's call, not made here). Behavior
-    documentation, pinned so any future routing change is deliberate."""
+def test_mid_scan_non_stopiteration_error_isolated_to_failing_dataset(tmp_path, monkeypatch):
+    """P1-5 (remediation report 2026-12-02), SUPERSEDING the R-12 (F6)
+    routing documented here before ("pinned so any future routing change
+    is deliberate" — this is that deliberate change): a mid-scan stream
+    error in an EXPECTED read/transport class no longer propagates and
+    kills the category. The failing dataset records LOAD_ERROR with
+    phase='scan' and its rows_scanned count, the previously published
+    staging of that dataset is untouched, and a SIBLING dataset in the
+    same category still harvests and publishes."""
 
     class _TornMidScan:
         def __init__(self) -> None:
@@ -1148,12 +1151,26 @@ def test_mid_scan_non_stopiteration_error_current_surface(tmp_path, monkeypatch)
 
     monkeypatch.setattr(gh, "ask_gemma_schema_map", _llm())
     db = HarvesterStateDB(str(tmp_path / "state.db"))
-    with pytest.raises(ValueError, match="transport torn mid-scan"):
-        harvest_category(
-            "python", {"search_query": "q", "modality": "code"},
-            _cfg(tmp_path), _API([_DS("org/torn", "sha1", "2026-01-01", card_data=_Card("mit"))]), db,
-            dataset_loader=lambda ds_id, split="train", streaming=True: _TornMidScan(),
-        )
+
+    # P1-5: the torn dataset records LOAD_ERROR(phase=scan) and the
+    # category continues to the healthy sibling.
+    res = harvest_category(
+        "python", {"search_query": "q", "modality": "code"},
+        _cfg(tmp_path), _API([
+            _DS("org/torn", "sha1", "2026-01-01", card_data=_Card("mit")),
+            _DS("org/healthy", "sha1", "2026-01-01", card_data=_Card("mit")),
+        ]), db,
+        dataset_loader=lambda ds_id, split="train", streaming=True: (
+            _TornMidScan() if ds_id == "org/torn" else iter([{"content": CODE_A}])
+        ),
+    )
+    row = db.dataset_row("org/torn", "python")
+    assert row["status"] == "LOAD_ERROR"
+    payload = json.loads(row["schema_json"])
+    assert payload["phase"] == "scan"
+    assert payload["rows_scanned"] >= 1
+    assert "transport torn mid-scan" in payload["error_detail"]
+    assert res["datasets_harvested"] == 1  # the sibling still published
     db.close()
 
 
@@ -1247,7 +1264,17 @@ def test_hits_plus_misses_equals_verdict_consultations_including_failures(
 
     monkeypatch.setattr(gh, "ask_gemma_schema_map", llm)
     db = HarvesterStateDB(str(tmp_path / "state.db"))
-    fingerprint = gh._column_fingerprint({"content"})
+    # P1-7: the pipeline keys the cache on the composite schema-decision
+    # fingerprint — seed the HIT through the same composer (a single
+    # row with a str 'content' column; same split/config/model the
+    # doubles resolve below).
+    fingerprint = gh._schema_cache_fingerprint(
+        {"content"},
+        gh._preview_feature_types([{"content": CODE_A}]),
+        "train",
+        None,
+        "m",
+    )
     db.store_schema_map("python", "org/hit", fingerprint, dict(QA_MAP))  # the pre-seeded HIT
 
     items = [
@@ -1369,8 +1396,9 @@ def test_migration_v4_to_v5_preserves_every_field_full_compare(tmp_path):
 
     after = _snapshot(db_path)
     # the only new tables: schema_map_cache (v5) + canonical_owner (v6,
-    # NEAR-2's canonical-content split-ownership table)
-    assert set(after) - set(before) == {"schema_map_cache", "canonical_owner"}
+    # NEAR-2's canonical-content split-ownership table) + license_decisions
+    # (v7, the P0-3 export-gate decision ledger — starts empty)
+    assert set(after) - set(before) == {"schema_map_cache", "canonical_owner", "license_decisions"}
     for table, rows in before.items():
         if table == "content_category":
             continue  # the version-gated backfill mirror is the designed delta

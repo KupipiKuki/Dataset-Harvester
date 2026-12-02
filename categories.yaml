@@ -29,6 +29,14 @@ harvester:
   # and records a license_warning on the dataset's state rows; "block"
   # records LICENSE_BLOCKED. Defaults in code when absent: allow.
   license_missing_policy: "allow"
+  # P0-2 split-role policy (remediation report 2026-12-02). Values below are
+  # the module defaults, spelled out for review. train_split_aliases: the
+  # source splits eligible for training acquisition; heldout_source_splits:
+  # named evaluation splits that are NEVER harvested into the training
+  # corpus (the fallback chooser refuses them; a dataset exposing only
+  # these records LOAD_ERROR instead of re-qualifying).
+  train_split_aliases: ["train", "training"]
+  heldout_source_splits: ["test", "validation", "val", "dev", "eval", "evaluate", "holdout"]
   local_llm:
     model: "unsloth/gemma-4-31B-it-GGUF:Q4_K_XL"
     base_url: "http://192.168.1.138:9931/v1"
