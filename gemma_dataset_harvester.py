@@ -2633,7 +2633,11 @@ def _staging_sha_key_from_name(name: str) -> Optional[str]:
 
 
 # P0-1: the provenance sidecar's self-describing schema tag.
-PROVENANCE_SCHEMA_VERSION = "provenance.v1"
+# Iter-2 audit (F2): v2 adds the content binding — `staging_sha256`, the
+# hash of the corpus staging file the sidecar describes — so a partial
+# staging/sidecar update can never qualify old bytes under new evidence
+# (the export gate re-verifies the binding against the physical file).
+PROVENANCE_SCHEMA_VERSION = "provenance.v2"
 # P0-1: how a staged record locates its source row. Rows are consumed
 # from a fresh streaming pull in order; the (staging file, line index)
 # pair IS the stable locator (staging is append-only per file and
@@ -2683,6 +2687,14 @@ def _write_staging_provenance(
     revision to the loader. Defaults are False (fail closed): evidence
     absent means unpinned, and the export gate blocks an unpinned
     acquisition from export while retaining the acquisition result.
+
+    Audit P0P1-2026-12-02_iter2 (F2): the sidecar also carries the
+    CONTENT BINDING of the corpus staging it describes —
+    `staging_sha256` (the streamed sha256 of the staging file at write
+    time; None when no corpus staging exists). The export gate
+    re-verifies this binding against the physical file, so a partial
+    update (staging rewritten, sidecar not) is a blocked mismatched
+    pair, never old bytes under new evidence.
     """
     payload: Dict[str, Any] = {
         "schema": PROVENANCE_SCHEMA_VERSION,
@@ -2703,6 +2715,15 @@ def _write_staging_provenance(
     }
     if probe_error is not None:
         payload["probe_error"] = probe_error
+    # Iter-2 audit (F2): bind the sidecar to the staging BYTES it
+    # describes. The call site guarantees the corpus staging file was
+    # just (re)written when records were staged; when none exists the
+    # binding is None (and records_staged is 0), which the gate
+    # re-verifies against the physical file.
+    corpus_staging = _corpus_staging_path(out_dir, dataset_id, sha)
+    payload["staging_sha256"] = (
+        _file_sha256(corpus_staging) if corpus_staging.exists() else None
+    )
     _atomic_write_json(_provenance_path(out_dir, dataset_id, sha), payload)
 
 
@@ -2719,6 +2740,38 @@ def _read_staging_provenance(
     except (OSError, ValueError):
         return None
     return raw if isinstance(raw, dict) else None
+
+
+def _refresh_staging_provenance_binding(
+    out_dir: Path, dataset_id: str, sha: Optional[str]
+) -> None:
+    """
+    Iter-2 audit (F2): keep the sidecar's content binding truthful when
+    corpus staging is MERGED rather than rewritten — the --revise
+    quarantine drain appends reintegrated rows to the existing staging
+    file, so its bytes (and its record count) change without a new
+    harvest attempt. Read-modify-write of the binding fields only
+    (staging_sha256 / records_staged track the merged file); every other
+    field — pin evidence, stream shape, transformation version — is the
+    original acquisition's and stays untouched. Best effort on absence:
+    a missing or non-current sidecar is left alone (the gate blocks it
+    on its own terms — LEGACY_PROVENANCE / PROVENANCE_INVALID).
+    """
+    path = _provenance_path(out_dir, dataset_id, sha)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(raw, dict) or raw.get("schema") != PROVENANCE_SCHEMA_VERSION:
+        return
+    staging_path = _corpus_staging_path(out_dir, dataset_id, sha)
+    if staging_path.exists():
+        raw["staging_sha256"] = _file_sha256(staging_path)
+        raw["records_staged"] = len(_read_jsonl(staging_path))
+    else:
+        raw["staging_sha256"] = None
+        raw["records_staged"] = 0
+    _atomic_write_json(path, raw)
 
 
 def _record_content_sha(record: Dict[str, Any]) -> Optional[str]:
@@ -3932,6 +3985,12 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
             content_sha = _record_content_sha(rec)
             if content_sha is not None:
                 state_db.claim_category_occurrence(content_sha, category, ds_id)
+    # Iter-2 audit (F2): the merges above changed the staging bytes —
+    # each touched sidecar's content binding must track the merged file
+    # or the export gate would flag the pair as a mismatched partial
+    # update.
+    for (ds_id, raw_sha), _recs in pending.items():
+        _refresh_staging_provenance_binding(out_dir, ds_id, raw_sha)
 
     # ---- pass 2b (R-16, carried R-6(a)/R-15(a)): the present-in-corpus
     # recount. Replaces the pre-fix records_saved arithmetic
@@ -5891,20 +5950,34 @@ def harvest_category(
         # locator scheme, scan counts, transformation version). Written
         # atomically next to the staging it describes; purged with the
         # superseded staging by the purge below.
-        _write_staging_provenance(
-            out_dir,
-            ds_id,
-            sha,
-            split=record_split,
-            config=record_config,
-            rows_scanned=rows_scanned,
-            records_staged=saved_count,
-            quarantined_staged=quar_count,
-            truncated=truncated,
-            probe_error=probe_error,
-            revision_pinned_preview=item.preview_revision_pinned,
-            revision_pinned_bulk=bulk_revision_pinned,
-        )
+        #
+        # Iter-2 audit (F2) — zero-yield retries: the sidecar is written
+        # only when THIS attempt staged corpus records, or when no
+        # retained evidence exists for this (dataset, revision) at all.
+        # A zero-yield retry (every row oversize/duplicate/dropped)
+        # therefore never re-describes retained rows: the original
+        # sidecar — with its own pin and stream evidence — keeps
+        # governing them, so new attempt metadata can never qualify old
+        # bytes it does not describe. (The retained evidence may well
+        # still BLOCK — e.g. a truthful-unpinned first acquisition stays
+        # REVISION_UNPINNED through a pinned retry that stages nothing.)
+        retained_staging = _corpus_staging_path(out_dir, ds_id, sha).exists()
+        retained_sidecar = _provenance_path(out_dir, ds_id, sha).exists()
+        if pending_records or not (retained_staging or retained_sidecar):
+            _write_staging_provenance(
+                out_dir,
+                ds_id,
+                sha,
+                split=record_split,
+                config=record_config,
+                rows_scanned=rows_scanned,
+                records_staged=saved_count,
+                quarantined_staged=quar_count,
+                truncated=truncated,
+                probe_error=probe_error,
+                revision_pinned_preview=item.preview_revision_pinned,
+                revision_pinned_bulk=bulk_revision_pinned,
+            )
         # ...then purge this dataset's superseded staging (corpus AND
         # quarantine classes) so compacted output cannot carry
         # stale-version rows; the purge precedes record_result, so the
@@ -6799,6 +6872,19 @@ def _resolve_license_verdict(
     return "ALLOWED", "POLICY_RESOLVED"
 
 
+class _NonstandardJSONNumber(ValueError):
+    """A NaN / Infinity / -Infinity literal — valid for Python's json
+    decoder extensions but NOT for RFC 8259 §6, the interchange grammar
+    the materialized views must conform to (audit iter2 F1)."""
+
+
+def _reject_nonstandard_json_number(literal: str) -> Any:
+    """`json.loads` parse_constant hook: the three Python-extension
+    float literals are rejected outright instead of parsing to
+    float('nan')/float('inf')."""
+    raise _NonstandardJSONNumber(f"nonstandard numeric literal {literal!r}")
+
+
 def _scan_gate_view(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
     Audit P0P1-2026-12-02_iter1 (F1): the STRICT view scan the export gate
@@ -6811,11 +6897,16 @@ def _scan_gate_view(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, An
     views of a category must exist; an intentionally EMPTY but readable
     file is valid), an unreadable file (VIEW_UNREADABLE), invalid UTF-8
     (VIEW_UNDECODABLE), a malformed nonblank JSONL line (MALFORMED_JSONL),
-    a parsed non-object record (NON_OBJECT_RECORD), and a record without
-    usable source/revision fields (UNUSABLE_SOURCE_FIELD /
-    UNUSABLE_REVISION_FIELD — blank or the "unknown" sentinel). Line
-    numbers are 1-based over the newline-exact split (the `_read_jsonl`
-    model), counted over the raw file including blank lines.
+    a nonstandard numeric literal anywhere in a record — NaN, Infinity,
+    -Infinity (NONSTANDARD_NUMBER; audit iter2 F1), a record the parser
+    cannot consume within its configured limits — the int/str conversion
+    limit on huge integer literals, the recursion limit on deep nesting
+    (PARSER_LIMIT; audit iter2 F1), a parsed non-object record
+    (NON_OBJECT_RECORD), and a record without usable source/revision
+    fields (UNUSABLE_SOURCE_FIELD / UNUSABLE_REVISION_FIELD — blank or
+    the "unknown" sentinel). Line numbers are 1-based over the
+    newline-exact split (the `_read_jsonl` model), counted over the raw
+    file including blank lines.
     """
     if not path.exists():
         return [], [{"line": None, "reason": "VIEW_MISSING"}]
@@ -6832,9 +6923,20 @@ def _scan_gate_view(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, An
         if not line:
             continue
         try:
-            rec = json.loads(line)
+            rec = json.loads(line, parse_constant=_reject_nonstandard_json_number)
+        except _NonstandardJSONNumber:
+            failures.append({"line": line_no, "reason": "NONSTANDARD_NUMBER"})
+            continue
         except json.JSONDecodeError:
             failures.append({"line": line_no, "reason": "MALFORMED_JSONL"})
+            continue
+        except (ValueError, RecursionError):
+            # Iter2 (F1): expected parser failures and resource limits —
+            # the int<->str conversion limit (a huge integer literal)
+            # raises a plain ValueError, deep nesting a RecursionError —
+            # are categorized view failures with the affected line, never
+            # escapes out of the report builder.
+            failures.append({"line": line_no, "reason": "PARSER_LIMIT"})
             continue
         if not isinstance(rec, dict):
             failures.append({"line": line_no, "reason": "NON_OBJECT_RECORD"})
@@ -6860,20 +6962,32 @@ def _validate_staging_provenance(
     ds_id: str,
     sha_key: str,
     state_row: Optional[Dict[str, Any]],
+    cat_dir: Path,
 ) -> Optional[str]:
     """
     Audit P0P1-2026-12-02_iter1 (F2): validate the provenance EVIDENCE for
     one contributor. Returns a BLOCK reason, or None when the evidence is
     valid and the revision is proven pinned for BOTH opens.
 
-    - schema tag must be the supported `provenance.v1` -> PROVENANCE_INVALID
+    - schema tag must be the supported `provenance.v2` -> PROVENANCE_INVALID
     - required identifying/transformation fields non-blank (dataset_id,
       revision, split, transform_version, source_row_locator)
       -> PROVENANCE_INVALID
-    - sidecar dataset/revision must match the contribution checked, and
-      the recorded stream shape (split, and config when the state row
-      recorded one) must match the state row's LIVE-5 signals
+    - sidecar dataset/revision must match the contribution checked
       -> PROVENANCE_MISMATCH
+    - iter2 (F2) trusted stream identity: the state row must RECORD the
+      stream shape (a non-blank `split` signal in its schema_json) —
+      absent/torn stream identity blocks on its own
+      -> STREAM_IDENTITY_MISSING; the sidecar's split must match it, and
+      its config must match with the unambiguous default representation
+      (absent == None == default; a recorded nondefault config must match
+      exactly) -> PROVENANCE_MISMATCH
+    - iter2 (F2) content binding: the sidecar's `records_staged` must
+      equal the corpus staging file's actual record count, and when
+      records were staged the `staging_sha256` binding must match the
+      file's bytes — a partial staging/sidecar update (a retry that
+      rewrote one without the other) is a mismatched pair
+      -> STAGING_MISSING / STAGING_EVIDENCE_MISMATCH
     - truthful pin evidence: both opens must have actually passed the
       revision to the loader -> REVISION_UNPINNED
     """
@@ -6885,20 +6999,47 @@ def _validate_staging_provenance(
             return "PROVENANCE_INVALID"
     if provenance["dataset_id"] != ds_id or provenance["revision"] != sha_key:
         return "PROVENANCE_MISMATCH"
+    # Iter2 (F2): the contribution needs TRUSTED stream identity — the
+    # state row's recorded split/config (LIVE-5 signals). A state row
+    # whose stream shape is absent or torn cannot corroborate the
+    # sidecar, so the comparison can no longer be silently skipped.
     if state_row is not None:
         try:
             sj = json.loads(state_row.get("schema_json") or "{}")
         except (TypeError, ValueError):
             sj = None
-        if isinstance(sj, dict):
-            if "split" in sj and str(sj.get("split")) != str(provenance.get("split")):
-                return "PROVENANCE_MISMATCH"
-            if "config" in sj:
-                sj_cfg = sj.get("config")
-                p_cfg = provenance.get("config")
-                norm = lambda v: None if v is None else str(v)
-                if norm(sj_cfg) != norm(p_cfg):
-                    return "PROVENANCE_MISMATCH"
+        if not isinstance(sj, dict) or not str(sj.get("split") or "").strip():
+            return "STREAM_IDENTITY_MISSING"
+        if str(sj.get("split")) != str(provenance.get("split")):
+            return "PROVENANCE_MISMATCH"
+        # Config: the unambiguous default representation is None — the
+        # state recording's sparse idiom OMITS the key when no config was
+        # chosen, and the sidecar writes None. Absent == default on both
+        # sides; a RECORDED nondefault config must match exactly.
+        sj_cfg = sj.get("config")
+        p_cfg = provenance.get("config")
+        norm = lambda v: None if v is None else str(v)
+        if norm(sj_cfg) != norm(p_cfg):
+            return "PROVENANCE_MISMATCH"
+    # Iter2 (F2): content binding — the evidence must describe the
+    # staging BYTES that back this contribution.
+    records_staged = provenance.get("records_staged")
+    if (
+        not isinstance(records_staged, int)
+        or isinstance(records_staged, bool)
+        or records_staged < 0
+    ):
+        return "PROVENANCE_INVALID"
+    staging_path = _corpus_staging_path(cat_dir, ds_id, sha_key)
+    staged_count = len(_read_jsonl(staging_path)) if staging_path.exists() else 0
+    if staged_count != records_staged:
+        return "STAGING_EVIDENCE_MISMATCH"
+    if records_staged > 0:
+        binding = provenance.get("staging_sha256")
+        if not isinstance(binding, str) or not binding.strip():
+            return "PROVENANCE_INVALID"
+        if binding != _file_sha256(staging_path):
+            return "STAGING_EVIDENCE_MISMATCH"
     if (
         provenance.get("revision_pinned_preview") is not True
         or provenance.get("revision_pinned_bulk") is not True
@@ -6932,7 +7073,14 @@ def build_export_gate_report(
       resolution: missing/blank/sentinel revisions cannot group;
       PROVENANCE_INVALID / PROVENANCE_MISMATCH / REVISION_UNPINNED all
       block (an unpinned compatibility-loader acquisition is retained
-      in acquisition but blocked from export).
+      in acquisition but blocked from export). Iter-2 hardening: the
+      state row must record the stream shape itself (missing split
+      signal -> STREAM_IDENTITY_MISSING), split and config are validated
+      together against it (absent == default config; a nondefault config
+      must match exactly), and the sidecar's content binding
+      (records_staged / staging_sha256) is re-verified against the
+      physical staging file — a partial staging/sidecar update cannot
+      approve old bytes under new evidence.
     - F3: holdout precedence is absolute (HOLDOUT_SPLIT blocks even an
       explicitly allowed license); an unknown-role split (e.g.
       `filedata`) needs a reviewed training-role decision scoped to
@@ -7011,7 +7159,9 @@ def build_export_gate_report(
             elif provenance is None:
                 verdict, reason = "BLOCKED", "LEGACY_PROVENANCE"
             else:
-                evidence_reason = _validate_staging_provenance(provenance, ds_id, sha_key, state_row)
+                evidence_reason = _validate_staging_provenance(
+                    provenance, ds_id, sha_key, state_row, cat_dir
+                )
                 if evidence_reason is not None:
                     verdict, reason = "BLOCKED", evidence_reason
                 elif _source_split_role(provenance.get("split")) == "holdout":

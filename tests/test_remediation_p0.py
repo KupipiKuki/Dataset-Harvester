@@ -546,8 +546,17 @@ def _stage_contributor(
     if state_status is not None:
         db.record_result(
             ds_id, "python", "downloads", state_sha if state_sha is not None else sha_key,
-            "2026-01-01", state_status, records_saved=1, license=state_license,
+            "2026-01-01", state_status, records_saved=1,
+            # iter-2 audit (F2): the state row records the stream shape
+            # (the LIVE-5 split signal) the gate validates the sidecar
+            # against.
+            schema_map={"split": sidecar_split},
+            license=state_license,
         )
+    # iter-2 audit (F2, content binding): a truthful fixture also stages
+    # the records the sidecar claims.
+    (cat_dir / "staging").mkdir(parents=True, exist_ok=True)
+    gh._atomic_write_jsonl(gh._corpus_staging_path(cat_dir, ds_id, sha_key), [rec])
     if with_sidecar:
         gh._atomic_write_json(
             gh._provenance_path(cat_dir, ds_id, sha_key),
@@ -568,6 +577,10 @@ def _stage_contributor(
                 # contributor is pinned by construction.
                 "revision_pinned_preview": True,
                 "revision_pinned_bulk": True,
+                # iter-2 audit (F2): content binding to the staged bytes.
+                "staging_sha256": gh._file_sha256(
+                    gh._corpus_staging_path(cat_dir, ds_id, sha_key)
+                ),
                 "written_at": "2026-12-02T00:00:00+00:00",
             },
         )

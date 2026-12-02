@@ -32,6 +32,7 @@ network access.
 """
 
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -54,7 +55,9 @@ def _sidecar_payload(
     schema: Any = None,
     pinned: bool = True,
 ) -> Dict[str, Any]:
-    """A VALID provenance.v1 sidecar; kwargs mutate one field at a time."""
+    """A VALID provenance sidecar; kwargs mutate one field at a time.
+    The content binding (`staging_sha256`) is injected by materialize(),
+    which also stages the records the sidecar claims."""
     return {
         "schema": gh.PROVENANCE_SCHEMA_VERSION if schema is None else schema,
         "dataset_id": ds_id,
@@ -123,6 +126,7 @@ class _GateCorpus:
 
     def materialize(self) -> None:
         cat_dir = self.cat_dir
+        (cat_dir / "staging").mkdir(parents=True, exist_ok=True)
         with open(cat_dir / "train.jsonl", "w", encoding="utf-8") as fh:
             for rec in self.train_records:
                 fh.write(json.dumps(rec) + "\n")
@@ -132,6 +136,22 @@ class _GateCorpus:
             for rec in self.eval_records:
                 fh.write(json.dumps(rec) + "\n")
         for ds_id, sha_key, payload in self.sidecars:
+            # iter-2 audit (F2, content binding): a truthful fixture
+            # stages the records the sidecar claims and binds the
+            # sidecar to those bytes (injected only when absent, so a
+            # REAL transplanted sidecar keeps its original binding and
+            # must be backed by the real staging file instead).
+            if "staging_sha256" not in payload:
+                staged = [
+                    _record(ds_id, sha_key, f"s{i}")
+                    for i in range(int(payload.get("records_staged", 1)))
+                ]
+                gh._atomic_write_jsonl(
+                    gh._corpus_staging_path(cat_dir, ds_id, sha_key), staged
+                )
+                payload["staging_sha256"] = gh._file_sha256(
+                    gh._corpus_staging_path(cat_dir, ds_id, sha_key)
+                )
             gh._atomic_write_json(
                 gh._provenance_path(cat_dir, ds_id, sha_key), payload
             )
@@ -277,6 +297,9 @@ def test_valid_fixture_pinned_revision_reaches_preview_and_bulk_and_passes(
         "org/pin", "sha1",
         json.loads(gh._provenance_path(out_root / "physics", "org/pin", "sha1").read_text(encoding="utf-8")),
     ))
+    # the transplanted sidecar keeps its REAL content binding: back it
+    # with the real staging bytes (iter-2 audit F2).
+    shutil.copytree(out_root / "physics" / "staging", corpus.cat_dir / "staging", dirs_exist_ok=True)
     corpus.state_row = {"ds": "org/pin", "sha": "sha1", "license": "mit"}
     corpus.materialize()
     try:
@@ -549,6 +572,9 @@ def test_f2_unpinned_compatibility_loader_blocked_despite_license_allow(
         "org/compat", "sha1",
         json.loads(gh._provenance_path(out_root / "physics", "org/compat", "sha1").read_text(encoding="utf-8")),
     ))
+    # the transplanted sidecar keeps its REAL content binding: back it
+    # with the real staging bytes (iter-2 audit F2).
+    shutil.copytree(out_root / "physics" / "staging", corpus.cat_dir / "staging", dirs_exist_ok=True)
     corpus.state_row = {"ds": "org/compat", "sha": "sha1", "license": "mit"}
     corpus.materialize()
     # the EXPLICIT license allow does NOT rescue an unpinned acquisition
