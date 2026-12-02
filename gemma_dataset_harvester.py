@@ -716,7 +716,14 @@ _KNOWN_STATUS_CODES = frozenset(
 #     the migration for pre-P0-3 databases — the table starts empty and
 #     the strict export gate treats every decision-less contributor as
 #     un-resolved until reviewed).
-SCHEMA_VERSION = 7
+# 8 = P0/P1 iteration 2 (audit P0P1-2026-12-02_iter1, F3) source split-
+#     role review decisions (`split_role_decisions` table; CREATE TABLE
+#     IF NOT EXISTS doubles as the migration — the table starts empty
+#     and an unknown-role contributor (e.g. `filedata`) stays blocked
+#     until a decision scoped to (dataset, split) is recorded. Deliber-
+#     ately SEPARATE from `license_decisions`: a source split's training
+#     eligibility and a contributor's license are distinct reviews).
+SCHEMA_VERSION = 8
 
 # R-9: coarse code-state marker for the run manifest. Bumped per
 # remediation task that changes observable behavior. R-16 -> "0.9.0-r16"
@@ -759,10 +766,20 @@ SCHEMA_VERSION = 7
 #     jtatman/python-code-dataset-500k).
 #   - HARVESTED_EMPTY is COUNT-CAPPED (ZERO_YIELD_STATUSES) and already
 #     re-eligible by construction (live smoke: flytech/python-codes-25k).
+# LIVE-9 -> "0.9.0-live9" (audit P0P1-2026-12-02_iter1 F1/F2/F3: the
+# strict export gate validates the views it reads (missing/unreadable/
+# malformed/non-object/unusable-field records block independently of
+# contributor verdicts), requires a pinned revision with validated
+# matching provenance evidence (schema tag, dataset/revision/stream
+# match, transformation fields, preview+bulk pin flags — an unpinned
+# compatibility-loader acquisition is kept but BLOCKED from export),
+# and requires a reviewed training-role decision for unknown source
+# splits (holdout precedence enforced throughout, config overlap
+# included; `split_role_decisions` ledger, schema v8).
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live8"
+HARVESTER_VERSION = "0.9.0-live9"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -1077,6 +1094,31 @@ class HarvesterStateDB:
                 decided_at TEXT NOT NULL,
                 note TEXT,
                 PRIMARY KEY (dataset_id, category, sha)
+            )
+            """
+        )
+        # Audit P0P1-2026-12-02_iter1 (F3): the SOURCE SPLIT-ROLE review
+        # ledger, deliberately SEPARATE from `license_decisions` — a
+        # source split's training eligibility and a contributor's license
+        # are distinct reviews with distinct scopes. One row per
+        # (dataset, split): the operator's verdict that an UNKNOWN-role
+        # source split (e.g. `filedata`) is eligible ("allow") or not
+        # ("block") for training acquisition. Named evaluation splits are
+        # NEVER decidable here — holdout precedence in _source_split_role
+        # blocks them regardless of any recorded decision. CREATE TABLE
+        # IF NOT EXISTS doubles as the v7 -> v8 migration: the table
+        # starts empty and an unreviewed unknown-role contributor stays
+        # blocked (never allowed by silence).
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS split_role_decisions (
+                dataset_id TEXT NOT NULL,
+                split TEXT NOT NULL,
+                decision TEXT NOT NULL CHECK (decision IN ('allow', 'block')),
+                decided_by TEXT,
+                decided_at TEXT NOT NULL,
+                note TEXT,
+                PRIMARY KEY (dataset_id, split)
             )
             """
         )
@@ -1473,6 +1515,74 @@ class HarvesterStateDB:
             "SELECT decision, decided_by, decided_at, note FROM license_decisions"
             " WHERE dataset_id=? AND category=? AND sha=?",
             (dataset_id, category, sha),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "decision": row[0],
+            "decided_by": row[1],
+            "decided_at": row[2],
+            "note": row[3],
+        }
+
+    def set_split_role_decision(
+        self,
+        dataset_id: str,
+        split: str,
+        decision: str,
+        decided_by: Optional[str] = None,
+        note: Optional[str] = None,
+    ) -> None:
+        """
+        Audit P0P1-2026-12-02_iter1 (F3): records (or overwrites) the
+        operator's review decision for one source split (dataset, split).
+        `decision` is "allow" or "block" — enforced by the CHECK
+        constraint and re-validated here so direct callers fail loudly.
+        Scope is the (dataset, split) pair — NOT the revision: a source
+        split's role is a property of the dataset, and a re-harvest at a
+        new revision of the SAME split must not silently re-open the
+        question. Named evaluation splits (holdout role) are refused
+        here outright: evaluation protection is not decidable.
+        """
+        normalized = str(decision).strip().lower()
+        if normalized not in ("allow", "block"):
+            raise ValueError(
+                f"split-role decision must be 'allow' or 'block', got {decision!r}"
+            )
+        if not isinstance(split, str) or not split.strip():
+            raise ValueError("split-role decision requires a non-blank split name")
+        if _source_split_role(split) == "holdout":
+            raise ValueError(
+                f"split {split!r} is a held-out split; its role is not decidable"
+            )
+        self.conn.execute(
+            """
+            INSERT INTO split_role_decisions
+                (dataset_id, split, decision, decided_by, decided_at, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dataset_id, split) DO UPDATE SET
+                decision=excluded.decision,
+                decided_by=excluded.decided_by,
+                decided_at=excluded.decided_at,
+                note=excluded.note
+            """,
+            (
+                dataset_id,
+                split.strip(),
+                normalized,
+                decided_by,
+                datetime.now(timezone.utc).isoformat(),
+                note,
+            ),
+        )
+        self.conn.commit()
+
+    def get_split_role_decision(self, dataset_id: str, split: str) -> Optional[Dict[str, Any]]:
+        """The recorded split-role decision for (dataset, split), or None."""
+        row = self.conn.execute(
+            "SELECT decision, decided_by, decided_at, note FROM split_role_decisions"
+            " WHERE dataset_id=? AND split=?",
+            (dataset_id, split),
         ).fetchone()
         if row is None:
             return None
@@ -2554,6 +2664,8 @@ def _write_staging_provenance(
     quarantined_staged: int,
     truncated: bool,
     probe_error: Optional[str],
+    revision_pinned_preview: bool = False,
+    revision_pinned_bulk: bool = False,
 ) -> None:
     """
     P0-1 (remediation report, "Store the resolved SHA, config, split,
@@ -2564,6 +2676,13 @@ def _write_staging_provenance(
     cannot land must not let the DB commit a revision the evidence
     doesn't describe. Callers: the harvest row loop AFTER the staging
     writes (the same stage-then-commit ordering).
+
+    Audit P0P1-2026-12-02_iter1 (F2): the sidecar also carries TRUTHFUL
+    pin evidence — `revision_pinned_preview` / `revision_pinned_bulk`
+    are True only when the respective open actually passed the resolved
+    revision to the loader. Defaults are False (fail closed): evidence
+    absent means unpinned, and the export gate blocks an unpinned
+    acquisition from export while retaining the acquisition result.
     """
     payload: Dict[str, Any] = {
         "schema": PROVENANCE_SCHEMA_VERSION,
@@ -2578,6 +2697,8 @@ def _write_staging_provenance(
         "quarantined_staged": quarantined_staged,
         "scan_truncated": bool(truncated),
         "transform_version": HARVESTER_VERSION,
+        "revision_pinned_preview": bool(revision_pinned_preview),
+        "revision_pinned_bulk": bool(revision_pinned_bulk),
         "written_at": datetime.now(timezone.utc).isoformat(),
     }
     if probe_error is not None:
@@ -4403,6 +4524,7 @@ class _HarvestPlanItem:
         "verdict",
         "split",
         "config",
+        "preview_revision_pinned",
     )
 
     def __init__(self, ds_id: str, rank_source: str, sha: Optional[str], last_mod: str) -> None:
@@ -4420,6 +4542,10 @@ class _HarvestPlanItem:
         # open resolves a fallback.
         self.split: str = "train"
         self.config: Optional[str] = None
+        # F2 (audit P0P1-2026-12-02_iter1): truthful preview pin evidence,
+        # adopted from the preview result on the coordinator thread.
+        # Default False = "no evidence of pinning" (fail closed).
+        self.preview_revision_pinned: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -4477,16 +4603,25 @@ def _source_split_role(split_name: Any) -> str:
     training acquisition), "holdout" (a named evaluation split — never
     harvested into training), or "other" (review flag, e.g. `filedata`).
     Case-insensitive, whitespace-trimmed; non-string names are "other".
+
+    Audit P0P1-2026-12-02_iter1 (F3): HOLDOUT takes PRECEDENCE over the
+    train-alias list. A name configured into BOTH lists (the conflicting-
+    role case the audit flags) resolves to "holdout" here AND in the
+    fallback chooser below AND in the export gate — a conflicting entry
+    can never acquire or export training eligibility. (The resolver is
+    the single classification point: precedence here enforces evaluation
+    protection everywhere the role is consulted, including tests that
+    mutate SPLIT_ROLE_POLICY directly.)
     """
     if not isinstance(split_name, str):
         return "other"
     name = split_name.strip().lower()
     if not name:
         return "other"
-    if name in SPLIT_ROLE_POLICY["train_aliases"]:
-        return "train"
     if name in SPLIT_ROLE_POLICY["holdout_splits"]:
         return "holdout"
+    if name in SPLIT_ROLE_POLICY["train_aliases"]:
+        return "train"
     return "other"
 
 
@@ -4577,6 +4712,7 @@ def _open_dataset_stream(
     split: str = "train",
     config: Optional[str] = None,
     revision: Optional[str] = None,
+    pin_report: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Iterable[Dict[str, Any]], str, Optional[str]]:
     """
     LIVE-5: open a streaming dataset view, falling back to the first
@@ -4626,6 +4762,16 @@ def _open_dataset_stream(
 
     Purity (the R-14 worker contract): touches no DB, no summary, no
     log — safe on a preview pool thread.
+
+    Audit P0P1-2026-12-02_iter1 (F2, truthful pin evidence): when
+    `pin_report` is a dict, this function records whether the revision
+    was ACTUALLY enforced — `pin_report["pinned"]` is True only when a
+    non-None revision was supplied AND the loader accepted the kwarg.
+    A compatibility loader without the `revision` parameter reports
+    pinned=False (the call proceeds unpinned, pre-P0 behavior), and the
+    caller writes that truth into the provenance sidecar; the export
+    gate blocks an unpinned acquisition from export. The 3-tuple return
+    shape is unchanged (the suite's stream-opener tests unpack it).
     """
     current_split: str = split
     current_config: Optional[str] = config
@@ -4638,6 +4784,9 @@ def _open_dataset_stream(
         if revision is not None and _function_accepts_kwarg(loader, "revision")
         else {}
     )
+    # F2: truthful pin evidence for the caller's provenance sidecar.
+    if pin_report is not None:
+        pin_report["pinned"] = bool(rev_kwargs)
     for _attempt in range(3):
         try:
             if current_config is not None:
@@ -4713,7 +4862,7 @@ def _open_dataset_stream(
 
 def _preview_fetch(
     loader: Callable[..., Iterable[Dict[str, Any]]], item: _HarvestPlanItem
-) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str], Optional[str], Optional[str]]:
+) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str], Optional[str], Optional[str], bool]:
     """
     R-14 phase-1 worker body: open this dataset's PREVIEW stream, pull at
     most 3 rows, close the stream. Runs inline on the coordinator when
@@ -4745,12 +4894,21 @@ def _preview_fetch(
     P1-5: the stream is closed in a `finally` — a mid-preview read
     error (the pre-P1-5 code closed only on the success path) releases
     the stream before the error string is returned.
+
+    Audit P0P1-2026-12-02_iter1 (F2): the 5th tuple half is the
+    TRUTHFUL pin evidence for the provenance sidecar — True only when
+    the loader actually accepted and received the revision kwarg. A
+    compatibility loader without the kwarg reports False and the
+    resulting acquisition stays BLOCKED from export (UNPINNED provenance).
     """
     stream: Any = None
+    pin_report: Dict[str, Any] = {}
     try:
         stream, used_split, used_config = _open_dataset_stream(
-            loader, item.ds_id, split=item.split, config=item.config, revision=item.sha
+            loader, item.ds_id, split=item.split, config=item.config, revision=item.sha,
+            pin_report=pin_report,
         )
+        preview_pinned = bool(pin_report.get("pinned"))
         preview_rows: List[Dict[str, Any]] = []
         iterator = iter(stream)
         for _ in range(3):
@@ -4761,9 +4919,9 @@ def _preview_fetch(
         # Closing on the EMPTY_DATASET path too: the stream answered, it
         # is simply finished. (P1-5: the finally below owns the close on
         # EVERY path — success, empty, and read failure alike.)
-        return preview_rows, None, used_split, used_config
+        return preview_rows, None, used_split, used_config, preview_pinned
     except Exception as exc:
-        return None, str(exc)[:500], None, None
+        return None, str(exc)[:500], None, None, False
     finally:
         if stream is not None:
             _close_stream_best_effort(stream)
@@ -5199,7 +5357,7 @@ def harvest_category(
         resolved_workers,
     )
     verdict_pending: List[_HarvestPlanItem] = []
-    for item, (preview_rows, preview_error, preview_split, preview_config) in zip(
+    for item, (preview_rows, preview_error, preview_split, preview_config, preview_pinned) in zip(
         plans, preview_results
     ):
         if preview_error is not None:
@@ -5228,6 +5386,11 @@ def harvest_category(
         if preview_split:
             item.split = preview_split
         item.config = preview_config
+        # F2 (audit P0P1-2026-12-02_iter1): coordinator-adopted TRUTHFUL
+        # preview pin evidence (plan-item fields are coordinator-written
+        # per the R-14 thread-safety map); it rides the provenance
+        # sidecar and the export gate blocks an unpinned acquisition.
+        item.preview_revision_pinned = preview_pinned
         if not preview_rows:
             # The stream answered, it is simply finished (R-12: the
             # preview stream was still closed on this path; EMPTY_DATASET
@@ -5463,9 +5626,12 @@ def harvest_category(
         # changed source: LOAD_ERROR with a restart-qualification
         # detail, never a silent shape change.
         try:
+            bulk_pin_report: Dict[str, Any] = {}
             stream, bulk_split, bulk_config = _open_dataset_stream(
-                loader, ds_id, split=item.split, config=item.config, revision=sha
+                loader, ds_id, split=item.split, config=item.config, revision=sha,
+                pin_report=bulk_pin_report,
             )
+            bulk_revision_pinned = bool(bulk_pin_report.get("pinned"))
             bulk_iterator = iter(stream)
         except Exception as exc:
             _record(
@@ -5736,6 +5902,8 @@ def harvest_category(
             quarantined_staged=quar_count,
             truncated=truncated,
             probe_error=probe_error,
+            revision_pinned_preview=item.preview_revision_pinned,
+            revision_pinned_bulk=bulk_revision_pinned,
         )
         # ...then purge this dataset's superseded staging (corpus AND
         # quarantine classes) so compacted output cannot carry
@@ -6602,6 +6770,143 @@ def _license_review_kind(license_value: Optional[str]) -> Optional[str]:
     return None
 
 
+def _resolve_license_verdict(
+    state_db: HarvesterStateDB,
+    ds_id: str,
+    cat: str,
+    sha_key: str,
+    state_row: Dict[str, Any],
+    license_allowlist: List[str],
+) -> Tuple[str, str]:
+    """The shared license-resolution tail of the export-gate verdict chain
+    (explicit per-revision decision wins; missing/custom/ambiguous go to
+    review; allowlist match resolves by policy)."""
+    decision = state_db.get_license_decision(ds_id, cat, sha_key)
+    if decision is not None:
+        if decision["decision"] == "allow":
+            return "ALLOWED", "DECISION_ALLOW"
+        return "BLOCKED", "DECISION_BLOCK"
+    license_value = state_row.get("license")
+    review_kind = _license_review_kind(license_value)
+    if review_kind == "missing":
+        return "REVIEW", "LICENSE_MISSING"
+    if review_kind == "custom":
+        return "REVIEW", "LICENSE_CUSTOM"
+    if review_kind == "ambiguous":
+        return "REVIEW", "LICENSE_AMBIGUOUS"
+    if not _license_allowed(str(license_value), license_allowlist):
+        return "BLOCKED", "LICENSE_NOT_ALLOWED"
+    return "ALLOWED", "POLICY_RESOLVED"
+
+
+def _scan_gate_view(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Audit P0P1-2026-12-02_iter1 (F1): the STRICT view scan the export gate
+    uses instead of the tolerant `_read_jsonl` (whose silent skips are
+    exactly what let an incomplete export pass). Returns
+    (usable_records, failures); each failure is
+    {"view": set by caller, "line": int|None, "reason": str}.
+
+    Blocking conditions: a missing file (VIEW_MISSING — both requested
+    views of a category must exist; an intentionally EMPTY but readable
+    file is valid), an unreadable file (VIEW_UNREADABLE), invalid UTF-8
+    (VIEW_UNDECODABLE), a malformed nonblank JSONL line (MALFORMED_JSONL),
+    a parsed non-object record (NON_OBJECT_RECORD), and a record without
+    usable source/revision fields (UNUSABLE_SOURCE_FIELD /
+    UNUSABLE_REVISION_FIELD — blank or the "unknown" sentinel). Line
+    numbers are 1-based over the newline-exact split (the `_read_jsonl`
+    model), counted over the raw file including blank lines.
+    """
+    if not path.exists():
+        return [], [{"line": None, "reason": "VIEW_MISSING"}]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return [], [{"line": None, "reason": "VIEW_UNDECODABLE"}]
+    except OSError:
+        return [], [{"line": None, "reason": "VIEW_UNREADABLE"}]
+    records: List[Dict[str, Any]] = []
+    failures: List[Dict[str, Any]] = []
+    for line_no, line in enumerate(re.split(r"\r\n|\r|\n", text), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            failures.append({"line": line_no, "reason": "MALFORMED_JSONL"})
+            continue
+        if not isinstance(rec, dict):
+            failures.append({"line": line_no, "reason": "NON_OBJECT_RECORD"})
+            continue
+        source = rec.get("source_dataset")
+        if not isinstance(source, str) or not source.strip():
+            failures.append({"line": line_no, "reason": "UNUSABLE_SOURCE_FIELD"})
+            continue
+        sha_field = rec.get("sha")
+        if (
+            not isinstance(sha_field, str)
+            or not sha_field.strip()
+            or sha_field.strip() == _SHA_SENTINEL
+        ):
+            failures.append({"line": line_no, "reason": "UNUSABLE_REVISION_FIELD"})
+            continue
+        records.append(rec)
+    return records, failures
+
+
+def _validate_staging_provenance(
+    provenance: Dict[str, Any],
+    ds_id: str,
+    sha_key: str,
+    state_row: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    """
+    Audit P0P1-2026-12-02_iter1 (F2): validate the provenance EVIDENCE for
+    one contributor. Returns a BLOCK reason, or None when the evidence is
+    valid and the revision is proven pinned for BOTH opens.
+
+    - schema tag must be the supported `provenance.v1` -> PROVENANCE_INVALID
+    - required identifying/transformation fields non-blank (dataset_id,
+      revision, split, transform_version, source_row_locator)
+      -> PROVENANCE_INVALID
+    - sidecar dataset/revision must match the contribution checked, and
+      the recorded stream shape (split, and config when the state row
+      recorded one) must match the state row's LIVE-5 signals
+      -> PROVENANCE_MISMATCH
+    - truthful pin evidence: both opens must have actually passed the
+      revision to the loader -> REVISION_UNPINNED
+    """
+    if provenance.get("schema") != PROVENANCE_SCHEMA_VERSION:
+        return "PROVENANCE_INVALID"
+    for field in ("dataset_id", "revision", "split", "transform_version", "source_row_locator"):
+        value = provenance.get(field)
+        if not isinstance(value, str) or not value.strip():
+            return "PROVENANCE_INVALID"
+    if provenance["dataset_id"] != ds_id or provenance["revision"] != sha_key:
+        return "PROVENANCE_MISMATCH"
+    if state_row is not None:
+        try:
+            sj = json.loads(state_row.get("schema_json") or "{}")
+        except (TypeError, ValueError):
+            sj = None
+        if isinstance(sj, dict):
+            if "split" in sj and str(sj.get("split")) != str(provenance.get("split")):
+                return "PROVENANCE_MISMATCH"
+            if "config" in sj:
+                sj_cfg = sj.get("config")
+                p_cfg = provenance.get("config")
+                norm = lambda v: None if v is None else str(v)
+                if norm(sj_cfg) != norm(p_cfg):
+                    return "PROVENANCE_MISMATCH"
+    if (
+        provenance.get("revision_pinned_preview") is not True
+        or provenance.get("revision_pinned_bulk") is not True
+    ):
+        return "REVISION_UNPINNED"
+    return None
+
+
 def build_export_gate_report(
     out_dir: Path,
     state_db: HarvesterStateDB,
@@ -6615,6 +6920,25 @@ def build_export_gate_report(
     order above, and returns (report_dict, all_resolved). Read-only:
     no staging, DB-write, or manifest side effects (the report JSON is
     written by the caller).
+
+    Audit P0P1-2026-12-02_iter1 hardening (F1/F2/F3):
+    - F1: the views are scanned STRICTLY (_scan_gate_view). A missing,
+      unreadable, undecodable or malformed view — or a record without
+      usable source/revision fields — is a blocking view failure
+      independent of contributor verdicts (an intentionally empty but
+      readable view is valid). Failures ride the report as
+      categories.<cat>.view_failures with the view, line and reason.
+    - F2: revision + provenance evidence is validated BEFORE license
+      resolution: missing/blank/sentinel revisions cannot group;
+      PROVENANCE_INVALID / PROVENANCE_MISMATCH / REVISION_UNPINNED all
+      block (an unpinned compatibility-loader acquisition is retained
+      in acquisition but blocked from export).
+    - F3: holdout precedence is absolute (HOLDOUT_SPLIT blocks even an
+      explicitly allowed license); an unknown-role split (e.g.
+      `filedata`) needs a reviewed training-role decision scoped to
+      (dataset, split) in the `split_role_decisions` ledger before the
+      license verdict is consulted (SPLIT_ROLE_UNREVIEWED /
+      SPLIT_ROLE_BLOCKED).
     """
     report: Dict[str, Any] = {
         "schema": EXPORT_GATE_SCHEMA_VERSION,
@@ -6627,34 +6951,42 @@ def build_export_gate_report(
         "contributors_total": 0,
         "contributors_blocked": 0,
         "rows_considered": 0,
+        "view_failures_total": 0,
     }
     all_resolved = True
     for cat in categories:
         cat_dir = Path(out_dir) / cat
         contributors: Dict[Tuple[str, str], Dict[str, Any]] = {}
         view_stats: Dict[str, Dict[str, Any]] = {}
+        view_failures: List[Dict[str, Any]] = []
         for view_name in ("train.jsonl", "eval.jsonl"):
             path = cat_dir / view_name
-            if not path.exists():
-                view_stats[view_name] = {"exists": False, "rows": 0, "sha256": None}
-                continue
-            rows = 0
-            for rec in _read_jsonl(path):
-                ds = str(rec.get("source_dataset") or "unknown")
-                sha_key = str(rec.get("sha") or _SHA_SENTINEL)
+            # F1: the STRICT scan — a missing, unreadable, undecodable or
+            # malformed view is a gate failure INDEPENDENT of contributor
+            # verdicts; only usable records group into contributors.
+            records, failures = _scan_gate_view(path)
+            for failure in failures:
+                view_failures.append({"view": view_name, **failure})
+            for rec in records:
+                ds = str(rec.get("source_dataset"))
+                sha_key = str(rec.get("sha")).strip()
                 entry = contributors.setdefault(
                     (ds, sha_key), {"rows": 0, "views": [], "rev": _SHA_SENTINEL}
                 )
                 entry["rows"] += 1
                 if view_name not in entry["views"]:
                     entry["views"].append(view_name)
-                rows += 1
             view_stats[view_name] = {
-                "exists": True,
-                "rows": rows,
-                "sha256": _file_sha256(path),
+                "exists": path.exists(),
+                "rows": len(records),
+                "sha256": _file_sha256(path) if path.exists() else None,
             }
-        cat_report: Dict[str, Any] = {"views": view_stats, "contributors": [], "blocked": 0}
+        cat_report: Dict[str, Any] = {
+            "views": view_stats,
+            "view_failures": view_failures,
+            "contributors": [],
+            "blocked": 0,
+        }
         for (ds_id, sha_key), info in sorted(contributors.items()):
             report["contributors_total"] += 1
             report["rows_considered"] += info["rows"]
@@ -6669,34 +7001,48 @@ def build_export_gate_report(
             # The sidecars live under <out_dir>/<category>/staging/ — the
             # same category-scoped root the views were read from.
             provenance = _read_staging_provenance(cat_dir, ds_id, sha_key)
+            # F2: the evidence checks below run BEFORE license resolution —
+            # an unresolved revision or invalid provenance blocks regardless
+            # of any recorded license decision.
             if state_row is None:
                 verdict, reason = "BLOCKED", "STATE_MISSING"
             elif _dataset_sha_key(state_row.get("sha")) != sha_key:
                 verdict, reason = "BLOCKED", "REVISION_STALE"
             elif provenance is None:
                 verdict, reason = "BLOCKED", "LEGACY_PROVENANCE"
-            elif _source_split_role(provenance.get("split")) == "holdout":
-                verdict, reason = "BLOCKED", "HOLDOUT_SPLIT"
             else:
-                decision = state_db.get_license_decision(ds_id, cat, sha_key)
-                if decision is not None:
-                    if decision["decision"] == "allow":
-                        verdict, reason = "ALLOWED", "DECISION_ALLOW"
+                evidence_reason = _validate_staging_provenance(provenance, ds_id, sha_key, state_row)
+                if evidence_reason is not None:
+                    verdict, reason = "BLOCKED", evidence_reason
+                elif _source_split_role(provenance.get("split")) == "holdout":
+                    # F3: evaluation protection has ABSOLUTE precedence —
+                    # a holdout-split contributor is blocked even after
+                    # license approval, and a name configured into both
+                    # role lists resolves to holdout (so it can never
+                    # reach this chain as train).
+                    verdict, reason = "BLOCKED", "HOLDOUT_SPLIT"
+                elif _source_split_role(provenance.get("split")) == "other":
+                    # F3: an unknown-role source split (e.g. `filedata`)
+                    # needs a reviewed training-role decision scoped to
+                    # (dataset, split) — SEPARATE from the license
+                    # decision. Unreviewed blocks even when the license is
+                    # allowlisted or explicitly allowed.
+                    split_name = str(provenance.get("split")).strip()
+                    role_decision = state_db.get_split_role_decision(ds_id, split_name)
+                    if role_decision is None:
+                        verdict, reason = "REVIEW", "SPLIT_ROLE_UNREVIEWED"
+                    elif role_decision["decision"] == "allow":
+                        # approved within its (dataset, split) scope — the
+                        # license verdict still applies on top.
+                        verdict, reason = _resolve_license_verdict(
+                            state_db, ds_id, cat, sha_key, state_row, license_allowlist
+                        )
                     else:
-                        verdict, reason = "BLOCKED", "DECISION_BLOCK"
+                        verdict, reason = "BLOCKED", "SPLIT_ROLE_BLOCKED"
                 else:
-                    license_value = state_row.get("license")
-                    review_kind = _license_review_kind(license_value)
-                    if review_kind == "missing":
-                        verdict, reason = "REVIEW", "LICENSE_MISSING"
-                    elif review_kind == "custom":
-                        verdict, reason = "REVIEW", "LICENSE_CUSTOM"
-                    elif review_kind == "ambiguous":
-                        verdict, reason = "REVIEW", "LICENSE_AMBIGUOUS"
-                    elif not _license_allowed(str(license_value), license_allowlist):
-                        verdict, reason = "BLOCKED", "LICENSE_NOT_ALLOWED"
-                    else:
-                        verdict, reason = "ALLOWED", "POLICY_RESOLVED"
+                    verdict, reason = _resolve_license_verdict(
+                        state_db, ds_id, cat, sha_key, state_row, license_allowlist
+                    )
             entry["verdict"] = verdict
             entry["reason"] = reason
             if state_row is not None:
@@ -6707,6 +7053,12 @@ def build_export_gate_report(
                 report["contributors_blocked"] += 1
                 all_resolved = False
             cat_report["contributors"].append(entry)
+        # F1: view failures block INDEPENDENTLY of contributor verdicts —
+        # an incomplete, unreadable or malformed export is not exportable
+        # even when every parsed contributor resolves cleanly.
+        if view_failures:
+            all_resolved = False
+            report["view_failures_total"] = report.get("view_failures_total", 0) + len(view_failures)
         report["categories"][cat] = cat_report
     return report, all_resolved
 
@@ -6781,6 +7133,53 @@ def _run_decide_license(args: argparse.Namespace, global_cfg: Dict[str, Any], ta
     return 0
 
 
+def _run_decide_split_role(
+    args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
+) -> int:
+    """
+    --decide-split-role (audit P0P1-2026-12-02_iter1, F3): record the
+    operator's training-eligibility decision for one source split
+    (dataset, split) in the `split_role_decisions` ledger. Offline,
+    lock-guarded, idempotent. Deliberately separate from
+    --decide-license: a source split's role and a contributor's license
+    are distinct reviews. Holdout-named splits are refused outright.
+    """
+    if args.decision is None:
+        raise ValueError("--decide-split-role requires --decision allow|block")
+    if not args.decision_split or not str(args.decision_split).strip():
+        raise ValueError("--decide-split-role requires --decision-split NAME")
+    decision = args.decision.strip().lower()
+    split_name = str(args.decision_split).strip()
+    if _source_split_role(split_name) == "holdout":
+        LOG.error(
+            f"DECIDE-SPLIT-ROLE {args.decide_split_role}: split {split_name!r} is a"
+            " held-out split; its role is not decidable (evaluation protection"
+            " is absolute)."
+        )
+        return 1
+    lock_path = _run_lock_path(global_cfg)
+    if not _acquire_run_lock(lock_path, "decide-split-role"):
+        return RUN_EXIT_LOCKED
+    state_db = HarvesterStateDB(global_cfg["state_db"])
+    try:
+        state_db.set_split_role_decision(
+            args.decide_split_role,
+            split_name,
+            decision,
+            decided_by=args.decided_by,
+            note=args.decision_note,
+        )
+        LOG.info(
+            f"SPLIT-ROLE DECISION {decision.upper()} recorded for"
+            f" {args.decide_split_role} split {split_name!r}"
+            + (f" ({args.decision_note})" if args.decision_note else "")
+        )
+    finally:
+        state_db.close()
+        _release_run_lock(lock_path)
+    return 0
+
+
 def _run_export_check(
     args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
 ) -> int:
@@ -6812,6 +7211,15 @@ def _run_export_check(
         if not all_resolved:
             for cat in sorted(report["categories"]):
                 cat_report = report["categories"][cat]
+                # F1: view failures are reported at the category/view
+                # level, before the per-contributor verdicts.
+                for failure in cat_report.get("view_failures", []):
+                    line = failure.get("line")
+                    LOG.warning(
+                        f"EXPORT-VIEW-FAIL [{cat}] {failure['view']}"
+                        + (f" line {line}" if line is not None else "")
+                        + f": {failure['reason']}"
+                    )
                 for entry in cat_report["contributors"]:
                     if entry["verdict"] != "ALLOWED":
                         LOG.warning(
@@ -6977,7 +7385,7 @@ def run(argv: Optional[List[str]] = None) -> int:
         type=str,
         choices=["allow", "block"],
         default=None,
-        help="The decision value for --decide-license.",
+        help="The decision value for --decide-license / --decide-split-role.",
     )
     parser.add_argument(
         "--decision-sha",
@@ -6997,6 +7405,24 @@ def run(argv: Optional[List[str]] = None) -> int:
         type=str,
         default=None,
         help="Optional reviewer identity stored with the --decide-license decision.",
+    )
+    parser.add_argument(
+        "--decide-split-role",
+        type=str,
+        default=None,
+        metavar="DATASET",
+        help="P0/P1 iter-2 (audit F3): record the reviewed training-eligibility"
+        " decision for one source split (with --decision-split NAME and"
+        " --decision allow|block; optional --decision-note / --decided-by),"
+        " resolving an unknown-role contributor (e.g. filedata) in the next"
+        " --export-check. Separate ledger from --decide-license; held-out"
+        " splits are not decidable.",
+    )
+    parser.add_argument(
+        "--decision-split",
+        type=str,
+        default=None,
+        help="The source split name for --decide-split-role.",
     )
     args = parser.parse_args(argv)
 
@@ -7113,6 +7539,8 @@ def run(argv: Optional[List[str]] = None) -> int:
     # ------------------------- P0-3: export gate (lock-guarded, offline)
     if args.decide_license is not None:
         return _run_decide_license(args, global_cfg, target_cats)
+    if args.decide_split_role is not None:
+        return _run_decide_split_role(args, global_cfg, target_cats)
     if args.export_check:
         return _run_export_check(args, global_cfg, target_cats)
 

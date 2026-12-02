@@ -312,6 +312,11 @@ def test_provenance_sidecar_written_and_superseded_purged(tmp_path, monkeypatch)
     assert payload["quarantined_staged"] == 0
     assert payload["scan_truncated"] is False
     assert payload["transform_version"] == gh.HARVESTER_VERSION
+    # iter-2 audit (F2): the compatibility loader (no revision kwarg) is
+    # recorded TRUTHFULLY as unpinned — the acquisition result survives,
+    # but the export gate blocks it (REVISION_UNPINNED).
+    assert payload["revision_pinned_preview"] is False
+    assert payload["revision_pinned_bulk"] is False
     assert "written_at" in payload
 
     # re-harvest at a NEW revision with DIFFERENT content: the sha1
@@ -559,6 +564,10 @@ def _stage_contributor(
                 "quarantined_staged": 0,
                 "scan_truncated": False,
                 "transform_version": gh.HARVESTER_VERSION,
+                # iter-2 audit (F2): truthful pin evidence — the fixture
+                # contributor is pinned by construction.
+                "revision_pinned_preview": True,
+                "revision_pinned_bulk": True,
                 "written_at": "2026-12-02T00:00:00+00:00",
             },
         )
@@ -720,12 +729,17 @@ def test_export_check_cli_gates_and_recovers(tmp_path, monkeypatch):
     policy."""
     # Build a REAL corpus through the harvester (doubles, no network):
     # one dataset with clean 'mit' license, one with no license metadata.
+    # Iter-2 audit (F2): the loader accepts `revision` so the acquisition
+    # is PINNED — a compatibility loader without the kwarg is now
+    # truthful-unpinned provenance and BLOCKED from export (see
+    # tests/test_remediation_p0p1_iter2.py for that negative).
     out_root = tmp_path / "out"
     state_db_path = tmp_path / "state-e2e.db"
     db = HarvesterStateDB(str(state_db_path))
     monkeypatch.setattr(gh, "ask_gemma_schema_map", lambda **kwargs: dict(VALID_MAP))
 
-    def healthy_loader(ds_id: str, split: str = "train", streaming: bool = True) -> Any:
+    def healthy_loader(ds_id: str, split: str = "train", streaming: bool = True,
+                       revision: Optional[str] = None) -> Any:
         if ds_id == "org/opaque":
             return iter([{"content": "opaque row one"}])
         return iter([{"content": "clean row one"}])

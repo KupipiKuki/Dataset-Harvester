@@ -1074,7 +1074,7 @@ def test_harvester_version_bumped():
     moves with it in the same change. LIVE-8 = the P0/P1 remediation
     (revision pinning, split-role policy, export gate, stream
     isolation, composite cache fingerprint)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live8"
+    assert gh.HARVESTER_VERSION == "0.9.0-live9"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():

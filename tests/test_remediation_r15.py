@@ -1398,7 +1398,10 @@ def test_migration_v4_to_v5_preserves_every_field_full_compare(tmp_path):
     # the only new tables: schema_map_cache (v5) + canonical_owner (v6,
     # NEAR-2's canonical-content split-ownership table) + license_decisions
     # (v7, the P0-3 export-gate decision ledger — starts empty)
-    assert set(after) - set(before) == {"schema_map_cache", "canonical_owner", "license_decisions"}
+    assert set(after) - set(before) == {
+        "schema_map_cache", "canonical_owner", "license_decisions",
+        "split_role_decisions",
+    }
     for table, rows in before.items():
         if table == "content_category":
             continue  # the version-gated backfill mirror is the designed delta
