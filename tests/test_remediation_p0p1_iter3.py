@@ -716,9 +716,16 @@ def test_f1_parser_limit_integer_blocks_and_replaces_prior_report(valid_corpus):
 
 
 def test_f1_deeply_nested_record_blocks(valid_corpus):
-    """A record beyond the parser's recursion limit (deep nesting) is a
-    PARSER_LIMIT view failure with its line — never a report-builder
-    escape."""
+    """A record beyond the parser's recursion budget (deep nesting) is a
+    BLOCKING view failure with its line — never a report-builder escape.
+    The decoder's recursion budget is platform/stack-dependent: on the
+    Windows 3.14 runner the 20,000-level array raises RecursionError
+    (PARSER_LIMIT), while on the Linux 3.14 CI runner the C scanner
+    parses it and the non-object record surfaces as NON_OBJECT_RECORD
+    (audit iter5 CI-1). Either way the export must block with the
+    affected view and line named; the deterministic PARSER_LIMIT leg is
+    test_f1_recursion_limit_blocks_parser_limit_and_replaces_prior_report
+    below."""
     corpus = valid_corpus
     corpus.materialize()
     path = corpus.cat_dir / "train.jsonl"
@@ -726,11 +733,62 @@ def test_f1_deeply_nested_record_blocks(valid_corpus):
     path.write_text(good + "[" * 20000 + "]" * 20000 + "\n", encoding="utf-8")  # line 2
     try:
         exit_code, report = corpus.export_check()
-        assert exit_code == 3
+        assert exit_code == gh.RUN_EXIT_EXPORT_BLOCKED == 3
         failures = report["categories"][corpus.cat]["view_failures"]
-        assert failures == [{"view": "train.jsonl", "line": 2, "reason": "PARSER_LIMIT"}]
+        assert len(failures) == 1
+        assert failures[0]["view"] == "train.jsonl"
+        assert failures[0]["line"] == 2
+        assert failures[0]["reason"] in ("PARSER_LIMIT", "NON_OBJECT_RECORD")
     finally:
         corpus.close()
+
+
+def test_f1_recursion_limit_blocks_parser_limit_and_replaces_prior_report(
+    valid_corpus, monkeypatch
+):
+    """Deterministic RecursionError leg (audit iter5 CI-1). The C
+    scanner's recursion budget is platform/stack-dependent, so this leg
+    pins the PURE-PYTHON scanner for the view scan — whose recursion is
+    governed by sys.setrecursionlimit on every platform — and lowers the
+    limit, making a moderately nested record raise RecursionError
+    deterministically. The gate converts it into a PARSER_LIMIT view
+    failure with the affected line, and the previously SUCCESSFUL report
+    is replaced by the new blocking report."""
+    import json.scanner
+
+    corpus = valid_corpus
+    corpus.materialize()
+    # first: a successful check publishes a clean report
+    exit_code, report = corpus.export_check()
+    assert exit_code == 0
+    assert report["view_failures_total"] == 0
+    prior_generated_at = report["generated_at"]
+
+    # json.loads(..., parse_constant=...) builds a FRESH decoder per call,
+    # and JSONDecoder.__init__ resolves scanner.make_scanner at call time —
+    # so patching json.scanner.make_scanner pins the pure-Python scanner
+    # exactly for the gate's strict view scan (sidecar/staging reads use
+    # the import-time default decoder and are unaffected).
+    monkeypatch.setattr(json.scanner, "make_scanner", json.scanner.py_make_scanner)
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(400)
+    try:
+        path = corpus.cat_dir / "train.jsonl"
+        good = path.read_text(encoding="utf-8")
+        # line 2: nesting far beyond the lowered limit -> RecursionError
+        path.write_text(good + "[" * 5000 + "]" * 5000 + "\n", encoding="utf-8")
+        exit_code2, report2 = corpus.export_check()
+    finally:
+        sys.setrecursionlimit(old_limit)
+    assert exit_code2 == 3
+    assert report2["generated_at"] != prior_generated_at  # the report was REPLACED
+    failures = report2["categories"][corpus.cat]["view_failures"]
+    assert failures == [{"view": "train.jsonl", "line": 2, "reason": "PARSER_LIMIT"}]
+    assert report2["view_failures_total"] == 1
+    # the still-parseable line-1 contributor is intact; the VIEW blocks
+    entry = corpus.contributor(report2)
+    assert entry["reason"] == "POLICY_RESOLVED"
+    corpus.close()
 
 
 def test_f1_valid_jsonl_and_empty_eval_still_pass(valid_corpus):
