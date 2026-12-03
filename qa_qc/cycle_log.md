@@ -362,3 +362,13 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - gate: **726 passed / 1 skipped / 1 deselected** (3.14); pyflakes 0; probes 0/13 (sentinel exit 0); coverage 97% (>= 85 gate). Falsification at ``9c5ab99``: the 23 new tests run **22 failed / 1 passed** (the pass is the pre-existing REVISION_STALE positive control).
 - live re-check (read-only): ``--export-check`` on the production corpus still blocks **98/98 contributors as LEGACY_PROVENANCE** (30,237 rows; 0 view failures — the legacy views are well-formed; the sidecar-less corpus cannot pass, as designed).
 - carries (operator): requalify the corpus snapshot under the new gate; revisit settled contributors explicitly (a normal rerun skips unchanged upstream revisions); record provenance/license/split-role decisions from that pass.
+
+## P0P1-2026-12-02 - export-gate phase closeout - PHASE COMPLETE 2026-12-03
+- tested baseline: `764c0a0` (main; CI-1 portable parser-limit regression, both 3.14 legs green); final provenance fixes at `0411637`; harvester `0.9.0-live9`, schema v8
+- gate evidence: iter5 QA/QC PASS (`qa_qc/reports/P0P1-2026-12-02_iter5_qa.md`: 753 passed / 1 skipped / 1 deselected at `0411637`, falsification 3 failed / 2 passed on `7ba1002`); auditor APPROVE F2a/F2b with the CI closure update (`qa_qc/reports/P0P1-2026-12-02_iter5_audit.md`, RELEASE_VALIDATION PASS)
+- CI: run `47083221440` on `764c0a0` — conclusion `success`; lint, speed and test 3.11/3.13/3.14 each green with both freshness legs (jobs verified via GitHub API at closeout)
+- closeout re-verification (this checkout, 2026-12-03): `pytest -m "not parallel_speed"` 754 passed / 1 skipped / 1 deselected; pyflakes exit 0; probe sentinel 0/13 exit 0; CR=0 on all touched text files
+- production baseline: 30,237 rows, 98/98 contributors blocked `LEGACY_PROVENANCE`, zero view failures under the production profile — legacy data, NOT requalified; release approval stays held for a requalified candidate plus the publication checks
+- record: closeout accepted into the project record with baseline `764c0a0` and CI run `47083221440` kept alongside it (`qa_qc/reports/P0P1-2026-12-02_phase_closeout.md` + this entry, committed together)
+- next phase (handed to operator): production corpus requalification on an isolated snapshot per `handoffs/PRODUCTION_REQUALIFICATION_operator_handoff.md`; operator report to `qa_qc/reports/PRODUCTION_REQUALIFICATION_operator_report.md`
+- carries: generation-based publication and locking, QA identity / question-group split ownership, `NEAR-3`, `SPLIT-1` and performance work remain in their engineering plans; requalification supplies the next corpus and measurements

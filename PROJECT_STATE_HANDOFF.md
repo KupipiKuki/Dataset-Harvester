@@ -1,5 +1,7 @@
 # Project State & Handoff — Gemma Local Dataset Harvester
 
+**December 3, 2026 update.** The P0/P1 export-gate engineering phase is ready for finalization at `764c0a0`. Iteration 5 passed audit and CI run `47083221440` cleared the CI hold. Start the next session with the production corpus requalification handoff. The historical snapshot and roadmap below remain useful for earlier decisions. [Phase closeout](qa_qc/reports/P0P1-2026-12-02_phase_closeout.md) · [Next phase handoff](handoffs/PRODUCTION_REQUALIFICATION_operator_handoff.md)
+
 | Field | Value |
 |---|---|
 | Document date | 2026-11-29 |
