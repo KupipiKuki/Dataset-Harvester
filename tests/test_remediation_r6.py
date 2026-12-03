@@ -437,6 +437,12 @@ def test_revise_manifest_drained_counters_and_mode(tmp_path, monkeypatch):
             "category": "python",
             "revised_records": 2,
             "revision_failed": 1,
+            # iter-3 audit (F2b): the manifest surfaces the withheld
+            # (unqualified acquisition) counter alongside the drained
+            # counters. Zero here: the queue's evidence is unpinned
+            # (compatibility loader), so nothing is being certified and
+            # the merges proceed exactly as before.
+            "withheld_unqualified": 0,
             "quarantine_remaining": 1,
             "duplicates_skipped": 0,
             "cross_category_duplicates": 0,

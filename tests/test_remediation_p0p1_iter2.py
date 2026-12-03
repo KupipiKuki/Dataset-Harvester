@@ -142,12 +142,24 @@ class _GateCorpus:
             # REAL transplanted sidecar keeps its original binding and
             # must be backed by the real staging file instead).
             if "staging_sha256" not in payload:
-                staged = [
-                    _record(ds_id, sha_key, f"s{i}")
-                    for i in range(int(payload.get("records_staged", 1)))
+                # iter-3 audit (F2a): the staged set is the contributor's
+                # OWN view records — the exported rows must be members of
+                # the staging the sidecar binds.
+                matching = [
+                    r for r in (self.train_records + self.eval_records)
+                    if str(r.get("source_dataset")) == ds_id
+                    and str(r.get("sha")) == sha_key
+                ]
+                if not matching:
+                    matching = [_record(ds_id, sha_key, "s0")]
+                payload = dict(payload)
+                payload["records_staged"] = len(matching)
+                self.sidecars = [
+                    (d, s, payload if (d, s) == (ds_id, sha_key) else p)
+                    for (d, s, p) in self.sidecars
                 ]
                 gh._atomic_write_jsonl(
-                    gh._corpus_staging_path(cat_dir, ds_id, sha_key), staged
+                    gh._corpus_staging_path(cat_dir, ds_id, sha_key), matching
                 )
                 payload["staging_sha256"] = gh._file_sha256(
                     gh._corpus_staging_path(cat_dir, ds_id, sha_key)

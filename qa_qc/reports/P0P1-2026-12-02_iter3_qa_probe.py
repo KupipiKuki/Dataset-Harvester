@@ -71,6 +71,23 @@ def sidecar(ds_id: str, sha: str, **over: Any) -> Dict[str, Any]:
     return payload
 
 
+def _extend_with_sourced_row(c: "Corpus", line: str, rec: Dict[str, Any]) -> None:
+    """Append a view line plus its staged counterpart and re-bind the
+    sidecar — a valid exported row must be a member of the staging the
+    sidecar describes (iter3-audit F2a)."""
+    path = c.cat_dir / "train.jsonl"
+    path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
+    staged_path = gh._corpus_staging_path(c.cat_dir, "org/x", c.sha)
+    staged = gh._read_jsonl(staged_path)
+    staged.append(rec)
+    gh._atomic_write_jsonl(staged_path, staged)
+    sc_path = gh._provenance_path(c.cat_dir, "org/x", c.sha)
+    sc = json.loads(sc_path.read_text(encoding="utf-8"))
+    sc["records_staged"] = len(staged)
+    sc["staging_sha256"] = gh._file_sha256(staged_path)
+    gh._atomic_write_json(sc_path, sc)
+
+
 class Corpus:
     """Minimal hand-built gate fixture: one org/x@sha1 contributor."""
 
@@ -186,10 +203,12 @@ def f1_probes(root: Path) -> None:
     # 3. NaN as a STRING stays valid (control; same contributor so no
     #    state-less second contributor appears)
     c = Corpus(root, "f1-nan-string"); c.materialize()
-    p = c.cat_dir / "train.jsonl"
-    p.write_text(p.read_text(encoding="utf-8")
-                 + '{"full_code": "x", "source_dataset": "org/x", "sha": "sha1",'
-                   ' "note": "NaN"}\n', encoding="utf-8")
+    _extend_with_sourced_row(
+        c,
+        '{"full_code": "x", "source_dataset": "org/x", "sha": "sha1",'
+        ' "note": "NaN"}',
+        {"full_code": "x", "source_dataset": "org/x", "sha": "sha1",
+         "note": "NaN"})
     rc, rep = c.export_check()
     check("f1-nan-string-still-valid", rc == 0 and c.failures(rep) == [],
           f"exit={rc} failures={c.failures(rep)}")
@@ -197,10 +216,11 @@ def f1_probes(root: Path) -> None:
     # 4. 1e999 is RFC-8259-grammar-legal (overflows double, but not a
     #    nonstandard literal) -> still valid
     c = Corpus(root, "f1-bigexp"); c.materialize()
-    p = c.cat_dir / "train.jsonl"
-    p.write_text(p.read_text(encoding="utf-8")
-                 + '{"full_code": "x", "source_dataset": "org/x", "sha": "sha1",'
-                   ' "n": 1e999}\n', encoding="utf-8")
+    _extend_with_sourced_row(
+        c,
+        '{"full_code": "x", "source_dataset": "org/x", "sha": "sha1", "n": 1e999}',
+        {"full_code": "x", "source_dataset": "org/x", "sha": "sha1",
+         "n": float("inf")})
     rc, rep = c.export_check()
     check("f1-1e999-grammar-legal-still-valid", rc == 0 and c.failures(rep) == [],
           f"exit={rc} failures={c.failures(rep)}")

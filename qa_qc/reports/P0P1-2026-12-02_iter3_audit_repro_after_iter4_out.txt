@@ -1,0 +1,52 @@
+workspace: C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z
+
+=== F2a: stale materialized views under a new staging binding ===
+attempt1 sidecar pins: False
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2a-out\export_gate_report.json
+EXPORT-BLOCKED org/s [physics] revision sha1: BLOCKED/REVISION_UNPINNED (1 row(s))
+attempt1 gate: exit=3 reason=REVISION_UNPINNED
+RECOVERED org/s: deleted 1 state row(s) across 1 category(ies) - the next harvest re-attempts the dataset (staging is untouched).
+retry harvest: FAILED as injected -> injected: crash at final compaction
+after interrupted retry:
+  state: HARVESTED sha sha1
+  staging contents: ['pinned replacement']
+  sidecar: pins (True, True) records_staged 1 hash_matches_staging True
+  VIEW contents: ['old unpinned row']
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2a-out\export_gate_report.json
+EXPORT-BLOCKED org/s [physics] revision sha1: BLOCKED/EXPORT_ROW_UNSOURCED (1 row(s))
+  gate: exit=3 verdict=BLOCKED/EXPORT_ROW_UNSOURCED rows=1 unsourced=[{'view': 'train.jsonl', 'line': 1}]
+  -> F2a CLOSED (stale view blocked)
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2a-out\export_gate_report.json
+after normal rerun (startup compaction):
+  VIEW contents: ['pinned replacement']
+  gate: exit=0 reason=POLICY_RESOLVED
+
+=== F2b: unpinned quarantine row inherits a pinned binding via --revise ===
+clean pinned harvest: pins (True, True) records_staged 1
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2b-out\export_gate_report.json
+  gate: exit=0 reason=POLICY_RESOLVED
+RECOVERED org/q: deleted 1 state row(s) across 1 category(ies) - the next harvest re-attempts the dataset (staging is untouched).
+unpinned retry: status HARVESTED_EMPTY quarantined 1 quarantine files ['org_q__d805681317@sha1.jsonl']
+  sidecar after retry: pins (True, True) records_staged 1 (retained evidence, unchanged )
+Revised 'python': {'category': 'python', 'revised_records': 0, 'revision_failed': 0, 'withheld_unqualified': 1, 'quarantine_remaining': 1, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'staging_warnings': []}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2b-out\harvest_manifest.json
+ --revise: exit=0
+  corpus staging contents: ['def add(a, b):\n    """Add two numbers."""\n    return a + b']
+  sidecar after revise: pins (True, True) records_staged 1 hash_matches_staging True
+  VIEW contents: ['def add(a, b):\n    """Add two numbers."""\n    return a + b']
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2b-out\export_gate_report.json
+  gate: exit=0 verdict=ALLOWED/POLICY_RESOLVED rows=1
+  revised row in views: False | withheld marker: {'at': '2026-12-03T01:54:56.653040+00:00', 'reason': 'acquisition_unpinned'}
+  -> F2b CLOSED (revised row withheld)
+
+--- F2b sub-case: --revise certifying a stale staging update ---
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2b2-out\export_gate_report.json
+EXPORT-BLOCKED org/m [python] revision sha1: BLOCKED/STAGING_EVIDENCE_MISMATCH (1 row(s))
+tampered staging gate (pre-revise): exit=3 reason=STAGING_EVIDENCE_MISMATCH
+Revised 'python': {'category': 'python', 'revised_records': 0, 'revision_failed': 0, 'withheld_unqualified': 1, 'quarantine_remaining': 1, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'staging_warnings': []}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2b2-out\harvest_manifest.json
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-audit-lf1_7m1z\f2b2-out\export_gate_report.json
+EXPORT-BLOCKED org/m [python] revision sha1: BLOCKED/STAGING_EVIDENCE_MISMATCH (1 row(s))
+--revise exit=0; gate after revise: exit=3 reason=STAGING_EVIDENCE_MISMATCH
+  sidecar records_staged 1 hash_matches_staging False pins (True, True)
+  -> F2b sub-case CLOSED (mismatch preserved)

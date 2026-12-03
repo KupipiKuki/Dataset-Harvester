@@ -2743,8 +2743,11 @@ def _read_staging_provenance(
 
 
 def _refresh_staging_provenance_binding(
-    out_dir: Path, dataset_id: str, sha: Optional[str]
-) -> None:
+    out_dir: Path,
+    dataset_id: str,
+    sha: Optional[str],
+    prior_staging: Optional[tuple] = None,
+) -> bool:
     """
     Iter-2 audit (F2): keep the sidecar's content binding truthful when
     corpus staging is MERGED rather than rewritten — the --revise
@@ -2756,14 +2759,43 @@ def _refresh_staging_provenance_binding(
     original acquisition's and stays untouched. Best effort on absence:
     a missing or non-current sidecar is left alone (the gate blocks it
     on its own terms — LEGACY_PROVENANCE / PROVENANCE_INVALID).
+
+    Iter-3 audit (F2b): `prior_staging` is the (record count, sha256)
+    snapshot the CALLER captured and validated BEFORE the merge. When
+    given, the refresh REFUSES (returns False, leaves the mismatch in
+    place for the export gate) unless the sidecar's recorded binding
+    describes exactly that snapshot — so a revision pass can never
+    certify a stale or interrupted staging update as freshly bound.
     """
     path = _provenance_path(out_dir, dataset_id, sha)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return
+        return False
     if not isinstance(raw, dict) or raw.get("schema") != PROVENANCE_SCHEMA_VERSION:
-        return
+        return False
+    if prior_staging is not None:
+        recorded_count = raw.get("records_staged")
+        retained = (
+            isinstance(recorded_count, int)
+            and not isinstance(recorded_count, bool)
+            and recorded_count > 0
+        )
+        if retained:
+            recorded = (recorded_count, raw.get("staging_sha256"))
+            expected = (prior_staging[0], prior_staging[1])
+            if recorded != expected:
+                LOG.warning(
+                    f"REFUSE re-bind {dataset_id}@{_dataset_sha_key(sha)}: the"
+                    f" recorded binding {recorded} does not describe the validated"
+                    f" pre-merge staging {expected} — leaving the mismatch for the"
+                    " export gate."
+                )
+                return False
+        # A zero-yield sidecar certifies no retained bytes, so re-binding it
+        # to a merge that passed the inheritance gate is safe: the pin flags
+        # it keeps are the acquisition's own and the gate still refuses an
+        # unpinned contribution.
     staging_path = _corpus_staging_path(out_dir, dataset_id, sha)
     if staging_path.exists():
         raw["staging_sha256"] = _file_sha256(staging_path)
@@ -2772,6 +2804,204 @@ def _refresh_staging_provenance_binding(
         raw["staging_sha256"] = None
         raw["records_staged"] = 0
     _atomic_write_json(path, raw)
+    return True
+
+
+# Iter-3 audit (F2b): the quarantine class carries its OWN acquisition
+# evidence. Corpus and quarantine files share a (dataset, revision) key
+# but can come from DIFFERENT harvest attempts; the corpus sidecar's pin
+# flags describe the corpus attempt only. A quarantined record may
+# inherit the corpus contribution's release eligibility via --revise
+# only when this sidecar proves its own acquisition was pinned and its
+# stream identity matches the corpus contribution's.
+QUARANTINE_STAGING_CLASS = "quarantine"
+
+
+def _quarantine_provenance_path(
+    out_dir: Path, dataset_id: str, sha: Optional[str]
+) -> Path:
+    """The quarantine-class sidecar — same injective-stem naming as the
+    corpus sidecar, inside the quarantine staging directory."""
+    return (
+        out_dir / "staging" / "quarantine"
+        / f"{_staging_stem(dataset_id)}@{_dataset_sha_key(sha)}.provenance.json"
+    )
+
+
+def _write_quarantine_provenance(
+    out_dir: Path,
+    dataset_id: str,
+    sha: Optional[str],
+    *,
+    split: str,
+    config: Optional[str],
+    records_staged: int,
+    revision_pinned_preview: bool = False,
+    revision_pinned_bulk: bool = False,
+) -> None:
+    """
+    Iter-3 audit (F2b): record the acquisition evidence for the rows
+    THIS attempt put in quarantine (pins + stream shape + content
+    binding), beside the quarantine staging it describes. Written on
+    every attempt that stages quarantine rows — including zero-clean-
+    yield retries — because --revise consults it to decide whether a
+    revised record's own source input was acquired under verified pinned
+    evidence before it may enter the exportable corpus.
+    """
+    payload: Dict[str, Any] = {
+        "schema": PROVENANCE_SCHEMA_VERSION,
+        "staging_class": QUARANTINE_STAGING_CLASS,
+        "dataset_id": dataset_id,
+        "revision": _dataset_sha_key(sha),
+        "split": split,
+        "split_role": _source_split_role(split),
+        "config": config,
+        "source_row_locator": _SOURCE_ROW_LOCATOR,
+        "records_staged": records_staged,
+        "transform_version": HARVESTER_VERSION,
+        "revision_pinned_preview": bool(revision_pinned_preview),
+        "revision_pinned_bulk": bool(revision_pinned_bulk),
+        "written_at": datetime.now(timezone.utc).isoformat(),
+    }
+    staging_path = _quarantine_staging_path(out_dir, dataset_id, sha)
+    payload["staging_sha256"] = (
+        _file_sha256(staging_path) if staging_path.exists() else None
+    )
+    _atomic_write_json(_quarantine_provenance_path(out_dir, dataset_id, sha), payload)
+
+
+def _read_quarantine_provenance(
+    out_dir: Path, dataset_id: str, sha: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """The quarantine sidecar for (dataset, revision), or None (legacy
+    queue content / never written). Tolerant of JSON damage."""
+    path = _quarantine_provenance_path(out_dir, dataset_id, sha)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _sidecar_binding_holds(
+    staging_path: Path, provenance: Optional[Dict[str, Any]]
+) -> bool:
+    """True when `provenance` describes the CURRENT bytes of
+    `staging_path` (or when it records nothing to certify)."""
+    if provenance is None or provenance.get("schema") != PROVENANCE_SCHEMA_VERSION:
+        return True
+    records = provenance.get("records_staged")
+    if not isinstance(records, int) or isinstance(records, bool) or records < 0:
+        return False
+    actual = len(_read_jsonl(staging_path)) if staging_path.exists() else 0
+    if actual != records:
+        return False
+    if records > 0:
+        binding = provenance.get("staging_sha256")
+        if not isinstance(binding, str) or binding != _file_sha256(staging_path):
+            return False
+    return True
+
+
+def _staging_binding_holds(
+    out_dir: Path, dataset_id: str, sha: Optional[str]
+) -> bool:
+    """Iter-3 audit (F2b): the corpus staging still matches its sidecar's
+    recorded binding — the precondition --revise validates BEFORE it
+    merges quarantine rows or refreshes the binding."""
+    return _sidecar_binding_holds(
+        _corpus_staging_path(out_dir, dataset_id, sha),
+        _read_staging_provenance(out_dir, dataset_id, sha),
+    )
+
+
+def _quarantine_binding_holds(
+    out_dir: Path, dataset_id: str, sha: Optional[str]
+) -> bool:
+    """The quarantine staging still matches its own sidecar's binding."""
+    return _sidecar_binding_holds(
+        _quarantine_staging_path(out_dir, dataset_id, sha),
+        _read_quarantine_provenance(out_dir, dataset_id, sha),
+    )
+
+
+def _quarantine_sidecar_for(staging_path: Path) -> Path:
+    """The quarantine sidecar path derived from a staging path (same
+    injective stem, '.provenance.json' extension)."""
+    return staging_path.with_name(staging_path.stem + ".provenance.json")
+
+
+def _refresh_quarantine_binding(
+    staging_path: Path, records: List[Dict[str, Any]]
+) -> None:
+    """Iter-3 audit (F2b): keep a quarantine sidecar's count/hash truthful
+    after the --revise drain rewrote its staging file to the remainders.
+    No sidecar -> nothing to refresh (legacy queue content stays
+    unverified and is withheld by the inheritance gate)."""
+    sidecar = _quarantine_sidecar_for(staging_path)
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(payload, dict) or payload.get("schema") != PROVENANCE_SCHEMA_VERSION:
+        return
+    payload["records_staged"] = len(records)
+    payload["staging_sha256"] = (
+        _file_sha256(staging_path) if staging_path.exists() else None
+    )
+    _atomic_write_json(sidecar, payload)
+
+
+def _revision_inheritance_reason(
+    corpus_evidence: Optional[Dict[str, Any]],
+    quarantine_evidence: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    """
+    Iter-3 audit (F2b): why a quarantined record may NOT inherit the
+    corpus contribution's release eligibility via --revise. None means
+    the record's OWN source input carries verified pinned acquisition
+    evidence whose stream identity matches the corpus contribution's.
+
+    - corpus evidence absent/legacy, or already unpinned: nothing is
+      being certified — the merge cannot upgrade it and the export gate
+      blocks the corpus on its own terms (LEGACY_PROVENANCE /
+      REVISION_UNPINNED) -> None
+    - corpus pinned but the quarantine sidecar is missing: the record's
+      acquisition is unverifiable -> "acquisition_evidence_missing"
+    - quarantine attempt unpinned -> "acquisition_unpinned"
+    - quarantine evidence names another dataset/revision -> "acquisition_evidence_mismatch"
+    - quarantine split/config differs from the corpus contribution ->
+      "stream_identity_mismatch" (a record from another stream cannot
+      enter this contribution's export)
+    """
+    if corpus_evidence is None or corpus_evidence.get("schema") != PROVENANCE_SCHEMA_VERSION:
+        return None
+    corpus_pinned = (
+        corpus_evidence.get("revision_pinned_preview") is True
+        and corpus_evidence.get("revision_pinned_bulk") is True
+    )
+    if not corpus_pinned:
+        return None
+    if quarantine_evidence is None or quarantine_evidence.get("schema") != PROVENANCE_SCHEMA_VERSION:
+        return "acquisition_evidence_missing"
+    quarantine_pinned = (
+        quarantine_evidence.get("revision_pinned_preview") is True
+        and quarantine_evidence.get("revision_pinned_bulk") is True
+    )
+    if not quarantine_pinned:
+        return "acquisition_unpinned"
+    if (
+        quarantine_evidence.get("dataset_id") != corpus_evidence.get("dataset_id")
+        or quarantine_evidence.get("revision") != corpus_evidence.get("revision")
+    ):
+        return "acquisition_evidence_mismatch"
+    norm = lambda v: None if v is None else str(v)
+    if (
+        str(quarantine_evidence.get("split")) != str(corpus_evidence.get("split"))
+        or norm(quarantine_evidence.get("config")) != norm(corpus_evidence.get("config"))
+    ):
+        return "stream_identity_mismatch"
+    return None
 
 
 def _record_content_sha(record: Dict[str, Any]) -> Optional[str]:
@@ -2780,6 +3010,51 @@ def _record_content_sha(record: Dict[str, Any]) -> Optional[str]:
     if not isinstance(code, str) or not code:
         return None
     return _content_sha256(code)
+
+
+def _staging_content_shas(
+    cat_dir: Path, dataset_id: str, sha: Optional[str]
+) -> set:
+    """
+    Iter3 audit (F2a): the content identities of the records physically
+    staged for one contributor — the membership test the export gate
+    applies to the MATERIALIZED view rows. A view row whose content is
+    not in this set was not produced by the staging the sidecar binds
+    (e.g. a stale pre-compaction publication), so it is not exportable.
+    Deduplicated exports stay valid: staging may hold MORE rows than the
+    views (global first-seen dedup drops duplicates), never fewer.
+    """
+    path = _corpus_staging_path(cat_dir, dataset_id, sha)
+    if not path.exists():
+        return set()
+    return {
+        content_sha
+        for content_sha in (_record_content_sha(r) for r in _read_jsonl(path))
+        if content_sha
+    }
+
+
+def _export_surface_mismatch(
+    records: List[Tuple[str, int, Optional[str]]],
+    cat_dir: Path,
+    dataset_id: str,
+    sha: Optional[str],
+) -> List[Dict[str, Any]]:
+    """
+    Iter3 audit (F2a): the exported rows whose content is NOT backed by
+    the sidecar-bound staging for this contributor. Empty list means
+    every materialized row traces to the qualified bytes (a deduplicated
+    export is fine: staging may hold MORE rows than the views). A row
+    without a computable content identity fails closed. The returned
+    detail is capped so a large stale publication cannot bloat the
+    report.
+    """
+    staged = _staging_content_shas(cat_dir, dataset_id, sha)
+    unsourced: List[Dict[str, Any]] = []
+    for view_name, line_no, content_sha in records:
+        if content_sha is None or content_sha not in staged:
+            unsourced.append({"view": view_name, "line": line_no})
+    return unsourced[:20]
 
 
 # NEAR-2: token classes EXCLUDED from the canonical content key — pure
@@ -3057,6 +3332,15 @@ def _purge_superseded_staging(out_dir: Path, ds_id: str, sha: Optional[str]) -> 
             if path.name != keep + ".provenance.json":
                 path.unlink()
         for path in list(staging_root.glob(prefix + "*.provenance.json.tmp")):
+            path.unlink()
+    # Iter-3 audit (F2b): the QUARANTINE class carries its own acquisition
+    # sidecars — they ride the same superseded-version purge.
+    quarantine_root = out_dir / "staging" / "quarantine"
+    if quarantine_root.exists():
+        for path in list(quarantine_root.glob(prefix + "*.provenance.json")):
+            if path.name != keep + ".provenance.json":
+                path.unlink()
+        for path in list(quarantine_root.glob(prefix + "*.provenance.json.tmp")):
             path.unlink()
 
 
@@ -3775,6 +4059,20 @@ def _stamp_revision_attempt(rec: Dict[str, Any], rule_ids: List[str], stamp: str
     return rec
 
 
+def _stamp_revision_withheld(
+    rec: Dict[str, Any], reason: str, stamp: str
+) -> Dict[str, Any]:
+    """
+    Iter-3 audit (F2b): the bounded WITHHELD marker for a queued record
+    whose own acquisition evidence does not qualify it for reintegration.
+    The record stays in the quarantine queue (never claimed, never
+    staged, never exported) with the review reason attached; overwritten
+    every pass like the revision_attempted marker.
+    """
+    rec["revision_withheld"] = {"at": stamp, "reason": reason}
+    return rec
+
+
 def _revised_candidate_record(
     rec: Dict[str, Any], revised_code: str, rule_ids: List[str], stamp: str
 ) -> Dict[str, Any]:
@@ -3816,6 +4114,12 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
       revision_failed      records still stale after the codemod pass —
                            they keep their queue slot, restamped with a
                            bounded revision_attempted marker
+      withheld_unqualified records kept OUT of the corpus because their
+                           own acquisition evidence does not qualify them
+                           (iter-3 audit F2b: missing/unpinned/mismatched
+                           quarantine evidence, or a corpus binding that
+                           no longer holds) — they keep their queue slot
+                           with a bounded revision_withheld marker
       quarantine_remaining records left in quarantine staging after the
                            drain (the materialized quarantine.jsonl is
                            rebuilt from exactly this remainder)
@@ -3837,6 +4141,7 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
         "category": category,
         "revised_records": 0,
         "revision_failed": 0,
+        "withheld_unqualified": 0,
         "quarantine_remaining": 0,
         "duplicates_skipped": 0,
         "cross_category_duplicates": 0,
@@ -3876,6 +4181,43 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
     pending: Dict[Tuple[str, Optional[str]], List[Dict[str, Any]]] = {}
     drains: List[Tuple[Path, List[Dict[str, Any]]]] = []
 
+    # Iter-3 audit (F2b): the acquisition-evidence gate for revision,
+    # cached per (dataset, revision). A queued record may enter the
+    # exportable corpus only when (i) the corpus staging it would merge
+    # into still matches its own recorded binding (no certifying a stale
+    # or interrupted update) and (ii) the record's OWN source input —
+    # the quarantine attempt that produced it — carries verified pinned
+    # acquisition evidence matching the corpus contribution's stream.
+    eligibility: Dict[Tuple[str, str], Optional[str]] = {}
+
+    def _withhold_reason(ds_id: str, raw_sha: Any) -> Optional[str]:
+        key = (ds_id, _dataset_sha_key(raw_sha))
+        if key not in eligibility:
+            corpus_evidence = _read_staging_provenance(out_dir, ds_id, raw_sha)
+            quarantine_evidence = _read_quarantine_provenance(out_dir, ds_id, raw_sha)
+            recorded = (
+                corpus_evidence.get("records_staged")
+                if isinstance(corpus_evidence, dict) else 0
+            )
+            retained = (
+                isinstance(recorded, int)
+                and not isinstance(recorded, bool)
+                and recorded > 0
+            )
+            if retained and not _staging_binding_holds(out_dir, ds_id, raw_sha):
+                # A retained (nonzero) contribution whose bytes no longer
+                # match its own binding is a stale or interrupted update:
+                # the revision pass must not adopt it as freshly bound.
+                reason: Optional[str] = "corpus_binding_stale"
+            elif not _quarantine_binding_holds(out_dir, ds_id, raw_sha):
+                reason = "quarantine_binding_stale"
+            else:
+                reason = _revision_inheritance_reason(
+                    corpus_evidence, quarantine_evidence
+                )
+            eligibility[key] = reason
+        return eligibility[key]
+
     for path in _quarantine_staging_files(out_dir):
         records, torn = _read_jsonl_strict(path)
         had_torn = bool(torn)
@@ -3887,6 +4229,17 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
             ds_id = str(rec.get("source_dataset") or "unknown")
             code = rec.get("full_code")
             original_code = code if isinstance(code, str) else ""
+
+            # Iter-3 audit (F2b): withhold BEFORE any claim or staging
+            # change when the record's own acquisition evidence does not
+            # qualify it to inherit the corpus contribution's release
+            # eligibility (missing/unpinned/mismatched quarantine
+            # evidence, or a corpus binding that no longer holds).
+            withhold = _withhold_reason(ds_id, rec.get("sha"))
+            if withhold is not None:
+                remainders.append(_stamp_revision_withheld(rec, withhold, revise_stamp))
+                summary["withheld_unqualified"] += 1
+                continue
 
             revised_code: Optional[str] = None
             rule_ids: List[str] = []
@@ -3969,8 +4322,15 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
         )
 
     # ---- pass 2 (durable, R-2 ordering): stage BEFORE draining -------
+    # Iter-3 audit (F2b): the pre-merge binding snapshot per key is what
+    # the refresh below is allowed to re-bind from — captured from the
+    # file the pass-1 guard validated.
+    prior_staging: Dict[Tuple[str, Optional[str]], Tuple[int, Optional[str]]] = {}
     for (ds_id, raw_sha), recs in pending.items():
         dest = _corpus_staging_path(out_dir, ds_id, raw_sha)
+        prior_staging[(ds_id, raw_sha)] = (
+            (len(_read_jsonl(dest)), _file_sha256(dest)) if dest.exists() else (0, None)
+        )
         existing = {_record_content_sha(r): r for r in _read_jsonl(dest)}
         merged = list(existing.values())
         for rec in recs:
@@ -3988,9 +4348,13 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
     # Iter-2 audit (F2): the merges above changed the staging bytes —
     # each touched sidecar's content binding must track the merged file
     # or the export gate would flag the pair as a mismatched partial
-    # update.
-    for (ds_id, raw_sha), _recs in pending.items():
-        _refresh_staging_provenance_binding(out_dir, ds_id, raw_sha)
+    # update. Iter-3 (F2b): the refresh is additionally gated on the
+    # captured pre-merge snapshot — a stale or interrupted staging update
+    # is never certified fresh by a revision pass.
+    for key, _recs in pending.items():
+        _refresh_staging_provenance_binding(
+            out_dir, key[0], key[1], prior_staging=prior_staging.get(key)
+        )
 
     # ---- pass 2b (R-16, carried R-6(a)/R-15(a)): the present-in-corpus
     # recount. Replaces the pre-fix records_saved arithmetic
@@ -4071,8 +4435,13 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
     for path, remainders in drains:
         if remainders:
             _atomic_write_jsonl(path, remainders)
+            # Iter-3 audit (F2b): the drain rewrote the queue slot — the
+            # quarantine sidecar's count/hash must describe the remainders
+            # so the next pass's inheritance gate reads truthful evidence.
+            _refresh_quarantine_binding(path, remainders)
         else:
             path.unlink()
+            _quarantine_sidecar_for(path).unlink(missing_ok=True)
 
     _compact_category(out_dir, category, state_db, holdout_ratio)
     return summary
@@ -5944,6 +6313,20 @@ def harvest_category(
             _atomic_write_jsonl(_corpus_staging_path(out_dir, ds_id, sha), pending_records)
         if pending_quarantine:
             _atomic_write_jsonl(_quarantine_staging_path(out_dir, ds_id, sha), pending_quarantine)
+            # Iter-3 audit (F2b): the quarantine class records the
+            # acquisition evidence of THIS attempt — --revise consults it
+            # before letting a revised record inherit the corpus
+            # contribution's release eligibility.
+            _write_quarantine_provenance(
+                out_dir,
+                ds_id,
+                sha,
+                split=record_split,
+                config=record_config,
+                records_staged=quar_count,
+                revision_pinned_preview=item.preview_revision_pinned,
+                revision_pinned_bulk=bulk_revision_pinned,
+            )
         # P0-1: the per-(dataset, revision) provenance sidecar — the
         # stable evidence location the export gate resolves policy
         # decisions against (resolved revision, stream shape, row
@@ -6885,12 +7268,14 @@ def _reject_nonstandard_json_number(literal: str) -> Any:
     raise _NonstandardJSONNumber(f"nonstandard numeric literal {literal!r}")
 
 
-def _scan_gate_view(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+def _scan_gate_view(path: Path) -> Tuple[List[Tuple[int, Dict[str, Any]]], List[Dict[str, Any]]]:
     """
     Audit P0P1-2026-12-02_iter1 (F1): the STRICT view scan the export gate
     uses instead of the tolerant `_read_jsonl` (whose silent skips are
     exactly what let an incomplete export pass). Returns
-    (usable_records, failures); each failure is
+    (usable_records, failures) where each usable record is
+    (1-based line number, record) — the line feeds the export-surface
+    membership check (iter3 audit F2a) — and each failure is
     {"view": set by caller, "line": int|None, "reason": str}.
 
     Blocking conditions: a missing file (VIEW_MISSING — both requested
@@ -6916,7 +7301,7 @@ def _scan_gate_view(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, An
         return [], [{"line": None, "reason": "VIEW_UNDECODABLE"}]
     except OSError:
         return [], [{"line": None, "reason": "VIEW_UNREADABLE"}]
-    records: List[Dict[str, Any]] = []
+    records: List[Tuple[int, Dict[str, Any]]] = []
     failures: List[Dict[str, Any]] = []
     for line_no, line in enumerate(re.split(r"\r\n|\r|\n", text), start=1):
         line = line.strip()
@@ -6953,7 +7338,7 @@ def _scan_gate_view(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, An
         ):
             failures.append({"line": line_no, "reason": "UNUSABLE_REVISION_FIELD"})
             continue
-        records.append(rec)
+        records.append((line_no, rec))
     return records, failures
 
 
@@ -7080,7 +7465,12 @@ def build_export_gate_report(
       must match exactly), and the sidecar's content binding
       (records_staged / staging_sha256) is re-verified against the
       physical staging file — a partial staging/sidecar update cannot
-      approve old bytes under new evidence.
+      approve old bytes under new evidence. Iter-3 hardening (F2a): the
+      exported rows THEMSELVES are checked against that staging — every
+      materialized train/eval record's content must be a member of the
+      sidecar-bound staging (deduplicated exports stay valid), so a
+      stale publication cannot pass under a newer staging binding
+      (EXPORT_ROW_UNSOURCED).
     - F3: holdout precedence is absolute (HOLDOUT_SPLIT blocks even an
       explicitly allowed license); an unknown-role split (e.g.
       `filedata`) needs a reviewed training-role decision scoped to
@@ -7115,13 +7505,20 @@ def build_export_gate_report(
             records, failures = _scan_gate_view(path)
             for failure in failures:
                 view_failures.append({"view": view_name, **failure})
-            for rec in records:
+            for line_no, rec in records:
                 ds = str(rec.get("source_dataset"))
                 sha_key = str(rec.get("sha")).strip()
                 entry = contributors.setdefault(
-                    (ds, sha_key), {"rows": 0, "views": [], "rev": _SHA_SENTINEL}
+                    (ds, sha_key), {"rows": 0, "views": [], "rev": _SHA_SENTINEL,
+                                    "records": []}
                 )
                 entry["rows"] += 1
+                # iter3 audit (F2a): remember each exported row's content
+                # identity + location — the export SURFACE is checked
+                # against the sidecar-bound staging below.
+                entry["records"].append(
+                    (view_name, line_no, _record_content_sha(rec))
+                )
                 if view_name not in entry["views"]:
                     entry["views"].append(view_name)
             view_stats[view_name] = {
@@ -7164,6 +7561,19 @@ def build_export_gate_report(
                 )
                 if evidence_reason is not None:
                     verdict, reason = "BLOCKED", evidence_reason
+                elif (unsourced := _export_surface_mismatch(
+                    info["records"], cat_dir, ds_id, sha_key
+                )):
+                    # iter3 (F2a): the evidence may be impeccable — staging,
+                    # sidecar and state all agree — while the MATERIALIZED
+                    # rows still carry bytes from an earlier contribution
+                    # (an interrupted final compaction leaves the old view
+                    # in place). The export surface is what ships, so every
+                    # exported row must be a member of the sidecar-bound
+                    # staging; a mismatch blocks even when every piece of
+                    # evidence agrees with every other piece.
+                    verdict, reason = "BLOCKED", "EXPORT_ROW_UNSOURCED"
+                    entry["unsourced_rows"] = unsourced
                 elif _source_split_role(provenance.get("split")) == "holdout":
                     # F3: evaluation protection has ABSOLUTE precedence —
                     # a holdout-split contributor is blocked even after

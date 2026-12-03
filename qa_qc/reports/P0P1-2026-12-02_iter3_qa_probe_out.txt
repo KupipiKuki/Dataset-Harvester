@@ -1,51 +1,51 @@
-probe root: C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f1-nan-extra\export_gate_report.json
+probe root: C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f1-nan-extra\export_gate_report.json
 EXPORT-VIEW-FAIL [python] train.jsonl line 2: NONSTANDARD_NUMBER
 PROBE f1-nan-in-extra-field-of-valid-record: PASS exit=3 failures=[{'view': 'train.jsonl', 'line': 2, 'reason': 'NONSTANDARD_NUMBER'}]
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f1-nan-nested\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f1-nan-nested\export_gate_report.json
 EXPORT-VIEW-FAIL [python] train.jsonl line 2: NONSTANDARD_NUMBER
 PROBE f1-nested-nan: PASS exit=3 failures=[{'view': 'train.jsonl', 'line': 2, 'reason': 'NONSTANDARD_NUMBER'}]
-Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f1-nan-string\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f1-nan-string\export_gate_report.json
 PROBE f1-nan-string-still-valid: PASS exit=0 failures=[]
-Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f1-bigexp\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f1-bigexp\export_gate_report.json
 PROBE f1-1e999-grammar-legal-still-valid: PASS exit=0 failures=[]
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f1-inf-eval\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f1-inf-eval\export_gate_report.json
 EXPORT-VIEW-FAIL [python] eval.jsonl line 1: NONSTANDARD_NUMBER
 PROBE f1-minus-infinity-in-eval: PASS exit=3 failures=[{'view': 'eval.jsonl', 'line': 1, 'reason': 'NONSTANDARD_NUMBER'}]
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f1-crlf\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f1-crlf\export_gate_report.json
 EXPORT-VIEW-FAIL [python] train.jsonl line 3: NONSTANDARD_NUMBER
 PROBE f1-crlf-line-numbering: PASS exit=3 failures=[{'view': 'train.jsonl', 'line': 3, 'reason': 'NONSTANDARD_NUMBER'}]
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f1-limit-eval\export_gate_report.json
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f1-limit-eval\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f1-limit-eval\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f1-limit-eval\export_gate_report.json
 EXPORT-VIEW-FAIL [python] eval.jsonl line 1: PARSER_LIMIT
 PROBE f1-parser-limit-eval-replaces-prior-report: PASS exit=3 failures=[{'view': 'eval.jsonl', 'line': 1, 'reason': 'PARSER_LIMIT'}] replaced=True
-Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f2-torn-state\export_gate_report.json
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f2-torn-state\export_gate_report.json
 EXPORT-BLOCKED org/x [python] revision sha1: BLOCKED/STREAM_IDENTITY_MISSING (1 row(s))
 PROBE f2-torn-state-schema-json: PASS exit=3 reason=STREAM_IDENTITY_MISSING
-Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f2-zero-vs-retained\export_gate_report.json
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f2-zero-vs-retained\export_gate_report.json
 EXPORT-BLOCKED org/x [python] revision sha1: BLOCKED/STAGING_EVIDENCE_MISMATCH (1 row(s))
 PROBE f2-zero-records-vs-retained-staging: PASS exit=3 reason=STAGING_EVIDENCE_MISMATCH
-Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f2-staging-gone\export_gate_report.json
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f2-staging-gone\export_gate_report.json
 EXPORT-BLOCKED org/x [python] revision sha1: BLOCKED/STAGING_EVIDENCE_MISMATCH (1 row(s))
 PROBE f2-staging-deleted: PASS exit=3 reason=STAGING_EVIDENCE_MISMATCH
-Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f2-hash-ok-unpinned\export_gate_report.json
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f2-hash-ok-unpinned\export_gate_report.json
 EXPORT-BLOCKED org/x [python] revision sha1: BLOCKED/REVISION_UNPINNED (1 row(s))
 PROBE f2-correct-hash-unpinned-still-blocks: PASS exit=3 reason=REVISION_UNPINNED
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f2-config-null\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f2-config-null\export_gate_report.json
 PROBE f2-explicit-null-config-is-default: PASS exit=0
-Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f2-config-default-string\export_gate_report.json
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f2-config-default-string\export_gate_report.json
 EXPORT-BLOCKED org/x [python] revision sha1: BLOCKED/PROVENANCE_MISMATCH (1 row(s))
 PROBE f2-config-string-default-is-nondefault-mismatch: PASS exit=3 reason=PROVENANCE_MISMATCH
-Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f2-revise-refresh\export_gate_report.json
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f2-revise-refresh\export_gate_report.json
 EXPORT-BLOCKED org/x [python] revision sha1: BLOCKED/STAGING_EVIDENCE_MISMATCH (1 row(s))
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\gate-f2-revise-refresh\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\gate-f2-revise-refresh\export_gate_report.json
 PROBE f2-revise-binding-refresh: PASS before=(3,STAGING_EVIDENCE_MISMATCH) after=(0) records_staged=2
-Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\out-dupzero\export_gate_report.json
+Export gate: 1 contributor(s), 1 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\out-dupzero\export_gate_report.json
 EXPORT-BLOCKED org/dz [physics] revision sha1: BLOCKED/REVISION_UNPINNED (1 row(s))
 RECOVERED org/dz: deleted 1 state row(s) across 1 category(ies) - the next harvest re-attempts the dataset (staging is untouched).
-Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\out-dupzero\export_gate_report.json
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\out-dupzero\export_gate_report.json
 PROBE f2-pinned-restage-sidecar-truthful-for-current-bytes: PASS status=HARVESTED pins=True count=1==1 hash_match=True exit=0 reason=POLICY_RESOLVED
-Export gate: 0 contributor(s), 0 blocked, 0 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-9z7dq8ks\out-bumpzero\export_gate_report.json
+Export gate: 0 contributor(s), 0 blocked, 0 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-zg_phb24\out-bumpzero\export_gate_report.json
 PROBE f2-version-bump-zero-yield-withholds-old-revision: PASS old_in_views=False old_staging=False new_sidecar_records_staged=0 exit=0 contributors=0
 
 16/16 probes passed
