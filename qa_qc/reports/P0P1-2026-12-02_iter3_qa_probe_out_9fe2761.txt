@@ -1,0 +1,50 @@
+probe root: C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-tyisekb0
+Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-tyisekb0\gate-f1-nan-extra\export_gate_report.json
+PROBE f1-nan-in-extra-field-of-valid-record: FAIL exit=0 failures=[]
+Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-tyisekb0\gate-f1-nan-nested\export_gate_report.json
+PROBE f1-nested-nan: FAIL exit=0 failures=[]
+Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-tyisekb0\gate-f1-nan-string\export_gate_report.json
+PROBE f1-nan-string-still-valid: PASS exit=0 failures=[]
+Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-tyisekb0\gate-f1-bigexp\export_gate_report.json
+PROBE f1-1e999-grammar-legal-still-valid: PASS exit=0 failures=[]
+Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-tyisekb0\gate-f1-inf-eval\export_gate_report.json
+PROBE f1-minus-infinity-in-eval: FAIL exit=0 failures=[]
+Export gate: 1 contributor(s), 0 blocked, 2 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-tyisekb0\gate-f1-crlf\export_gate_report.json
+PROBE f1-crlf-line-numbering: FAIL exit=0 failures=[]
+Export gate: 1 contributor(s), 0 blocked, 1 row(s) considered -> C:\Users\jmc53\AppData\Local\Temp\p0p1-iter3-qa-tyisekb0\gate-f1-limit-eval\export_gate_report.json
+Traceback (most recent call last):
+  File "C:\Users\jmc53\AppData\Local\Temp\qa-falsify-iter3\qa_qc\reports\P0P1-2026-12-02_iter3_qa_probe.py", line 441, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "C:\Users\jmc53\AppData\Local\Temp\qa-falsify-iter3\qa_qc\reports\P0P1-2026-12-02_iter3_qa_probe.py", line 432, in main
+    f1_probes(root)
+    ~~~~~~~~~^^^^^^
+  File "C:\Users\jmc53\AppData\Local\Temp\qa-falsify-iter3\qa_qc\reports\P0P1-2026-12-02_iter3_qa_probe.py", line 235, in f1_probes
+    rc, rep = c.export_check()
+              ~~~~~~~~~~~~~~^^
+  File "C:\Users\jmc53\AppData\Local\Temp\qa-falsify-iter3\qa_qc\reports\P0P1-2026-12-02_iter3_qa_probe.py", line 122, in export_check
+    rc = gh.run(["--config", str(self.cfg()), "--export-check"])
+  File "C:\Users\jmc53\AppData\Local\Temp\qa-falsify-iter3\gemma_dataset_harvester.py", line 7545, in run
+    return _run_export_check(args, global_cfg, target_cats)
+  File "C:\Users\jmc53\AppData\Local\Temp\qa-falsify-iter3\gemma_dataset_harvester.py", line 7198, in _run_export_check
+    report, all_resolved = build_export_gate_report(
+                           ~~~~~~~~~~~~~~~~~~~~~~~~^
+        Path(global_cfg["output_dir"]), state_db, target_cats, allowlist
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "C:\Users\jmc53\AppData\Local\Temp\qa-falsify-iter3\gemma_dataset_harvester.py", line 6967, in build_export_gate_report
+    records, failures = _scan_gate_view(path)
+                        ~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\jmc53\AppData\Local\Temp\qa-falsify-iter3\gemma_dataset_harvester.py", line 6835, in _scan_gate_view
+    rec = json.loads(line)
+  File "C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\Lib\json\__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\Lib\json\decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\Lib\json\decoder.py", line 361, in raw_decode
+    obj, end = self.scan_once(s, idx)
+               ~~~~~~~~~~~~~~^^^^^^^^
+ValueError: Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit
