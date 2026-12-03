@@ -1,13 +1,15 @@
 # P0/P1 Export Gate Phase Closeout
 
-**Ready for engineering phase finalization.** The export-gate remediations passed audit, and the follow-up CI run passed. The production corpus remains pending requalification and promotion review.
+**Engineering phase complete.** The export-gate remediations passed audit, and the follow-up CI run passed. The production corpus remains pending requalification and promotion review.
 
 | Closeout field | Evidence |
 | --- | --- |
-| Prepared | December 3, 2026 |
+| Closed | December 3, 2026 |
 | Code baseline | `0411637` for the final provenance fixes and `764c0a0` for the CI test portability follow-up |
+| Closeout commit | `8fd02a4` |
 | QA/QC and auditor | Iteration 5 QA/QC PASS and auditor APPROVE for F2a and F2b |
 | Latest verified CI | Run `47083221440` passed lint, speed, and both test legs on Python 3.11, 3.13 and 3.14 |
+| Closeout battery | 754 passed, one skipped, one timing test deselected. Pyflakes passed and the historical probe sentinel reproduced 0 of 13 defects. |
 | Production baseline | 30,237 rows, 98 of 98 contributors blocked as `LEGACY_PROVENANCE`, zero view failures under the production profile |
 | Next phase | Production corpus requalification on an isolated snapshot |
 
@@ -21,10 +23,10 @@ The engineering evidence is recorded in the [iteration 5 QA/QC report](P0P1-2026
 
 ## Finalization record
 
-Record the engineering phase as complete when this closeout and the CI closure update are accepted into the project record. Keep the tested baseline SHA and CI run ID with the closeout. The production baseline is still legacy data. Release approval depends on evidence from a requalified candidate and the publication checks in the remediation plan. [Original remediation report](../../docs/HARVESTER_OPTIMIZATION_AND_REMEDIATION_REPORT.md#delivery-order-and-release-gates)
+Commit `8fd02a4` records the completed phase, accepted CI closure, and operator handoff. The cycle log contains the closeout battery results. The production baseline is still legacy data. Release approval depends on evidence from a requalified candidate and the publication checks in the remediation plan. [Cycle log](../cycle_log.md) · [Original remediation report](../../docs/HARVESTER_OPTIMIZATION_AND_REMEDIATION_REPORT.md#delivery-order-and-release-gates)
 
 ## Next phase and carryovers
 
-Hand the operator the [production corpus requalification brief](../../handoffs/PRODUCTION_REQUALIFICATION_operator_handoff.md). It covers the snapshot, pilot, source coverage, review decisions and evidence needed for a promotion decision.
+The [production corpus requalification brief](../../handoffs/PRODUCTION_REQUALIFICATION_operator_handoff.md) is ready for the operator. It covers the snapshot, pilot, source coverage, review decisions and evidence needed for a promotion decision.
 
 Generation-based publication and locking, QA identity and question-group split ownership, `NEAR-3`, `SPLIT-1`, and performance work remain in their engineering plans. Requalification supplies the next corpus and measurements for those decisions. [Remediation plan](../../docs/HARVESTER_OPTIMIZATION_AND_REMEDIATION_REPORT.md) · [Completion plan](../../COMPLETION_SUBPLAN.md) · [Module split plan](../../MODULE_SPLIT_PLAN.md)
