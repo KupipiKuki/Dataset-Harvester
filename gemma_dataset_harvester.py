@@ -2727,6 +2727,16 @@ def _write_staging_provenance(
     _atomic_write_json(_provenance_path(out_dir, dataset_id, sha), payload)
 
 
+def _read_provenance_file(path: Path) -> Optional[Dict[str, Any]]:
+    """Tolerant sidecar read from an explicit path: None when absent or
+    damaged (the gate flags, it doesn't crash)."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
 def _read_staging_provenance(
     out_dir: Path, dataset_id: str, sha: Optional[str]
 ) -> Optional[Dict[str, Any]]:
@@ -2734,12 +2744,7 @@ def _read_staging_provenance(
     (legacy provenance — pre-P0 staging). Tolerant of JSON damage:
     returns None rather than raising (the gate flags, it doesn't
     crash)."""
-    path = _provenance_path(out_dir, dataset_id, sha)
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return raw if isinstance(raw, dict) else None
+    return _read_provenance_file(_provenance_path(out_dir, dataset_id, sha))
 
 
 def _refresh_staging_provenance_binding(
@@ -2875,12 +2880,7 @@ def _read_quarantine_provenance(
 ) -> Optional[Dict[str, Any]]:
     """The quarantine sidecar for (dataset, revision), or None (legacy
     queue content / never written). Tolerant of JSON damage."""
-    path = _quarantine_provenance_path(out_dir, dataset_id, sha)
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return raw if isinstance(raw, dict) else None
+    return _read_provenance_file(_quarantine_provenance_path(out_dir, dataset_id, sha))
 
 
 def _sidecar_binding_holds(
@@ -2937,13 +2937,20 @@ def _refresh_quarantine_binding(
     """Iter-3 audit (F2b): keep a quarantine sidecar's count/hash truthful
     after the --revise drain rewrote its staging file to the remainders.
     No sidecar -> nothing to refresh (legacy queue content stays
-    unverified and is withheld by the inheritance gate)."""
+    unverified and is withheld by the inheritance gate).
+
+    Iter-4 audit (F2b): this helper RE-BINDS the sidecar's content fields
+    to the CURRENT queue bytes while PRESERVING the acquisition metadata
+    (pin flags, stream shape) — so it may only be called when the caller
+    has FIRST verified the PRE-drain queue against that same sidecar
+    (_sidecar_binding_holds). Refreshing a mismatched queue would attach
+    the prior attempt's pin evidence to replacement bytes and let a later
+    revision pass certify them. When verification fails the caller leaves
+    the prior sidecar unchanged; the mismatch then survives across
+    retries and the queue stays ineligible."""
     sidecar = _quarantine_sidecar_for(staging_path)
-    try:
-        payload = json.loads(sidecar.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    if not isinstance(payload, dict) or payload.get("schema") != PROVENANCE_SCHEMA_VERSION:
+    payload = _read_provenance_file(sidecar)
+    if payload is None or payload.get("schema") != PROVENANCE_SCHEMA_VERSION:
         return
     payload["records_staged"] = len(records)
     payload["staging_sha256"] = (
@@ -3012,47 +3019,66 @@ def _record_content_sha(record: Dict[str, Any]) -> Optional[str]:
     return _content_sha256(code)
 
 
-def _staging_content_shas(
+def _record_surface_sha(record: Dict[str, Any]) -> str:
+    """
+    Iter4 audit (F2a): the SURFACE identity of an exported record — a
+    canonical hash over EVERY field of the record as published in the
+    view, not only full_code. The materialized views are the staging
+    records serialized verbatim (compaction appends the staged dict
+    unchanged), so both sides parse through json.loads and the canonical
+    dump (sorted keys, compact separators) matches exactly when the
+    records are identical. full_code alone is NOT sufficient: in a QA
+    record full_code holds only the answer, so a stale question with the
+    same answer — or a changed unit_tests payload with unchanged code —
+    would otherwise pass the membership check as if it were the staged
+    row. The target-only _record_content_sha remains the DEDUPLICATION
+    rule (first-seen full_code wins); this is the export-surface rule.
+    """
+    return _content_sha256(
+        json.dumps(record, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    )
+
+
+def _staging_surface_shas(
     cat_dir: Path, dataset_id: str, sha: Optional[str]
 ) -> set:
     """
-    Iter3 audit (F2a): the content identities of the records physically
-    staged for one contributor — the membership test the export gate
-    applies to the MATERIALIZED view rows. A view row whose content is
+    Iter4 audit (F2a): the surface identities of the records physically
+    staged for one contributor — the membership set the export gate
+    applies to the MATERIALIZED view rows. A view row whose surface is
     not in this set was not produced by the staging the sidecar binds
-    (e.g. a stale pre-compaction publication), so it is not exportable.
-    Deduplicated exports stay valid: staging may hold MORE rows than the
-    views (global first-seen dedup drops duplicates), never fewer.
+    (e.g. a stale pre-compaction publication, or a row that shares an
+    answer with the replacement but not the question). Deduplicated
+    exports stay valid: staging may hold MORE rows than the views
+    (global first-seen dedup drops duplicates), never fewer.
     """
     path = _corpus_staging_path(cat_dir, dataset_id, sha)
     if not path.exists():
         return set()
-    return {
-        content_sha
-        for content_sha in (_record_content_sha(r) for r in _read_jsonl(path))
-        if content_sha
-    }
+    return {_record_surface_sha(r) for r in _read_jsonl(path)}
 
 
 def _export_surface_mismatch(
-    records: List[Tuple[str, int, Optional[str]]],
+    records: List[Tuple[str, int, Optional[str], str]],
     cat_dir: Path,
     dataset_id: str,
     sha: Optional[str],
 ) -> List[Dict[str, Any]]:
     """
-    Iter3 audit (F2a): the exported rows whose content is NOT backed by
-    the sidecar-bound staging for this contributor. Empty list means
-    every materialized row traces to the qualified bytes (a deduplicated
-    export is fine: staging may hold MORE rows than the views). A row
-    without a computable content identity fails closed. The returned
-    detail is capped so a large stale publication cannot bloat the
-    report.
+    Iter4 audit (F2a): the exported rows whose SURFACE is NOT backed by
+    the sidecar-bound staging for this contributor. Membership is over
+    the complete record — every exported field is in the membership key —
+    so a same-answer/different-question row or a changed unit_tests
+    payload fails exactly like a wholly stale row. Empty list means every
+    materialized row traces to the qualified bytes (a deduplicated export
+    is fine: staging may hold MORE rows than the views). A row without a
+    computable content identity fails closed. The returned detail is
+    capped so a large stale publication cannot bloat the report.
     """
-    staged = _staging_content_shas(cat_dir, dataset_id, sha)
+    staged = _staging_surface_shas(cat_dir, dataset_id, sha)
     unsourced: List[Dict[str, Any]] = []
-    for view_name, line_no, content_sha in records:
-        if content_sha is None or content_sha not in staged:
+    for view_name, line_no, content_sha, surface_sha in records:
+        if content_sha is None or surface_sha not in staged:
             unsourced.append({"view": view_name, "line": line_no})
     return unsourced[:20]
 
@@ -4434,11 +4460,24 @@ def revise_category(category: str, global_cfg: Dict[str, Any], state_db: Harvest
     # ---- the drain itself, then the materialization ------------------
     for path, remainders in drains:
         if remainders:
+            # Iter-4 audit (F2b): verify the PRE-drain queue against its
+            # own sidecar BEFORE rewriting it. Only a verified binding may
+            # be refreshed to describe the remainders; a stale or missing
+            # binding keeps the prior sidecar UNCHANGED, so the mismatch —
+            # and the withhold — survives across retries and replacement
+            # bytes can never re-acquire the prior attempt's pin evidence.
+            # The drain's diagnostic is stored separately, on the queued
+            # record itself (_stamp_revision_withheld), not in the sidecar.
+            binding_held = _sidecar_binding_holds(
+                path, _read_provenance_file(_quarantine_sidecar_for(path))
+            )
             _atomic_write_jsonl(path, remainders)
-            # Iter-3 audit (F2b): the drain rewrote the queue slot — the
-            # quarantine sidecar's count/hash must describe the remainders
-            # so the next pass's inheritance gate reads truthful evidence.
-            _refresh_quarantine_binding(path, remainders)
+            if binding_held:
+                # Iter-3 audit (F2b): the drain rewrote a VERIFIED queue
+                # slot — the quarantine sidecar's count/hash must describe
+                # the remainders so the next pass's inheritance gate reads
+                # truthful evidence.
+                _refresh_quarantine_binding(path, remainders)
         else:
             path.unlink()
             _quarantine_sidecar_for(path).unlink(missing_ok=True)
@@ -7513,11 +7552,12 @@ def build_export_gate_report(
                                     "records": []}
                 )
                 entry["rows"] += 1
-                # iter3 audit (F2a): remember each exported row's content
-                # identity + location — the export SURFACE is checked
-                # against the sidecar-bound staging below.
+                # iter4 audit (F2a): remember each exported row's content
+                # AND surface identity + location — the export SURFACE is
+                # checked against the sidecar-bound staging below, with
+                # every exported field in the membership key.
                 entry["records"].append(
-                    (view_name, line_no, _record_content_sha(rec))
+                    (view_name, line_no, _record_content_sha(rec), _record_surface_sha(rec))
                 )
                 if view_name not in entry["views"]:
                     entry["views"].append(view_name)
@@ -7564,14 +7604,17 @@ def build_export_gate_report(
                 elif (unsourced := _export_surface_mismatch(
                     info["records"], cat_dir, ds_id, sha_key
                 )):
-                    # iter3 (F2a): the evidence may be impeccable — staging,
+                    # iter4 (F2a): the evidence may be impeccable — staging,
                     # sidecar and state all agree — while the MATERIALIZED
                     # rows still carry bytes from an earlier contribution
                     # (an interrupted final compaction leaves the old view
-                    # in place). The export surface is what ships, so every
-                    # exported row must be a member of the sidecar-bound
-                    # staging; a mismatch blocks even when every piece of
-                    # evidence agrees with every other piece.
+                    # in place), or a row that matches the staged
+                    # replacement only in full_code (same answer, different
+                    # question; changed unit_tests). The export surface is
+                    # what ships, so every exported row's COMPLETE record
+                    # must be a member of the sidecar-bound staging; a
+                    # mismatch blocks even when every piece of evidence
+                    # agrees with every other piece.
                     verdict, reason = "BLOCKED", "EXPORT_ROW_UNSOURCED"
                     entry["unsourced_rows"] = unsourced
                 elif _source_split_role(provenance.get("split")) == "holdout":
