@@ -1075,7 +1075,7 @@ def test_harvester_version_bumped():
     (revision pinning, split-role policy, export gate, stream
     isolation, composite cache fingerprint). live10 = SRC-RETIRE-1 (the
     --retire-source exclusion lever + retired_sources ledger)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live10"
+    assert gh.HARVESTER_VERSION == "0.9.0-live11"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():

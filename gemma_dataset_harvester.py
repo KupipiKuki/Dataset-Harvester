@@ -807,10 +807,15 @@ SCHEMA_VERSION = 9
 # (schema v9), byte-verbatim atomic view-row removal, retired_sources
 # section in the export-gate report; staging/sidecars/quarantine un-
 # touched, idempotent, lock-guarded).
+# DUP-CHECK-1 -> "0.9.0-live11" (read-only duplicate audit:
+# --duplicate-report / --duplicate-threshold — exact_record / target /
+# header / near classes per category, per source and across categories,
+# written as a deterministic atomic duplicate_report.json; no state-DB
+# open, no network/LLM, no corpus writes).
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live10"
+HARVESTER_VERSION = "0.9.0-live11"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -8269,6 +8274,664 @@ def _run_export_check(
         _release_run_lock(lock_path)
 
 
+# ---------------------------------------------------------------------------
+# DUP-CHECK-1 — the READ-ONLY DUPLICATE AUDIT (--duplicate-report).
+#
+# The promotion review needs duplicated CONTENT measured across the
+# materialized corpus — within a source, across sources (including the
+# unverified/blocked ones), and across categories — without touching
+# anything but the report file. Four classes:
+#
+#   exact_record  identical full-record objects, keyed on the canonical
+#                 sorted-key JSON of the row as stored (exact).
+#   target        identical full_code strings (exact).
+#   header        identical non-blank header strings (exact; a row whose
+#                 header is absent/blank participates in no header group —
+#                 an empty header is not a collision).
+#   near          MinHash/LSH Jaccard ESTIMATE over 4-token shingles of
+#                 full_code at the configured threshold (default 0.9).
+#                 Parameters mirror qa_qc/near_dup_measure.py (64 hashes,
+#                 16 bands x 4 rows, blake2b, bucket cap 60) — adapted
+#                 into the module, stdlib only. Near counts are an
+#                 estimate: LSH can miss pairs whose similarity sits near
+#                 or below the threshold, and oversized buckets are
+#                 skipped; the scan block records candidate pairs,
+#                 bucket-cap skips and truncation honestly. exact_record /
+#                 target / header counts are exact.
+#
+# Classes overlap by design: every exact_record duplicate is also a target
+# duplicate (same code), and every target duplicate is a near pair at
+# similarity 1.0 (subject to LSH recall). Pair classes are counted
+# independently; do not sum them.
+#
+# The read model is the export gate's `_scan_gate_view`: an absent view =
+# 0 rows, an empty readable view = 0 rows, and unparseable / non-object /
+# unusable-field lines are SKIPPED and counted in the scan block — never
+# silently treated as records. Only rows the gate could export (usable
+# source + revision fields) are audited. The audit never opens the state
+# DB, never touches staging/quarantine, and makes no network/LLM calls;
+# it runs under the run lock (own mode "duplicate-report") so it can
+# never read a corpus mid-harvest. Output is deterministic: two runs over
+# the same bytes produce byte-identical JSON (no wall-clock fields).
+# ---------------------------------------------------------------------------
+DUP_REPORT_SCHEMA_VERSION = 1
+DUP_CLASSES = ("exact_record", "target", "header", "near")
+DUP_EXAMPLE_CAP = 10
+DUP_THRESHOLD_DEFAULT = 0.9
+DUP_PAIR_SPLITS = (
+    "same_source_same_split",
+    "same_source_cross_split",
+    "cross_source_same_split",
+    "cross_source_cross_split",
+)
+# Near-dup MinHash/LSH parameters — the reference is qa_qc/near_dup_measure.py.
+NEAR_HASHES = 64
+NEAR_BANDS = 16
+NEAR_ROWS_PER_BAND = 4  # NEAR_BANDS * NEAR_ROWS_PER_BAND == NEAR_HASHES
+NEAR_SHINGLE_TOKENS = 4
+NEAR_BUCKET_CAP = 60
+NEAR_CANDIDATE_PAIR_CAP = 2_000_000
+_DUP_TOKEN_RE = re.compile(r"[A-Za-z_]\w*|\d+|[^\s\w]")
+
+
+def _dup_digest(text: str) -> str:
+    """Stable short content identity for report examples: blake2b-128 hex
+    of the UTF-8 text (surrogatepass so a lone surrogate decoded from a
+    \\udXXX escape in a view line cannot kill the digest). Deterministic
+    across runs and interpreters — no hash randomization is consulted."""
+    return hashlib.blake2b(
+        text.encode("utf-8", "surrogatepass"), digest_size=16
+    ).hexdigest()
+
+
+def _canonical_record_json(rec: Dict[str, Any]) -> str:
+    """The exact_record key: canonical sorted-key JSON of the row as
+    stored (ensure_ascii=False, like the writers)."""
+    return json.dumps(rec, sort_keys=True, ensure_ascii=False)
+
+
+def _near_signature(code: str) -> Tuple[Tuple[int, ...], int]:
+    """
+    Deterministic MinHash signature of one full_code, same construction as
+    qa_qc/near_dup_measure.py: 4-token shingles (tokenize-ish regex; a code
+    with fewer than 5 tokens degrades to its whole stripped text), each
+    shingle hashed once per permutation as blake2b(f"{k}|{shingle}") over
+    64 permutations, the per-permutation MIN kept. The min is order-free
+    and the hash content-only, so set-iteration order and PYTHONHASHSEED
+    cannot leak into the result. Returns (signature, shingle_count).
+    """
+    tokens = _DUP_TOKEN_RE.findall(code)
+    if len(tokens) < NEAR_SHINGLE_TOKENS + 1:
+        tokens = [code.strip()]
+    shingles = {
+        " ".join(tokens[i:i + NEAR_SHINGLE_TOKENS])
+        for i in range(max(1, len(tokens) - NEAR_SHINGLE_TOKENS + 1))
+    }
+    encoded = [s.encode("utf-8", "surrogatepass") for s in shingles]
+    prefixes = [f"{k}|".encode("ascii") for k in range(NEAR_HASHES)]
+    mins: List[Optional[int]] = [None] * NEAR_HASHES
+    for shingle_bytes in encoded:
+        for k in range(NEAR_HASHES):
+            value = int.from_bytes(
+                hashlib.blake2b(prefixes[k] + shingle_bytes, digest_size=8).digest(), "big"
+            )
+            if mins[k] is None or value < mins[k]:
+                mins[k] = value
+    return tuple(m if m is not None else 0 for m in mins), len(shingles)
+
+
+def _near_estimate(sig_a: Tuple[int, ...], sig_b: Tuple[int, ...]) -> float:
+    """MinHash Jaccard estimate: fraction of agreeing coordinates."""
+    return sum(1 for x, y in zip(sig_a, sig_b) if x == y) / float(NEAR_HASHES)
+
+
+def _dup_row_ref(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Bounded location identity of one scanned row in report examples."""
+    return {
+        "category": row["category"],
+        "split": row["split"],
+        "line": row["line"],
+        "source": row["source"],
+    }
+
+
+def _dup_split_key() -> Dict[str, int]:
+    return {name: 0 for name in DUP_PAIR_SPLITS}
+
+
+def _dup_class_block() -> Dict[str, Any]:
+    return {
+        "groups": 0,
+        "pairs": 0,
+        "rows_with_duplicates": 0,
+        "pair_split": _dup_split_key(),
+        "examples": [],
+    }
+
+
+def _dup_split_from_groups(groups: List[List[int]], rows: List[Dict[str, Any]]) -> Tuple[int, Dict[str, int]]:
+    """
+    Inclusion-exclusion split of ALL pairs inside every equivalence group
+    (members sorted; an exact-class group induces a complete pair set):
+    returns (pairs, pair_split). Counts are exact without enumerating
+    pairs — a 10k-row group costs O(group), not O(group^2).
+    """
+    pairs = 0
+    split = _dup_split_key()
+    for members in groups:
+        g = len(members)
+        if g < 2:
+            continue
+        pairs += g * (g - 1) // 2
+        by_cell: Dict[Tuple[str, str], int] = {}
+        by_source: Dict[str, int] = {}
+        by_split: Dict[str, int] = {}
+        for i in members:
+            cell = (rows[i]["source"], rows[i]["split"])
+            by_cell[cell] = by_cell.get(cell, 0) + 1
+            by_source[rows[i]["source"]] = by_source.get(rows[i]["source"], 0) + 1
+            by_split[rows[i]["split"]] = by_split.get(rows[i]["split"], 0) + 1
+        same_source = sum(n * (n - 1) // 2 for n in by_source.values())
+        same_split = sum(n * (n - 1) // 2 for n in by_split.values())
+        both_same = sum(n * (n - 1) // 2 for n in by_cell.values())
+        split["same_source_same_split"] += both_same
+        split["same_source_cross_split"] += same_source - both_same
+        split["cross_source_same_split"] += same_split - both_same
+        split["cross_source_cross_split"] += g * (g - 1) // 2 - same_source - same_split + both_same
+    return pairs, split
+
+
+def _aggregate_exact_class(
+    rows: List[Dict[str, Any]],
+    key_of: Any,
+    cats_all: List[str],
+) -> Dict[str, Any]:
+    """
+    Aggregate one EXACT class (key_of(row) -> Optional[str]; None means
+    the row cannot participate in this class). Duplicate groups induce a
+    COMPLETE pair set, so every count below is exact without pair
+    enumeration; example lists are capped (DUP_EXAMPLE_CAP) and traverse
+    the groups in a fixed order (sorted member lists, then sorted keys)
+    with early exit. Examples carry the group key's blake2b digest so a
+    reviewer can grep the shared content out of the views without the
+    report embedding the content itself.
+    """
+    groups_by_key: Dict[str, List[int]] = {}
+    for i, row in enumerate(rows):
+        key = key_of(row)
+        if key is None:
+            continue
+        groups_by_key.setdefault(key, []).append(i)
+    dup_groups = sorted(
+        (tuple(sorted(members)), key) for key, members in groups_by_key.items()
+        if len(members) > 1
+    )
+    involved = {i for members, _key in dup_groups for i in members}
+    pairs, pair_split = _dup_split_from_groups([members for members, _key in dup_groups], rows)
+    per_category: Dict[str, Any] = {cat: _dup_class_block() for cat in cats_all}
+    per_source: Dict[str, Dict[str, int]] = {}
+    source_involved: Dict[str, set] = {}
+    for members, _key in dup_groups:
+        by_cat: Dict[str, List[int]] = {}
+        by_source: Dict[str, int] = {}
+        for i in members:
+            by_cat.setdefault(rows[i]["category"], []).append(i)
+            by_source[rows[i]["source"]] = by_source.get(rows[i]["source"], 0) + 1
+        for src, n in by_source.items():
+            entry = per_source.setdefault(src, {"internal": 0, "cross_source": 0})
+            entry["internal"] += n * (n - 1) // 2
+            entry["cross_source"] += n * (len(members) - n)
+            source_involved.setdefault(src, set()).update(
+                i for i in members if rows[i]["source"] == src
+            )
+        for cat, cat_members in sorted(by_cat.items()):
+            if len(cat_members) < 2:
+                continue
+            block = per_category[cat]
+            cat_pairs, cat_split = _dup_split_from_groups([cat_members], rows)
+            block["groups"] += 1
+            block["pairs"] += cat_pairs
+            block["rows_with_duplicates"] += len(cat_members)
+            for name, count in cat_split.items():
+                block["pair_split"][name] += count
+    global_examples: List[Dict[str, Any]] = []
+    cat_examples: Dict[str, List[Dict[str, Any]]] = {cat: [] for cat in cats_all}
+    cross_examples: List[Dict[str, Any]] = []
+
+    def _example_lists_full() -> bool:
+        return (
+            len(global_examples) >= DUP_EXAMPLE_CAP
+            and len(cross_examples) >= DUP_EXAMPLE_CAP
+            and all(len(v) >= DUP_EXAMPLE_CAP for v in cat_examples.values())
+        )
+
+    for members, key in dup_groups:
+        if _example_lists_full():
+            break
+        for ia in range(len(members)):
+            for ib in range(ia + 1, len(members)):
+                a, b = members[ia], members[ib]
+                ref = {"key_digest": _dup_digest(key),
+                       "a": _dup_row_ref(rows[a]), "b": _dup_row_ref(rows[b])}
+                if len(global_examples) < DUP_EXAMPLE_CAP:
+                    global_examples.append(ref)
+                if rows[a]["category"] == rows[b]["category"]:
+                    bucket = cat_examples[rows[a]["category"]]
+                    if len(bucket) < DUP_EXAMPLE_CAP:
+                        bucket.append(ref)
+                elif len(cross_examples) < DUP_EXAMPLE_CAP:
+                    cross_examples.append(ref)
+                if _example_lists_full():
+                    break
+            if _example_lists_full():
+                break
+    for cat in cats_all:
+        per_category[cat]["examples"] = cat_examples[cat]
+    return {
+        "groups": len(dup_groups),
+        "pairs": pairs,
+        "rows_with_duplicates": len(involved),
+        "pair_split": pair_split,
+        "examples": global_examples,
+        "involved": involved,
+        "per_category": per_category,
+        "per_source": per_source,
+        "source_involved": source_involved,
+        "cross_category_pairs": pairs - sum(
+            b["pairs"] for b in per_category.values()
+        ),
+        "cross_category_examples": cross_examples,
+    }
+
+
+def _aggregate_near_class(
+    rows: List[Dict[str, Any]],
+    near_pairs: List[Tuple[int, int, float]],
+    near_meta: Dict[str, Any],
+    cats_all: List[str],
+) -> Dict[str, Any]:
+    """
+    Aggregate the NEAR class from its verified candidate pairs
+    ((a, b, estimated_jaccard), a < b in global row order). `groups` is
+    the number of connected components (union-find over the pair edges)
+    with >= 2 rows; `pairs` stays the explicitly verified pair list
+    (near is an ESTIMATE — see near_meta and scan.near). Every pair gets
+    the same split / per-category / per-source classification as the
+    exact classes; example lists carry the estimated similarity, capped
+    and ordered by (-similarity, a, b) for determinism.
+    """
+    parent: Dict[int, int] = {}
+
+    def find(p: Dict[int, int], x: int) -> int:
+        while p[x] != x:
+            p[x] = p[p[x]]
+            x = p[x]
+        return x
+
+    def union(p: Dict[int, int], a: int, b: int) -> None:
+        p.setdefault(a, a)
+        p.setdefault(b, b)
+        ra, rb = find(p, a), find(p, b)
+        if ra != rb:
+            p[max(ra, rb)] = min(ra, rb)
+
+    for a, b, _sim in near_pairs:
+        union(parent, a, b)
+    comps: Dict[int, int] = {}
+    for node in parent:
+        root = find(parent, node)
+        comps[root] = comps.get(root, 0) + 1
+
+    pair_split = _dup_split_key()
+    per_category: Dict[str, Any] = {cat: _dup_class_block() for cat in cats_all}
+    cat_parent: Dict[str, Dict[int, int]] = {cat: {} for cat in cats_all}
+    per_source: Dict[str, Dict[str, int]] = {}
+    source_involved: Dict[str, set] = {}
+    cross_examples: List[Dict[str, Any]] = []
+    involved: set = set()
+    for a, b, _sim in near_pairs:
+        involved.add(a)
+        involved.add(b)
+        same_source = rows[a]["source"] == rows[b]["source"]
+        same_split = rows[a]["split"] == rows[b]["split"]
+        if same_source:
+            pair_split["same_source_same_split" if same_split else "same_source_cross_split"] += 1
+        else:
+            pair_split["cross_source_same_split" if same_split else "cross_source_cross_split"] += 1
+        if rows[a]["category"] == rows[b]["category"]:
+            block = per_category[rows[a]["category"]]
+            union(cat_parent[rows[a]["category"]], a, b)
+            if same_source:
+                block["pair_split"]["same_source_same_split" if same_split else "same_source_cross_split"] += 1
+            else:
+                block["pair_split"]["cross_source_same_split" if same_split else "cross_source_cross_split"] += 1
+            block["pairs"] += 1
+        else:
+            if len(cross_examples) < DUP_EXAMPLE_CAP:
+                cross_examples.append(
+                    {"estimated_jaccard": round(_sim, 6), "a": _dup_row_ref(rows[a]),
+                     "b": _dup_row_ref(rows[b])}
+                )
+        src_a, src_b = rows[a]["source"], rows[b]["source"]
+        source_involved.setdefault(src_a, set()).add(a)
+        source_involved.setdefault(src_b, set()).add(b)
+        per_source.setdefault(src_a, {"internal": 0, "cross_source": 0})
+        per_source.setdefault(src_b, {"internal": 0, "cross_source": 0})
+        if src_a == src_b:
+            per_source[src_a]["internal"] += 1
+        else:
+            per_source[src_a]["cross_source"] += 1
+            per_source[src_b]["cross_source"] += 1
+    for cat in cats_all:
+        block = per_category[cat]
+        p = cat_parent[cat]
+        roots: Dict[int, int] = {}
+        for node in p:
+            roots[find(p, node)] = roots.get(find(p, node), 0) + 1
+        block["groups"] = sum(1 for count in roots.values() if count > 1)
+        block["rows_with_duplicates"] = len(p)
+    examples = [
+        {"estimated_jaccard": round(sim, 6), "a": _dup_row_ref(rows[a]),
+         "b": _dup_row_ref(rows[b])}
+        for a, b, sim in sorted(near_pairs, key=lambda p: (-p[2], p[0], p[1]))[:DUP_EXAMPLE_CAP]
+    ]
+    cat_examples: Dict[str, List[Dict[str, Any]]] = {cat: [] for cat in cats_all}
+    for a, b, sim in sorted(near_pairs, key=lambda p: (-p[2], p[0], p[1])):
+        if rows[a]["category"] == rows[b]["category"]:
+            bucket = cat_examples[rows[a]["category"]]
+            if len(bucket) < DUP_EXAMPLE_CAP:
+                bucket.append(
+                    {"estimated_jaccard": round(sim, 6), "a": _dup_row_ref(rows[a]),
+                     "b": _dup_row_ref(rows[b])}
+                )
+    for cat in cats_all:
+        per_category[cat]["examples"] = cat_examples[cat]
+    return {
+        "groups": sum(1 for count in comps.values() if count > 1),
+        "pairs": len(near_pairs),
+        "rows_with_duplicates": len(involved),
+        "pair_split": pair_split,
+        "examples": examples,
+        "involved": involved,
+        "per_category": per_category,
+        "per_source": per_source,
+        "source_involved": source_involved,
+        "cross_category_pairs": len(near_pairs) - sum(
+            b["pairs"] for b in per_category.values()
+        ),
+        "cross_category_examples": cross_examples,
+        "near_meta": near_meta,
+    }
+
+
+def build_duplicate_report(
+    out_dir: Path,
+    categories: List[str],
+    threshold: float,
+    requested_category: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    DUP-CHECK-1: scan the materialized <out_dir>/<category>/{train,eval}.
+    jsonl views for `categories` and build the duplicate report dict
+    (the caller writes it atomically). Read-only apart from the scan: no
+    state DB, no network, no LLM, no corpus/state/staging/quarantine
+    writes. Deterministic: no wall-clock fields; every list is sorted in
+    a stable order; hashing is content-only (blake2b).
+
+    Pair accounting: category blocks count pairs whose BOTH rows live in
+    that category; the top-level totals count every in-scope pair; the
+    cross_category block counts pairs whose rows live in different
+    scanned categories (0 with available=False for a single-category
+    scope). A source's `internal` counts pairs with both rows in that
+    source, `cross_source` counts pairs with exactly one row in it;
+    `unique_rows` are the source's rows involved in NO pair of ANY class.
+    """
+    rows: List[Dict[str, Any]] = []
+    skipped_reasons: Dict[str, int] = {}
+    views_read = 0
+    absent_views = 0
+    empty_views = 0
+    for cat in sorted(categories):
+        for split in ("train", "eval"):
+            view = out_dir / cat / f"{split}.jsonl"
+            if not view.exists():
+                absent_views += 1
+                continue
+            found, failures = _scan_gate_view(view)
+            views_read += 1
+            try:
+                if not found and view.stat().st_size == 0:
+                    empty_views += 1
+            except OSError:
+                pass
+            for line_no, rec in found:
+                code = rec.get("full_code")
+                if not isinstance(code, str):
+                    code = ""
+                header = rec.get("header")
+                rows.append({
+                    "category": cat,
+                    "split": split,
+                    "line": line_no,
+                    "source": str(rec.get("source_dataset")),
+                    "code": code,
+                    "header": header if isinstance(header, str) and header.strip() else None,
+                    "record_json": _canonical_record_json(rec),
+                })
+            for failure in failures:
+                if failure.get("line") is None:
+                    continue
+                reason = str(failure.get("reason"))
+                skipped_reasons[reason] = skipped_reasons.get(reason, 0) + 1
+
+    # --- near-dup: MinHash signatures + LSH candidates + estimate check.
+    signatures: List[Tuple[int, ...]] = []
+    for row in rows:
+        sig, _shingles = _near_signature(row["code"])
+        signatures.append(sig)
+    buckets: Dict[Tuple[int, Tuple[int, ...]], List[int]] = {}
+    for i, sig in enumerate(signatures):
+        for band in range(NEAR_BANDS):
+            key = (band, sig[band * NEAR_ROWS_PER_BAND:(band + 1) * NEAR_ROWS_PER_BAND])
+            buckets.setdefault(key, []).append(i)
+    candidates: set = set()
+    buckets_over_cap = 0
+    candidates_truncated = False
+    for ids in buckets.values():
+        if len(ids) < 2:
+            continue
+        if len(ids) > NEAR_BUCKET_CAP:
+            buckets_over_cap += 1
+            continue
+        for ia in range(len(ids)):
+            for ib in range(ia + 1, len(ids)):
+                candidates.add((ids[ia], ids[ib]))
+    if len(candidates) > NEAR_CANDIDATE_PAIR_CAP:
+        candidates = set(sorted(candidates)[:NEAR_CANDIDATE_PAIR_CAP])
+        candidates_truncated = True
+    near_pairs: List[Tuple[int, int, float]] = []
+    for a, b in sorted(candidates):
+        sim = _near_estimate(signatures[a], signatures[b])
+        if sim >= threshold:
+            near_pairs.append((a, b, sim))
+    near_meta = {
+        "estimated": True,
+        "hashes": NEAR_HASHES,
+        "bands": NEAR_BANDS,
+        "rows_per_band": NEAR_ROWS_PER_BAND,
+        "shingle_tokens": NEAR_SHINGLE_TOKENS,
+        "bucket_cap": NEAR_BUCKET_CAP,
+        "buckets": len(buckets),
+        "buckets_skipped_over_cap": buckets_over_cap,
+        "candidate_pairs": len(candidates),
+        "candidate_cap": NEAR_CANDIDATE_PAIR_CAP,
+        "candidates_truncated": candidates_truncated,
+        "verified_pairs": len(near_pairs),
+        "note": "near counts are a MinHash/LSH estimate: candidate pairs"
+        " above the bucket cap and LSH-missed pairs are not verified, so"
+        " `near` is a lower bound on true pairs >= threshold; similarity"
+        " is coordinate agreement over 64 hashes.",
+    }
+
+    cats_all = sorted(categories)
+    aggregates = {
+        "exact_record": _aggregate_exact_class(rows, lambda row: row["record_json"], cats_all),
+        "target": _aggregate_exact_class(rows, lambda row: row["code"], cats_all),
+        "header": _aggregate_exact_class(rows, lambda row: row["header"], cats_all),
+        "near": _aggregate_near_class(rows, near_pairs, near_meta, cats_all),
+    }
+
+    categories_block: Dict[str, Any] = {}
+    for cat in cats_all:
+        cat_rows = [row for row in rows if row["category"] == cat]
+        categories_block[cat] = {
+            "rows": len(cat_rows),
+            "train": sum(1 for row in cat_rows if row["split"] == "train"),
+            "eval": sum(1 for row in cat_rows if row["split"] == "eval"),
+            "classes": {
+                cls: {
+                    key: aggregates[cls]["per_category"][cat][key]
+                    for key in ("groups", "pairs", "rows_with_duplicates", "pair_split", "examples")
+                }
+                for cls in DUP_CLASSES
+            },
+        }
+
+    sources = sorted({row["source"] for row in rows})
+    sources_block: Dict[str, Any] = {}
+    involved_any: set = set()
+    for agg in aggregates.values():
+        involved_any.update(agg["involved"])
+    for src in sources:
+        src_indices = {i for i, row in enumerate(rows) if row["source"] == src}
+        sources_block[src] = {
+            "rows": len(src_indices),
+            "train": sum(1 for i in src_indices if rows[i]["split"] == "train"),
+            "eval": sum(1 for i in src_indices if rows[i]["split"] == "eval"),
+            "rows_with_duplicates": {
+                cls: len(agg["source_involved"].get(src, ())) for cls, agg in aggregates.items()
+            },
+            "internal": {
+                cls: agg["per_source"].get(src, {}).get("internal", 0)
+                for cls, agg in aggregates.items()
+            },
+            "cross_source": {
+                cls: agg["per_source"].get(src, {}).get("cross_source", 0)
+                for cls, agg in aggregates.items()
+            },
+            "unique_rows": len(src_indices - involved_any),
+        }
+
+    totals_classes: Dict[str, Any] = {}
+    for cls in DUP_CLASSES:
+        agg = aggregates[cls]
+        totals_classes[cls] = {
+            "groups": agg["groups"],
+            "pairs": agg["pairs"],
+            "rows_with_duplicates": agg["rows_with_duplicates"],
+            "pair_split": agg["pair_split"],
+            "examples": agg["examples"],
+        }
+    cross_category = {
+        "available": len(cats_all) > 1,
+        "pairs": {cls: aggregates[cls]["cross_category_pairs"] for cls in DUP_CLASSES},
+        "examples": {cls: aggregates[cls]["cross_category_examples"] for cls in DUP_CLASSES},
+        "note": "pairs whose two rows live in different scanned categories"
+        + (" (fewer than two categories in scope: cross-category pairs are 0/N/A)"
+           if len(cats_all) <= 1 else
+           " (included in totals, excluded from the category blocks)"),
+    }
+
+    return {
+        "schema": DUP_REPORT_SCHEMA_VERSION,
+        "mode": "duplicate-report",
+        "harvester_version": HARVESTER_VERSION,
+        "threshold": threshold,
+        "scope": {
+            "requested_category": requested_category,
+            "categories": cats_all,
+        },
+        "classes": list(DUP_CLASSES),
+        "semantics": {
+            "exact_record": "canonical sorted-key JSON of the whole stored row (exact)",
+            "target": "identical full_code string (exact; a missing/non-string"
+            " full_code reads as the empty string, so such rows group together)",
+            "header": "identical non-blank header string (exact; rows without a"
+            " non-blank header string participate in no header group)",
+            "near": "MinHash/LSH Jaccard estimate over 4-token full_code shingles"
+            " >= threshold (estimated; see scan.near)",
+            "classes_overlap": "every exact_record pair is also a target pair; every"
+            " target pair is a near pair at similarity 1.0 (subject to LSH recall);"
+            " counts are per class and must not be summed",
+            "pair_scope": "category blocks count pairs with both rows in the category;"
+            " totals count every in-scope pair; cross_category counts boundary pairs",
+            "read_model": "_scan_gate_view: only rows with usable source/revision"
+            " fields are audited; skipped lines are counted in scan.skipped_lines",
+        },
+        "categories": categories_block,
+        "sources": sources_block,
+        "cross_category": cross_category,
+        "totals": {
+            "rows": len(rows),
+            "categories": len(cats_all),
+            "sources": len(sources),
+            "classes": totals_classes,
+        },
+        "scan": {
+            "rows": len(rows),
+            "sources": len(sources),
+            "views_read": views_read,
+            "absent_views": absent_views,
+            "empty_views": empty_views,
+            "skipped_lines": sum(skipped_reasons.values()),
+            "skipped_reasons": {k: skipped_reasons[k] for k in sorted(skipped_reasons)},
+            "near": near_meta,
+        },
+    }
+
+
+def _run_duplicate_report(
+    args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
+) -> int:
+    """
+    --duplicate-report: scan the materialized train/eval views for the
+    scoped categories and write <output_dir>/duplicate_report.json
+    atomically (sibling .tmp + fsync + os.replace via _atomic_write_json).
+    Read-only apart from the report file — the state DB is never opened,
+    staging/quarantine/corpus views are never written, no network/LLM
+    call is made. Lock-guarded under its own mode name ("duplicate-report")
+    so it never reads a corpus mid-harvest; RUN_EXIT_LOCKED (2) when
+    another run holds the lock (and NO report is written). Exits 0 after
+    writing; composes with nothing else (like --export-check).
+    """
+    lock_path = _run_lock_path(global_cfg)
+    if not _acquire_run_lock(lock_path, "duplicate-report"):
+        return RUN_EXIT_LOCKED
+    try:
+        out_dir = Path(global_cfg["output_dir"])
+        report = build_duplicate_report(
+            out_dir, target_cats, args.duplicate_threshold,
+            requested_category=args.category,
+        )
+        report_path = out_dir / "duplicate_report.json"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(report_path, report)
+        classes = report["totals"]["classes"]
+        LOG.info(
+            f"Duplicate audit: {report['totals']['rows']} row(s),"
+            f" {report['totals']['sources']} source(s),"
+            f" {report['totals']['categories']} category(ies):"
+            f" exact_record {classes['exact_record']['pairs']} pair(s),"
+            f" target {classes['target']['pairs']},"
+            f" header {classes['header']['pairs']},"
+            f" near {classes['near']['pairs']} (threshold {report['threshold']})"
+            f" -> {report_path}"
+        )
+        return 0
+    finally:
+        _release_run_lock(lock_path)
+
+
 def run(argv: Optional[List[str]] = None) -> int:
     """
     R-9-hardened entry point (the pre-R-9 main() body), extended by the
@@ -8412,6 +9075,27 @@ def run(argv: Optional[List[str]] = None) -> int:
         " anything is blocked or requires review.",
     )
     parser.add_argument(
+        "--duplicate-report",
+        action="store_true",
+        help="DUP-CHECK-1 read-only duplicate audit: classify duplicated"
+        " content (exact_record / target / header / near) across the"
+        " materialized train/eval views — within and across sources and"
+        " categories. Writes duplicate_report.json (atomic; deterministic,"
+        " no wall-clock fields; the near class uses MinHash/LSH over"
+        " full_code token shingles at --duplicate-threshold). Scope with"
+        " --category (default: every category). Offline: no harvest, no"
+        " network/LLM, no state-DB open or write; lock-guarded (mode"
+        " duplicate-report). Exits after writing the report; combine with"
+        " nothing else.",
+    )
+    parser.add_argument(
+        "--duplicate-threshold",
+        type=float,
+        default=DUP_THRESHOLD_DEFAULT,
+        help="DUP-CHECK-1: Jaccard threshold for the near class of"
+        " --duplicate-report, 0 < t <= 1 (default: %(default)s).",
+    )
+    parser.add_argument(
         "--decide-license",
         type=str,
         default=None,
@@ -8509,6 +9193,10 @@ def run(argv: Optional[List[str]] = None) -> int:
         raise ValueError(f"--workers must be an integer >= 1, got {args.workers}")
     if not (args.timeout > 0):
         raise ValueError(f"--timeout must be a positive number of seconds, got {args.timeout}")
+    if args.duplicate_report and not (0.0 < args.duplicate_threshold <= 1.0):
+        raise ValueError(
+            f"--duplicate-threshold must be in (0, 1], got {args.duplicate_threshold}"
+        )
 
     # R-9 (H-5): friendly dependency guards BEFORE any work. A missing
     # PyYAML previously died as AttributeError on the None sentinel.
@@ -8624,6 +9312,11 @@ def run(argv: Optional[List[str]] = None) -> int:
         return _run_retire_source(args, global_cfg, target_cats)
     if args.export_check:
         return _run_export_check(args, global_cfg, target_cats)
+    # DUP-CHECK-1: the read-only duplicate audit — same standalone family
+    # as --export-check (exits after writing its report; documented
+    # "combine with nothing else" contract).
+    if args.duplicate_report:
+        return _run_duplicate_report(args, global_cfg, target_cats)
 
     # R-11 (M-2): wire the per-category `verifier` values into the
     # R-7 freshness strategy seam BEFORE either mode's loop — the
