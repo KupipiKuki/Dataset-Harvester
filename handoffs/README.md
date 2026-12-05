@@ -510,8 +510,9 @@ Rules:
 | **DEFER-UNVERIFIED-1** | ✅ committed `7820d11`; QAQC iter2 PASS (FAIL-1 closed); auditor APPROVE (0 required changes) — recoverable archive + `deferred_sources` ledger ready | none — closed |
 | **5-source deferral execution** | ✅ executed 2026-12-05 — 2,310 rows archived, **29,337 remain**; DB v10, 5 deferred + 9 retired; gate **exit 0** (0 blocked, 0 view failures) | evidence `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` |
 | **Promotion ruling — 68 headers** | ✅ accepted 2026-12-05 — 68 distinct + electrical boilerplate note; no filter/dedupe | `qa_qc/reports/PROMOTION_RULING_2026-12-05.md` |
-| **Candidate promotion** | ⛔ **ON HOLD** — auditor review: DB fingerprint mismatch; frozen DB recovered/verified, gate replayed exit 0; refrozen fingerprint | independent re-review before promotion |
-| **Promotion review remediation** | ✅ reconciled 2026-12-05 — frozen DB `a46f5997…`, live `7ca005c9…` (logical identity), replay exit 0; header denominator corrected | awaiting auditor re-review |
+| **Candidate promotion** | ✅ **APPROVED 2026-12-05** — auditor re-review APPROVE_PROMOTION; frozen DB `a46f5997…`, gate replay exit 0, refrozen fingerprint `6b3c169a…` | release packaging |
+| **Promotion review remediation** | ✅ approved — HOLD resolved; frozen DB recovered/verified, logical identity, replay exit 0; header denominator corrected | none — closed |
+| **Auditor re-review** | ✅ **APPROVE_PROMOTION** 2026-12-05 — required changes none | none — closed |
 | **PRODUCTION_REQUALIFICATION handoff** | ✅ verified complete 2026-12-05 — final return `READY_FOR_PROMOTION_REVIEW`; 58 license decisions reconciled | none — closed |
 | Post-cycle | live harvest, module split, external auditor package, archive-first deferral hardening | `PROJECT_STATE_HANDOFF.md` §8 |
 
