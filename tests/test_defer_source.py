@@ -27,8 +27,13 @@ Acceptance coverage (handoff §2):
    bare-flag audit still works (nargs regression guard).
 8. ``--help`` documents the four flags (pre-fix regression proof: this
    whole file fails against 941b520, where --defer-source does not exist).
-9. SCHEMA_VERSION 10 / HARVESTER_VERSION live13 pins here (the version
-   literal moves with every bump; schema stays 10 through HARDEN-1).
+9. SCHEMA_VERSION 10 / HARVESTER_VERSION live14 pins here (the version
+   literal moves with every bump; schema stays 10 through HARDEN-1/2).
+10. HARDEN-2 crash windows: archive + provenance are written BEFORE any
+    view rewrite and the ledger row lands last; a window-A crash (at the
+    view rewrite) completes by plain re-run (duplicate archive allowed),
+    a window-B crash (at the ledger) is recovered from the orphan
+    provenance sidecar — no second archive, nothing invented.
 
 Every lever case runs through the CLI boundary (``gh.run([...])``). No
 network access; no writes outside tmp_path.
@@ -312,7 +317,7 @@ def test_defer_archive_integrity_matches_ledger_and_sidecar(tmp_path):
     assert sidecar["status"] == "pending-verification"
     assert sidecar["verification_attempts"] == []
     assert sidecar["schema"] == gh.DEFER_PROVENANCE_SCHEMA == "deferred-source.v1"
-    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live13"
+    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live14"
 
 
 def test_defer_provenance_line_map_points_at_the_original_lines(tmp_path):
@@ -1052,25 +1057,37 @@ def test_defer_multi_revision_display_key(tmp_path):
     assert prov2["revision_evidence"] == "none"
 
 
-# ================== 8. crash window: true write order + staging recovery
-# (DEFER-UNVERIFIED-1 iteration 2, QAQC FAIL-1: the shipped order is
-# views-rewritten-FIRST, archive/sidecar/ledger AFTER — pinned here)
+# ================== 8. crash window: HARDEN-2 archive-first order + recovery
+# (HARDEN-2: the shipped order is archive blob + provenance sidecar
+# FIRST, then the atomic view rewrites, then the deferred_sources ledger
+# row — pinned here together with BOTH crash windows: A (crash at the
+# view rewrite, archive durable) completes by plain re-run with a
+# documented duplicate archive; B (crash at the ledger, views stripped)
+# is recovered automatically from the orphan provenance. The
+# DEFER-UNVERIFIED-1 iteration-2 pins of the OLD views-first order are
+# superseded by this test; qa_qc/reports/DEFER-UNVERIFIED-1_iter1_qa_
+# probe.py keeps them as a pre-HARDEN-2 historical artifact.)
 
 
 def test_defer_crash_window_write_order_and_staging_recovery(tmp_path, capsys, monkeypatch):
-    """FAIL-1 invariant (iteration 2): pins the TRUE write order and the
-    recovery path. Phase 0 — a clean deferral records views + archive +
-    ledger together (and, against 941b520, this is the line that fails
-    first: ``error: unrecognized arguments: --defer-source``). Phase 1 —
-    call-order spies prove every view rewrite happens BEFORE the archive
-    blob write (the module block comment's CRASH WINDOW paragraph).
-    Phase 2 — a simulated crash at the archive write, after the strip,
-    leaves the rows OUT of the views with NO archive and NO ledger row;
-    the preserved staging file still holds them byte-exact; a re-defer
-    of the state-row-less dataset is a SILENT NO-OP (rc 0, "nothing to
-    defer", ledger None) — the event is lost unless recovered. Phase 3 —
-    the documented recovery: re-materialize the rows into the view from
-    the staging file, then the lever records the full event again."""
+    """HARDEN-2 criteria 1-3: pins the TRUE write order and both crash
+    windows. Phase 0 — a clean deferral records archive + views + ledger
+    together (against 941b520 this is the line that fails first:
+    ``error: unrecognized arguments: --defer-source``). Phase 1 —
+    call-order spies prove the archive blob and provenance sidecar are
+    durable BEFORE any view rewrite and the ledger row lands LAST, in
+    the exact sequence (no-match views are never rewritten). Phase 2 —
+    CRASH WINDOW A: a simulated crash at the view rewrite, after the
+    archive + provenance landed; the views still hold the rows, the
+    evidence is already durable, no ledger row — and the plain RE-RUN
+    completes the strip and records the event (duplicate archive
+    allowed, both copies hold the rows, the ledger points at the
+    COMPLETING archive). Phase 3 — CRASH WINDOW B: a crash at the
+    ledger write after the strip; views are stripped, archive +
+    provenance stand, no ledger row. Phase 4 — the re-run detects the
+    orphan provenance and re-records the ledger FROM IT (every field
+    equal to the sidecar, no second archive, staging untouched); the
+    recovery is idempotent — a further call is the normal no-op."""
     out_root = tmp_path / "out-crash"
     db_path = tmp_path / "state-crash.db"
     cfgp = _yaml(tmp_path, "crash", out_root, db_path, ["physics", "chemistry"])
@@ -1089,94 +1106,340 @@ def test_defer_crash_window_write_order_and_staging_recovery(tmp_path, capsys, m
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     staging_path.write_bytes(staged_blob)
 
-    # --- phase 0: the clean event (no crash) writes views + archive + ledger
+    # --- phase 0: the clean event (no crash) writes archive + views + ledger
     assert gh.run(_defer_argv(cfgp, "org/defer", "physics")) == 0
     assert (phy / "train.jsonl").read_bytes() == staged_blob + keep_line
     clean_archives = sorted((phy / "deferred").glob("org_defer*.jsonl"))
     assert len(clean_archives) == 1  # the archive + sidecar stand together
     assert Path(str(clean_archives[0]) + ".provenance.json").exists()
 
-    # --- phase 1: ORDER spy — view rewrites strictly precede the blob write
+    # --- phase 1: ORDER spy — archive blob + provenance sidecar strictly
+    # precede every view rewrite; the deferred_sources row is LAST
     order: List[str] = []
-    real_strip = gh._strip_dataset_view_rows
     real_blob = gh._atomic_write_blob
-
-    def spy_strip(path, ds):
-        result = real_strip(path, ds)
-        if result[0]:
-            order.append(f"rewrite:{path.name}")
-        return result
+    real_json = gh._atomic_write_json
+    real_set = gh.HarvesterStateDB.set_deferred_source
+    chem_deferred = chem / "deferred"
 
     def spy_blob(path, blob):
-        order.append("write:deferred/")
+        if path.parent == chem_deferred:
+            order.append("archive-blob")
+        elif path.name in ("train.jsonl", "eval.jsonl"):
+            order.append(f"view-rewrite:{path.name}")
+        else:
+            order.append(f"blob-other:{path.name}")
         return real_blob(path, blob)
+
+    def spy_json(path, payload):
+        order.append("provenance" if path.parent == chem_deferred else f"json-other:{path.name}")
+        return real_json(path, payload)
+
+    def spy_set(self, *a, **k):
+        order.append("ledger")
+        return real_set(self, *a, **k)
 
     (chem / "train.jsonl").write_bytes(
         _line_bytes(_record("org/order", "shaO", "o1"))
         + _line_bytes(_record("org/keep", "shaK", "k2"), "\r\n"))
     (chem / "eval.jsonl").write_bytes(b"")
-    monkeypatch.setattr(gh, "_strip_dataset_view_rows", spy_strip)
     monkeypatch.setattr(gh, "_atomic_write_blob", spy_blob)
+    monkeypatch.setattr(gh, "_atomic_write_json", spy_json)
+    monkeypatch.setattr(gh.HarvesterStateDB, "set_deferred_source", spy_set)
     try:
         assert gh.run(_defer_argv(cfgp, "org/order", "chemistry")) == 0
     finally:
-        monkeypatch.setattr(gh, "_strip_dataset_view_rows", real_strip)
         monkeypatch.setattr(gh, "_atomic_write_blob", real_blob)
-    rewrites = [i for i, o in enumerate(order) if o.startswith("rewrite:")]
-    writes = [i for i, o in enumerate(order) if o.startswith("write:")]
-    assert rewrites and writes and max(rewrites) < min(writes), (
-        f"the shipped lever rewrites the views BEFORE writing the archive: {order}")
+        monkeypatch.setattr(gh, "_atomic_write_json", real_json)
+        monkeypatch.setattr(gh.HarvesterStateDB, "set_deferred_source", real_set)
+    # the eval view holds no rows of the dataset: NEVER rewritten (the
+    # exact durable sequence of the module block comment's CRASH WINDOW
+    # paragraph — plan (read-only) -> archive+provenance -> views -> ledger)
+    assert order == ["archive-blob", "provenance", "view-rewrite:train.jsonl", "ledger"], order
 
-    # --- phase 2: crash AFTER the strip, BEFORE the archive blob write
-    def boom(path, blob):
-        raise OSError("simulated crash between the view strip and the archive write")
+    # --- phase 2: CRASH WINDOW A — crash AT THE VIEW REWRITE, after the
+    # archive + provenance landed
+    views_before = (phy / "train.jsonl").read_bytes()
+    assert views_before == staged_blob + keep_line  # phase 0 stripped org/defer
 
-    monkeypatch.setattr(gh, "_atomic_write_blob", boom)
+    def crash_views(path, blob):
+        if path.name in ("train.jsonl", "eval.jsonl"):
+            raise OSError("simulated crash at the view rewrite")
+        return real_blob(path, blob)
+
+    monkeypatch.setattr(gh, "_atomic_write_blob", crash_views)
     try:
-        with pytest.raises(OSError, match="simulated crash"):
+        with pytest.raises(OSError, match="simulated crash at the view rewrite"):
             gh.run(_defer_argv(cfgp, "org/crash", "physics"))
     finally:
         monkeypatch.setattr(gh, "_atomic_write_blob", real_blob)
-    # rows are OUT of the views...
-    assert (phy / "train.jsonl").read_bytes() == keep_line
+    # the rows are STILL IN the views (the rewrite never landed)...
+    assert (phy / "train.jsonl").read_bytes() == views_before
     assert (phy / "eval.jsonl").read_bytes() == b""
-    # ...with NO archive, NO sidecar and NO ledger row for org/crash,
-    # while the untouched staging file still holds every row byte-exact.
-    assert not list((phy / "deferred").glob("org_crash*"))
+    # ...but the preserved evidence is already durable: archive + sidecar.
+    window_a = sorted((phy / "deferred").glob("org_crash*.jsonl"))
+    assert len(window_a) == 1
+    assert Path(str(window_a[0]) + ".provenance.json").exists()
+    assert window_a[0].read_bytes() == staged_blob  # rows preserved BEFORE the strip
     db = HarvesterStateDB(str(db_path))
     try:
-        assert db.get_deferred_source("org/crash", "physics") is None
+        assert db.get_deferred_source("org/crash", "physics") is None  # ledger LAST: not written
         assert db.dataset_row("org/crash", "physics") is None  # state-row-less target
     finally:
         db.close()
     assert staging_path.read_bytes() == staged_blob
 
-    # a re-defer is a SILENT NO-OP: the event does not complete itself
     capsys.readouterr()
-    assert gh.run(_defer_argv(cfgp, "org/crash", "physics")) == 0
-    assert "nothing to defer" in capsys.readouterr().out
+    assert gh.run(_defer_argv(cfgp, "org/crash", "physics")) == 0  # plain re-run completes
+    assert "DEFERRED org/crash" in capsys.readouterr().out
+    # the strip finished, the event recorded — NO row loss
+    assert (phy / "train.jsonl").read_bytes() == keep_line
+    assert (phy / "eval.jsonl").read_bytes() == b""
+    # the duplicate archive is allowed and additive: BOTH copies stand,
+    # each holding every removed row byte-exact (the crashed run's
+    # archive was written from the same read-only plan)
+    archives_a = sorted((phy / "deferred").glob("org_crash*.jsonl"))
+    assert len(archives_a) == 2
+    for arc in archives_a:
+        assert arc.read_bytes() == staged_blob
+        assert Path(str(arc) + ".provenance.json").exists()
     db = HarvesterStateDB(str(db_path))
     try:
-        assert db.get_deferred_source("org/crash", "physics") is None
+        entry_a = db.get_deferred_source("org/crash", "physics")
     finally:
         db.close()
-    assert not list((phy / "deferred").glob("org_crash*"))
-
-    # --- phase 3: recovery = re-materialize the rows from staging, re-defer
-    (phy / "train.jsonl").write_bytes(staged_blob + keep_line)
-    assert gh.run(_defer_argv(cfgp, "org/crash", "physics")) == 0
-    archives = sorted((phy / "deferred").glob("org_crash*.jsonl"))
-    assert len(archives) == 1
-    assert archives[0].read_bytes() == staged_blob  # every lost row preserved
-    sidecar = json.loads(
-        Path(str(archives[0]) + ".provenance.json").read_text(encoding="utf-8"))
-    assert sidecar["removed_lines"] == [
+    assert entry_a is not None
+    assert Path(entry_a["archive_path"]).exists()
+    # the ledger points at the COMPLETING event's archive (the re-run's,
+    # not the crashed run's), holding the rows byte-exact
+    assert Path(entry_a["archive_path"]) not in window_a
+    assert Path(entry_a["archive_path"]).read_bytes() == staged_blob
+    assert entry_a["archive_sha256"] == gh._file_sha256(Path(entry_a["archive_path"]))
+    assert (entry_a["rows_deferred_train"], entry_a["rows_deferred_eval"]) == (2, 0)
+    assert entry_a["revision"] == "shaC"
+    # the sidecar's line map is the read-only plan's own bookkeeping
+    prov_a = json.loads(
+        Path(str(entry_a["archive_path"]) + ".provenance.json").read_text(encoding="utf-8"))
+    assert prov_a["removed_lines"] == [
         {"view": "train.jsonl", "line": 1}, {"view": "train.jsonl", "line": 2}]
+
+    # --- phase 3: CRASH WINDOW B — crash at the LEDGER write, after the
+    # strip; the archive + provenance stand, the views lost the rows
+    lost_t = _line_bytes(_record("org/lost", "shaL", "l1"))
+    lost_e = _line_bytes(_record("org/lost", "shaL", "l2"), "\r\n")
+    (phy / "train.jsonl").write_bytes(lost_t + keep_line)
+    (phy / "eval.jsonl").write_bytes(lost_e)
+
+    def boom_ledger(self, *a, **k):
+        raise RuntimeError("simulated crash at the deferred_sources write")
+
+    monkeypatch.setattr(gh.HarvesterStateDB, "set_deferred_source", boom_ledger)
+    try:
+        with pytest.raises(RuntimeError, match="simulated crash at the deferred_sources"):
+            gh.run(_defer_argv(cfgp, "org/lost", "physics"))
+    finally:
+        monkeypatch.setattr(gh.HarvesterStateDB, "set_deferred_source", real_set)
+    # views stripped, evidence durable, NO ledger row
+    assert (phy / "train.jsonl").read_bytes() == keep_line
+    assert (phy / "eval.jsonl").read_bytes() == b""
+    window_b = sorted((phy / "deferred").glob("org_lost*.jsonl"))
+    assert len(window_b) == 1
+    sidecar_b = Path(str(window_b[0]) + ".provenance.json")
+    assert sidecar_b.exists()
+    assert window_b[0].read_bytes() == lost_t + lost_e  # train then eval
+    prov_b = json.loads(sidecar_b.read_text(encoding="utf-8"))
+    assert (prov_b["rows_deferred_train"], prov_b["rows_deferred_eval"]) == (1, 1)
+    assert prov_b["removed_lines"] == [
+        {"view": "train.jsonl", "line": 1}, {"view": "eval.jsonl", "line": 1}]
     db = HarvesterStateDB(str(db_path))
     try:
-        entry = db.get_deferred_source("org/crash", "physics")
+        assert db.get_deferred_source("org/lost", "physics") is None
+    finally:
+        db.close()
+    assert staging_path.read_bytes() == staged_blob
+
+    # --- phase 4: the re-run recovers the ledger FROM the orphan provenance
+    listing_before = sorted(p.name for p in (phy / "deferred").iterdir())
+    capsys.readouterr()
+    assert gh.run(_defer_argv(cfgp, "org/lost", "physics")) == 0
+    out = capsys.readouterr().out
+    assert "RECOVERED DEFER org/lost" in out
+    # NO second archive was required: the deferred/ listing is unchanged
+    assert sorted(p.name for p in (phy / "deferred").iterdir()) == listing_before
+    # and the views were not touched again
+    assert (phy / "train.jsonl").read_bytes() == keep_line
+    assert (phy / "eval.jsonl").read_bytes() == b""
+    prov = json.loads(sidecar_b.read_text(encoding="utf-8"))
+    db = HarvesterStateDB(str(db_path))
+    try:
+        entry = db.get_deferred_source("org/lost", "physics")
+    finally:
+        db.close()
+    assert entry is not None  # the event is complete again
+    # EVERY ledger field equals the sidecar's — nothing invented
+    assert entry["dataset_id"] == "org/lost" and entry["category"] == "physics"
+    assert entry["revision"] == prov["revision"] == "shaL"
+    assert entry["archive_path"] == prov["archive_path"] == str(window_b[0])
+    assert entry["archive_sha256"] == prov["archive_sha256"]
+    assert entry["archive_bytes"] == prov["archive_bytes"] == window_b[0].stat().st_size
+    assert (entry["rows_deferred_train"], entry["rows_deferred_eval"]) == (
+        prov["rows_deferred_train"], prov["rows_deferred_eval"]) == (1, 1)
+    assert entry["deferred_by"] == prov["deferred_by"] == BY
+    assert entry["note"] == prov["note"] == NOTE
+    assert entry["deferred_at"] == prov["deferred_at"]  # the ORIGINAL event's UTC
+    assert entry["status"] == prov["status"] == "pending-verification"
+    assert entry["duplicate_profile"] == prov["duplicate_profile"] is None
+
+    # the recovery is idempotent: a further call is the normal no-op
+    capsys.readouterr()
+    assert gh.run(_defer_argv(cfgp, "org/lost", "physics")) == 0
+    assert "already deferred" in capsys.readouterr().out
+    assert sorted(p.name for p in (phy / "deferred").iterdir()) == listing_before
+    db = HarvesterStateDB(str(db_path))
+    try:
+        assert db.get_deferred_source("org/lost", "physics") == entry
+        assert db.conn.execute(
+            "SELECT count(*) FROM deferred_sources WHERE dataset_id='org/lost'"
+        ).fetchone()[0] == 1
+    finally:
+        db.close()
+
+
+def test_plan_dataset_view_strip_is_read_only_and_strip_reuses_it(tmp_path):
+    """HARDEN-2 criterion 1 plumbing: _plan_dataset_view_strip produces
+    the counts, shas, removed segments AND the survivor bytes WITHOUT
+    writing a single byte (no rewrite, no .tmp); _strip_dataset_view_rows
+    (the retirement lever's core) reuses the planner and writes exactly
+    the planned survivors — the audited byte behaviour is unchanged."""
+    root = tmp_path / "phys"
+    root.mkdir()
+    k1 = _line_bytes(_record("org/keep", "shaK", "k1"))
+    g1 = _line_bytes(_record("org/defer", "shaR", "d1"), "\r\n")
+    g2 = _line_bytes(_record("org/defer", "shaOLD", "d2"), "")  # unterminated tail
+    train = root / "train.jsonl"
+    train.write_bytes(k1 + g1 + k1 + g2)
+
+    removed, shas, segments, survivors = gh._plan_dataset_view_strip(train, "org/defer")
+    assert (removed, shas) == (2, ["shaR", "shaOLD"])
+    assert segments == [(2, g1), (4, g2)]
+    assert survivors == k1 + k1  # the exact bytes the rewrite would write
+    # READ-ONLY: the file is byte-identical and no .tmp sibling appeared
+    assert train.read_bytes() == k1 + g1 + k1 + g2
+    assert not list(root.glob("*.tmp"))
+
+    # the strip wrapper writes exactly the planned survivors
+    out = gh._strip_dataset_view_rows(train, "org/defer")
+    assert out == (2, ["shaR", "shaOLD"], segments)
+    assert train.read_bytes() == survivors
+
+    # nothing to remove / missing file: (0, [], [], None) WITHOUT a rewrite
+    before = train.read_bytes()
+    assert gh._plan_dataset_view_strip(train, "org/absent") == (0, [], [], None)
+    assert train.read_bytes() == before
+    assert gh._plan_dataset_view_strip(root / "nope.jsonl", "org/defer") == (0, [], [], None)
+    assert gh._strip_dataset_view_rows(root / "nope.jsonl", "org/defer") == (0, [], [])
+
+
+def test_defer_crash_b_state_known_recovers_from_orphan(tmp_path, capsys, monkeypatch):
+    """Recovery precedence: with a STATE ROW present and the views
+    already stripped (crash B), the re-run must recover the ledger from
+    the orphan provenance — the original counts, revision and UTC stand
+    — instead of inventing a misleading 0/0 zero-row event."""
+    out_root = tmp_path / "out-crash-known"
+    db_path = tmp_path / "state-crash-known.db"
+    cfgp = _yaml(tmp_path, "crashknown", out_root, db_path, ["physics"])
+    cat_dir = out_root / "physics"
+    cat_dir.mkdir(parents=True)
+    db = HarvesterStateDB(str(db_path))
+    db.record_result("org/known", "physics", "downloads", "shaG", "2026-01-01", "HARVESTED")
+    db.close()
+    rows = b"".join(_line_bytes(_record("org/known", "shaG", f"n{i}")) for i in (1, 2))
+    (cat_dir / "train.jsonl").write_bytes(rows)
+    (cat_dir / "eval.jsonl").write_bytes(b"")
+
+    real_set = gh.HarvesterStateDB.set_deferred_source
+
+    def boom_ledger(self, *a, **k):
+        raise RuntimeError("simulated crash at the deferred_sources write")
+
+    monkeypatch.setattr(gh.HarvesterStateDB, "set_deferred_source", boom_ledger)
+    try:
+        with pytest.raises(RuntimeError, match="simulated crash"):
+            gh.run(_defer_argv(cfgp, "org/known", "physics"))
+    finally:
+        monkeypatch.setattr(gh.HarvesterStateDB, "set_deferred_source", real_set)
+    assert (cat_dir / "train.jsonl").read_bytes() == b""
+    db = HarvesterStateDB(str(db_path))
+    try:
+        assert db.get_deferred_source("org/known", "physics") is None
+    finally:
+        db.close()
+
+    capsys.readouterr()
+    assert gh.run(_defer_argv(cfgp, "org/known", "physics")) == 0
+    assert "RECOVERED DEFER org/known" in capsys.readouterr().out
+    db = HarvesterStateDB(str(db_path))
+    try:
+        entry = db.get_deferred_source("org/known", "physics")
     finally:
         db.close()
     assert entry is not None
+    # the ORIGINAL event's evidence — not a fabricated 0/0 row
     assert (entry["rows_deferred_train"], entry["rows_deferred_eval"]) == (2, 0)
-    assert entry["revision"] == "shaC"
+    assert entry["revision"] == "shaG"
+    assert entry["archive_bytes"] == len(rows)
+    assert Path(entry["archive_path"]).read_bytes() == rows
+    archives = sorted((cat_dir / "deferred").glob("*.jsonl"))
+    assert len(archives) == 1  # recovery required no second archive
+
+
+def test_defer_orphan_recovery_refuses_malformed_sidecar(tmp_path, capsys):
+    """HARDEN-2 recovery honesty: an orphan provenance whose evidence is
+    incomplete or malformed is REFUSED with a loud warning — no ledger
+    row is invented from defective evidence and the historic skip
+    stands; repairing the sidecar makes the same re-run recover."""
+    out_root = tmp_path / "out-malformed"
+    db_path = tmp_path / "state-malformed.db"
+    cfgp = _yaml(tmp_path, "malformed", out_root, db_path, ["physics"])
+    cat_dir = out_root / "physics"
+    deferred = cat_dir / "deferred"
+    deferred.mkdir(parents=True)
+    rows = _line_bytes(_record("org/broken", "shaB", "b1"))
+    archive = deferred / "org_broken__0000000000@shaB__20261205T000000000000Z.jsonl"
+    archive.write_bytes(rows)
+    broken = {
+        "schema": gh.DEFER_PROVENANCE_SCHEMA,
+        "dataset_id": "org/broken", "category": "physics",
+        "revision": "shaB", "rows_deferred_train": 1, "rows_deferred_eval": 0,
+        "archive_path": str(archive), "archive_sha256": "not-a-valid-sha",
+        "archive_bytes": len(rows), "duplicate_profile": None,
+        "deferred_by": BY, "note": NOTE,
+        "deferred_at": "2026-12-05T00:00:00+00:00", "status": "pending-verification",
+    }
+    sidecar = Path(str(archive) + ".provenance.json")
+    sidecar.write_text(json.dumps(broken), encoding="utf-8")
+    (cat_dir / "train.jsonl").write_bytes(b"")  # the strip already landed
+    (cat_dir / "eval.jsonl").write_bytes(b"")
+
+    assert gh.run(_defer_argv(cfgp, "org/broken", "physics")) == 0
+    out = capsys.readouterr().out
+    assert "malformed, incomplete, or their archive is gone" in out
+    assert "nothing to defer" in out  # the historic skip stands
+    db = HarvesterStateDB(str(db_path))
+    try:
+        assert db.get_deferred_source("org/broken", "physics") is None
+    finally:
+        db.close()
+
+    # repaired evidence recovers on the next re-run — still no new archive
+    broken["archive_sha256"] = gh._file_sha256(archive)
+    sidecar.write_text(json.dumps(broken), encoding="utf-8")
+    capsys.readouterr()
+    assert gh.run(_defer_argv(cfgp, "org/broken", "physics")) == 0
+    assert "RECOVERED DEFER org/broken" in capsys.readouterr().out
+    db = HarvesterStateDB(str(db_path))
+    try:
+        entry = db.get_deferred_source("org/broken", "physics")
+    finally:
+        db.close()
+    assert entry is not None and entry["archive_sha256"] == broken["archive_sha256"]
+    assert sorted((deferred).glob("*.jsonl")) == [archive]

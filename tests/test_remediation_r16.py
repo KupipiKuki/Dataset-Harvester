@@ -1079,8 +1079,12 @@ def test_harvester_version_bumped():
     deferred_sources ledger, schema v10). live13 = HARDEN-1 (exclusion-
     ledger durability at the _compact_category materialization boundary:
     retired/deferred (dataset, category) staging records are filtered
-    before dedup/split/presence/view writes; no schema change)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live13"
+    before dedup/split/presence/view writes; no schema change). live14 =
+    HARDEN-2 (archive-first --defer-source write order: read-only strip
+    planning, archive + provenance durable BEFORE any view rewrite, the
+    deferred_sources row last, and orphan-provenance ledger recovery
+    after a strip-before-ledger crash; no schema change)."""
+    assert gh.HARVESTER_VERSION == "0.9.0-live14"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():

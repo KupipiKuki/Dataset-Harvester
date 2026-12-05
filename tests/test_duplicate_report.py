@@ -182,7 +182,7 @@ def test_cli_writes_report_and_exits_zero(dup_tree, capsys):
     report = _report(out_root)
     assert report["mode"] == "duplicate-report"
     assert report["threshold"] == 0.9  # the documented default
-    assert report["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live13"
+    assert report["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live14"
     out = capsys.readouterr().out
     assert "Duplicate audit:" in out  # the one-line summary
     # Atomic writer discipline: no sibling .tmp survives the write.

@@ -853,10 +853,18 @@ SCHEMA_VERSION = 10
 # writes — a future harvest/revise pass can no longer re-materialize an
 # excluded row; scope is (dataset, category), the ledgers are read-only
 # to compaction, no schema change).
+# HARDEN-2 -> "0.9.0-live14" (archive-first deferral ordering + crash
+# recovery: _run_defer_source PLANS the view strips read-only
+# (_plan_dataset_view_strip), writes the archive blob + provenance
+# sidecar BEFORE rewriting the views, records the deferred_sources ledger
+# row last, and a re-run rebuilds a missing ledger row from the orphan
+# provenance after a strip-before-ledger crash — the deferral event can
+# no longer be lost by a crash in the old views-first window; no schema
+# change).
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live13"
+HARVESTER_VERSION = "0.9.0-live14"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -8353,25 +8361,28 @@ def _run_decide_split_role(
 # ---------------------------------------------------------------------------
 
 
-def _strip_dataset_view_rows(
+def _plan_dataset_view_strip(
     path: Path, dataset_id: str
-) -> Tuple[int, List[str], List[Tuple[int, bytes]]]:
+) -> Tuple[int, List[str], List[Tuple[int, bytes]], Optional[bytes]]:
     """
-    DEFER-UNVERIFIED-1 shared core of the audited SRC-RETIRE-1 view
-    filter (see that block above — the read model, the match rule and the
-    atomic rewrite are unchanged, so _retire_strip_view_rows keeps its
-    exact byte-for-byte behaviour): splits the file into (content,
-    terminator) segments, removes every line whose JSON object's
-    str(source_dataset) equals dataset_id, atomically rewrites the file
-    with every surviving segment verbatim, and returns
-    (rows_removed, sha fields of the removed rows in file order,
+    HARDEN-2 READ-ONLY planner behind the shared view filter: performs
+    every byte of _strip_dataset_view_rows' work EXCEPT the write — it
+    splits the file into (content, terminator) segments and removes every
+    line whose JSON object's str(source_dataset) equals dataset_id, and
+    returns (rows_removed, sha fields of the removed rows in file order,
     removed (1-based line number, raw segment bytes) pairs in file
-    order). The extra third element is what lets the deferral lever
-    archive the removed lines as raw bytes. Missing file or nothing to
-    remove -> (0, [], []) WITHOUT a rewrite.
+    order, survivor bytes) where the survivor bytes are the exact
+    concatenation of every surviving segment (content AND its own
+    terminator, byte-for-byte verbatim) that _strip_dataset_view_rows
+    would write. The deferral lever plans with THIS, derives its archive
+    blob and provenance line map from the SAME plan, and only then
+    rewrites the views — so the preserved evidence is durable before a
+    single view byte changes. Missing file or nothing to remove ->
+    (0, [], [], None) — the None survivors are the "no rewrite warranted"
+    signal; a rewrite of a no-match file never happens.
     """
     if not path.exists():
-        return 0, [], []
+        return 0, [], [], None
     data = path.read_bytes()
     # Split into (content, terminator) segments — the exact inverse of
     # the writer's line model, terminators attached, so a rewrite can
@@ -8417,15 +8428,35 @@ def _strip_dataset_view_rows(
         else:
             kept.append(content + term)
     if not removed:
+        return 0, [], [], None
+    survivors = b"".join(kept)
+    return removed, shas, removed_segments, survivors
+
+
+def _strip_dataset_view_rows(
+    path: Path, dataset_id: str
+) -> Tuple[int, List[str], List[Tuple[int, bytes]]]:
+    """
+    DEFER-UNVERIFIED-1 shared core of the audited SRC-RETIRE-1 view
+    filter (see that block above — the read model, the match rule and the
+    atomic rewrite are unchanged, so _retire_strip_view_rows keeps its
+    exact byte-for-byte behaviour): HARDEN-2 splits this into the
+    read-only _plan_dataset_view_strip plus the identical atomic write —
+    plan the survivor bytes, then atomically rewrite the file with every
+    surviving segment verbatim via _atomic_write_blob (the same sibling
+    .tmp + flush + fsync + os.replace discipline, zero translation, the
+    same bytes), returning (rows_removed, sha fields of the removed rows
+    in file order, removed (1-based line number, raw segment bytes)
+    pairs in file order). The extra third element is what lets the
+    deferral lever archive the removed lines as raw bytes. Missing file
+    or nothing to remove -> (0, [], []) WITHOUT a rewrite.
+    """
+    removed, shas, removed_segments, survivors = _plan_dataset_view_strip(
+        path, dataset_id
+    )
+    if survivors is None:
         return 0, [], []
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as fh:  # binary on purpose: zero translation
-        for segment in kept:
-            fh.write(segment)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    _atomic_write_blob(path, survivors)
     return removed, shas, removed_segments
 
 
@@ -8550,8 +8581,13 @@ def _run_retire_source(
 #   stays byte-for-byte verbatim including its own terminator; a file
 #   with nothing to remove is NOT rewritten; a fully-deferred view is
 #   emptied, NEVER deleted (an empty readable view is valid to the
-#   gate). _run_retire_source keeps its own (count, shas) projection of
-#   the same core, so the retirement behaviour is unchanged.
+#   gate). HARDEN-2 splits that core into the read-only planner
+#   _plan_dataset_view_strip (removed rows + raw segments + survivor
+#   bytes, zero writes) and the identical atomic write; _run_defer_source
+#   consumes the PLANNER (archive and provenance derive from the same
+#   plan that produces the survivor bytes), while _run_retire_source
+#   keeps the strip-and-write helper with its own (count, shas)
+#   projection, so the retirement behaviour is unchanged.
 #
 #   ARCHIVE. <output_dir>/<category>/deferred/<slug>@<sha>__<stamp>.jsonl
 #   — the injective _staging_stem slug (no raw '/', '..' or separators;
@@ -8586,22 +8622,39 @@ def _run_retire_source(
 #   still writes a NEW archive and UPSERTS the row; the prior archive
 #   file stays on disk.
 #
-#   CRASH WINDOW (iteration-2 correction — the true write order). The
-#   steps run in THIS order: _strip_dataset_view_rows atomically rewrites
-#   train.jsonl/eval.jsonl FIRST, and only afterwards are the archive
-#   blob, the provenance sidecar and the deferred_sources ledger row
-#   written (atomic per file, not transactional across files). A crash
-#   inside that window therefore leaves the rows OUT of the views with
-#   NO archive and NO ledger row, and — for a dataset with no state row,
-#   which is every real deferral target — a re-defer then silently
-#   no-ops ("nothing to defer", rc 0, no ledger row): the deferral event
-#   is LOST unless the operator re-materializes the rows into the views
-#   from the PRESERVED STAGING FILES (which the lever never touches) and
-#   defers again. Reordering the writes archive-first — so the worst
-#   window becomes a benign orphan-archive case — is a future hardening
-#   option, deliberately NOT taken in this iteration; tests
+#   CRASH WINDOW (HARDEN-2 — archive-first ordering + recovery). The
+#   steps run in THIS order: (1) each view is PLANNED read-only via
+#   _plan_dataset_view_strip (survivors + removed raw segments + shas,
+#   zero writes); (2) the archive blob and the provenance sidecar are
+#   written FIRST — both derived from that same plan — so the preserved
+#   evidence is durable before a single view byte changes; (3) the views
+#   are atomically rewritten with the planned survivor bytes (a view the
+#   dataset never matched is not rewritten); (4) the deferred_sources
+#   ledger row lands LAST. A crash in window A (after archive/provenance,
+#   before or during the view rewrite) leaves the rows still IN the views
+#   with the archive already preserved and no ledger row: RE-RUNNING the
+#   lever completes the strip and records the event. A duplicate archive
+#   for the same rows is ACCEPTABLE and additive — both copies stand as
+#   preserved evidence, no row is lost, and the ledger points at the
+#   COMPLETING event's archive. A crash in window B (after the view
+#   rewrite, before the ledger) leaves orphan provenance: archive +
+#   sidecar on disk, no rows in the views, no ledger row. Re-running
+#   detects exactly that shape — no planned rows, no ledger entry, a
+#   matching well-formed sidecar under <category>/deferred/ — and
+#   RE-RECORDS the ledger FROM the provenance (same archive path/sha/
+#   bytes/counts/revision/identity/note/UTC/status, nothing invented,
+#   no second archive required), so the event completes without
+#   operator action. Recovery is idempotent and scoped to (dataset,
+#   category); a malformed orphan is refused with a loud warning
+#   instead of being completed from defective evidence. Bounded
+#   residual: a window-B crash DURING a re-defer (the prior event's
+#   ledger row still stands) keeps every row preserved in the new
+#   archive + sidecar on disk, but the re-run's idempotent no-op leaves
+#   the ledger pointing at the prior event — refreshing it needs the
+#   operator (manual restore + re-defer, or a direct ledger upsert from
+#   the sidecar). tests
 #   test_defer_crash_window_write_order_and_staging_recovery pins the
-#   shipped order and proves the staging-recovery path end to end.
+#   order and drives both crash windows end to end.
 #
 #   DUPLICATE REPORT (input). --duplicate-report PATH beside --defer-
 #   source reads an EXISTING DUP-CHECK-1 report, validates schema/mode
@@ -8712,6 +8765,97 @@ def _load_defer_duplicate_profile(path: Path, dataset_id: str) -> Dict[str, Any]
     return block
 
 
+def _recover_defer_ledger_from_orphan(
+    state_db: HarvesterStateDB, deferred_dir: Path, dataset_id: str, category: str
+) -> Optional[Dict[str, Any]]:
+    """
+    HARDEN-2 crash-window-B recovery (see the CRASH WINDOW paragraph
+    above). A deferral that died AFTER the view rewrite and BEFORE the
+    deferred_sources row leaves orphan provenance: the archive + sidecar
+    stand on disk, the views hold no rows, the ledger holds no row. The
+    caller has already established the no-rows/no-ledger half from its
+    read-only plan; this scans <category>/deferred/ for sidecars that
+    match (dataset_id, category) AND whose archive file still exists
+    AND whose evidence fields are complete and well-formed (schema,
+    non-blank revision/identity/note/UTC/status, non-negative integer
+    counts and bytes, 64-hex sha) — re-recording the ledger FROM the
+    newest such provenance (deferred_at, then filename, for
+    determinism): every value comes verbatim from the sidecar, nothing
+    is invented, and no new archive is written. Returns the provenance
+    dict on success, None when there is nothing to recover (no
+    candidates). A sidecar that matches the scope but is malformed is
+    SKIPPED with a loud warning — a deferral is never "completed" from
+    defective evidence. Idempotent: after a successful recovery the
+    ledger row stands, so a repeat call lands on the normal no-op path.
+    """
+    if not deferred_dir.is_dir():
+        return None
+    candidates: List[Tuple[str, str, Dict[str, Any]]] = []
+    rejected = 0
+    for sidecar in sorted(deferred_dir.glob("*.jsonl.provenance.json")):
+        try:
+            prov = json.loads(sidecar.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            rejected += 1
+            continue
+        if (
+            not isinstance(prov, dict)
+            or prov.get("schema") != DEFER_PROVENANCE_SCHEMA
+            or prov.get("dataset_id") != dataset_id
+            or prov.get("category") != category
+        ):
+            continue  # not this deferral's scope
+        archive_path = prov.get("archive_path")
+        blob = (
+            Path(archive_path)
+            if isinstance(archive_path, str) and archive_path.strip()
+            else None
+        )
+        if blob is None or not blob.exists():
+            rejected += 1  # scoped orphan whose preserved evidence is gone
+            continue
+        dup = prov.get("duplicate_profile")
+        well_formed = all(
+            isinstance(prov.get(key), str) and str(prov.get(key)).strip()
+            for key in ("revision", "deferred_by", "note", "deferred_at", "status")
+        ) and bool(re.fullmatch(r"[0-9a-f]{64}", str(prov.get("archive_sha256") or ""))) and all(
+            isinstance(prov.get(key), int)
+            and not isinstance(prov.get(key), bool)
+            and prov.get(key) >= 0
+            for key in ("rows_deferred_train", "rows_deferred_eval", "archive_bytes")
+        ) and (dup is None or isinstance(dup, dict))
+        if not well_formed:
+            rejected += 1
+            continue
+        candidates.append((str(prov["deferred_at"]), sidecar.name, prov))
+    if rejected:
+        LOG.warning(
+            f"DEFER {dataset_id} [{category}]: {rejected} orphan provenance sidecar(s)"
+            " under the deferred/ directory are malformed, incomplete, or their archive"
+            " is gone — NOT recording a ledger row from defective evidence (re-materialize"
+            " the rows and re-defer, or repair the sidecar by hand)."
+        )
+    if not candidates:
+        return None
+    prov = max(candidates, key=lambda c: (c[0], c[1]))[2]
+    state_db.set_deferred_source(
+        dataset_id,
+        category,
+        str(prov["revision"]),
+        prov["rows_deferred_train"],
+        prov["rows_deferred_eval"],
+        str(prov["archive_path"]),
+        str(prov["archive_sha256"]),
+        prov["archive_bytes"],
+        prov.get("duplicate_profile"),
+        str(prov["deferred_by"]),
+        str(prov["note"]),
+        str(prov["deferred_at"]),
+        str(prov["status"]),
+    )
+    return prov
+
+
 def _run_defer_source(
     args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
 ) -> int:
@@ -8753,11 +8897,18 @@ def _run_defer_source(
         recorded = 0
         for cat in target_cats:
             cat_dir = out_root / cat
-            train_removed, train_shas, train_segments = _strip_dataset_view_rows(
-                cat_dir / "train.jsonl", ds_id
+            # HARDEN-2 step 1 — PLAN read-only. The survivor bytes, the
+            # removed raw segments and the shas all come from this one
+            # plan, so the archive/provenance evidence and the eventual
+            # rewrite describe the identical state. No view byte has
+            # changed yet.
+            train_path = cat_dir / "train.jsonl"
+            eval_path = cat_dir / "eval.jsonl"
+            train_removed, train_shas, train_segments, train_survivors = (
+                _plan_dataset_view_strip(train_path, ds_id)
             )
-            eval_removed, eval_shas, eval_segments = _strip_dataset_view_rows(
-                cat_dir / "eval.jsonl", ds_id
+            eval_removed, eval_shas, eval_segments, eval_survivors = (
+                _plan_dataset_view_strip(eval_path, ds_id)
             )
             removed = train_removed + eval_removed
             existing = state_db.get_deferred_source(ds_id, cat)
@@ -8773,11 +8924,43 @@ def _run_defer_source(
                 )
                 continue
             state_row = state_db.dataset_row(ds_id, cat)
-            if removed == 0 and existing is None and state_row is None:
-                # The dataset contributes nothing to this category and the
-                # category knows it neither — recording a phantom archive
-                # would pollute the ledger; sweep-scope calls simply skip.
-                continue
+            if removed == 0 and existing is None:
+                # HARDEN-2 crash-window-B recovery: a prior run may have
+                # died between the view rewrite and the ledger row,
+                # leaving orphan provenance behind. If a well-formed
+                # sidecar for exactly this (dataset, category) stands
+                # with its archive, re-record the ledger FROM it — the
+                # event completes with no new archive and nothing
+                # invented. Only when there is no such orphan does the
+                # historic skip/zero-row logic below apply.
+                recovered = _recover_defer_ledger_from_orphan(
+                    state_db, cat_dir / _DEFER_DIR_NAME, ds_id, cat
+                )
+                if recovered is not None:
+                    moved_rows = (
+                        recovered["rows_deferred_train"]
+                        + recovered["rows_deferred_eval"]
+                    )
+                    LOG.info(
+                        f"RECOVERED DEFER {ds_id} [{cat}]: a crashed run had"
+                        f" already stripped {moved_rows} row(s) from the views"
+                        " before the ledger row landed — deferred_sources"
+                        " re-recorded from the orphan provenance"
+                        f" ({Path(str(recovered['archive_path'])).name},"
+                        f" {recovered['deferred_at']}, by"
+                        f" {recovered['deferred_by']}); no new archive, views"
+                        " untouched, every value taken from the sidecar."
+                    )
+                    recorded += 1
+                    total_deferred += moved_rows
+                    continue
+                if state_row is None:
+                    # The dataset contributes nothing to this category and the
+                    # category knows it neither — recording a phantom archive
+                    # would pollute the ledger; sweep-scope calls simply skip.
+                    continue
+                # else: state-known but viewless — the zero-row event path
+                # below stands (no orphan was found to recover).
             row_shas = train_shas + eval_shas
             if state_row is not None:
                 sha_key = _dataset_sha_key(state_row.get("sha"))
@@ -8794,6 +8977,12 @@ def _run_defer_source(
                 revision_evidence = "none"
             deferred_at = datetime.now(timezone.utc).isoformat()
             deferred_dir = cat_dir / _DEFER_DIR_NAME
+            # HARDEN-2 step 2 — archive blob + provenance sidecar are
+            # written BEFORE any view rewrite (steps 3/4 below): the
+            # preserved evidence lands first, so window A is a benign
+            # duplicate-archive case and window B is recoverable from
+            # the sidecar. The blob and the line map are exactly the
+            # planned removed segments from step 1.
             archive_path = _defer_archive_path(deferred_dir, ds_id, sha_key)
             archive_blob = b"".join(
                 segment for _line, segment in (list(train_segments) + list(eval_segments))
@@ -8861,6 +9050,19 @@ def _run_defer_source(
             _atomic_write_json(
                 Path(str(archive_path) + ".provenance.json"), provenance
             )
+            # HARDEN-2 step 3 — the preserved evidence (archive blob +
+            # provenance sidecar) is DURABLE now; only then rewrite the
+            # views atomically with the planned survivor bytes. A None
+            # survivor set means the plan removed nothing from that
+            # file: it is NOT rewritten (same discipline as the strip
+            # helper). A crash between this rewrite and the ledger row
+            # below is window B — the re-run recovers from the orphan
+            # provenance above.
+            if train_survivors is not None:
+                _atomic_write_blob(train_path, train_survivors)
+            if eval_survivors is not None:
+                _atomic_write_blob(eval_path, eval_survivors)
+            # HARDEN-2 step 4 — the ledger row LAST.
             state_db.set_deferred_source(
                 ds_id,
                 cat,
