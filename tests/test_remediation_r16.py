@@ -1076,8 +1076,11 @@ def test_harvester_version_bumped():
     isolation, composite cache fingerprint). live10 = SRC-RETIRE-1 (the
     --retire-source exclusion lever + retired_sources ledger). live12 =
     DEFER-UNVERIFIED-1 (the --defer-source recoverable deferral lever +
-    deferred_sources ledger, schema v10)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live12"
+    deferred_sources ledger, schema v10). live13 = HARDEN-1 (exclusion-
+    ledger durability at the _compact_category materialization boundary:
+    retired/deferred (dataset, category) staging records are filtered
+    before dedup/split/presence/view writes; no schema change)."""
+    assert gh.HARVESTER_VERSION == "0.9.0-live13"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():

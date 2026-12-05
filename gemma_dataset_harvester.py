@@ -845,10 +845,18 @@ SCHEMA_VERSION = 10
 # provenance sidecar, a pending-verification deferred_sources ledger row
 # (schema v10) and a report section carry the evidence; the export gate
 # logic itself is unchanged).
+# HARDEN-1 -> "0.9.0-live13" (exclusion-ledger durability at the
+# materialization boundary: _compact_category now loads the
+# retired_sources + deferred_sources (dataset, category) sets ONCE per
+# compaction and drops those staging records BEFORE content dedup,
+# canonical split ownership, presence-row building and the atomic view
+# writes — a future harvest/revise pass can no longer re-materialize an
+# excluded row; scope is (dataset, category), the ledgers are read-only
+# to compaction, no schema change).
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live12"
+HARVESTER_VERSION = "0.9.0-live13"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -1759,12 +1767,12 @@ class HarvesterStateDB:
         not at COMMIT (the set_license_decision idiom). `sha` is the
         revision CURRENT at retirement (staging sha-key form) — evidence,
         not scope: the lever strips the dataset's rows at every revision.
-        Upsert on (dataset_id, category): a re-retirement that actually
-        removes rows (e.g. after a later harvest re-materialized them)
-        re-records the fresh counts/revision/timestamp; the lever's
-        idempotent no-op path never calls this at all (see
-        _run_retire_source), so a recorded event's evidence survives a
-        repeat invocation byte-for-byte.
+        Upsert on (dataset_id, category): a re-retirement that removes
+        rows again (a crash-window/manual restore is the only way rows
+        return — compaction filters ledgered rows at :4042-4043)
+        re-records the fresh counts/revision/timestamp; the idempotent
+        no-op path never calls this at all (see _run_retire_source), so
+        a recorded event's evidence survives a repeat invocation byte-for-byte.
         """
         if not str(dataset_id).strip() or not str(category).strip():
             raise ValueError("retirement requires a non-blank dataset_id and category")
@@ -1890,14 +1898,14 @@ class HarvesterStateDB:
         at every revision. `duplicate_profile` is the DUP-CHECK-1 sources
         block (stored as JSON; None = no report was supplied, NULL in the
         column — never invented counts). Upsert on (dataset_id, category):
-        a re-deferral that actually moves rows (e.g. after a later
-        compaction re-materialized them) re-records the fresh event with
-        its NEW archive reference; the superseded archive file stays on
-        disk and the new provenance sidecar chains it in
-        deferral_history. The idempotent no-op path never calls this at
-        all, so a recorded event's evidence survives a repeat invocation
-        byte-for-byte. deferred_at is caller-supplied (UTC ISO) so the
-        ledger row and the provenance sidecar stamp ONE instant.
+        a re-deferral that actually moves rows again (a crash-window/
+        manual restore is the only re-appearance path — compaction
+        filters ledgered rows at :4042-4043) re-records the fresh
+        event with a NEW archive reference; the superseded archive
+        file stays on disk and the provenance sidecar chains it in
+        deferral_history. The idempotent no-op path never calls this,
+        so evidence survives a repeat invocation byte-for-byte; the
+        deferred_at (UTC ISO) is caller-supplied: row+sidecar share it.
         """
         if not str(dataset_id).strip() or not str(category).strip():
             raise ValueError("deferral requires a non-blank dataset_id and category")
@@ -3998,12 +4006,41 @@ def _compact_category(out_dir: Path, category: str, state_db: HarvesterStateDB, 
     - The content_category presence ledger is rebuilt from this category's
       materialized corpus — a derived cache — which structurally repairs
       phantom presence rows (claims with no physical backing).
+    - HARDEN-1: the exclusion ledgers are DURABLE here. The retired and
+      deferred (dataset, category) rows for THIS category are read once
+      per compaction (two list queries, never per record) and staging
+      records whose source_dataset is excluded are dropped BEFORE the
+      content-dedup slot is consumed — so an excluded row can neither
+      materialize into train/eval/revised, nor claim a dedup slot or a
+      canonical/split claim that a surviving record would then follow,
+      nor enter the presence rebuild. Scope is exactly (dataset,
+      category): retirement/deferral in another category never filters
+      here. The ledgers are READ-ONLY to compaction (never mutated);
+      staging, sidecars and the quarantine work queue stay untouched —
+      the ruling stands even though the bytes remain, and the --revise
+      reintegration path (which ends in this compaction) is covered by
+      the same choke point. Non-excluded behavior (exact dedup, NEAR-2
+      canonical ownership, split assignment, revised view) is
+      unchanged: with both ledgers empty this is the previous loop.
     - Called at category start (reconcile a crashed prior run) and at
       category end (files are current when harvest_category returns).
     """
+    # HARDEN-1: exclusion sets for THIS category, read once per
+    # compaction (no per-row DB query). The dataset identity is compared
+    # in exactly the presence-row projection form (source_dataset or
+    # "unknown"), so a record is dropped iff its (dataset, category)
+    # stands in either ledger.
+    excluded_sources = {
+        row["dataset_id"] for row in state_db.list_retired_sources([category])
+    } | {
+        row["dataset_id"] for row in state_db.list_deferred_sources([category])
+    }
+
     corpus: Dict[str, Dict[str, Any]] = {}
     for path in _corpus_staging_files(out_dir):
         for rec in _read_jsonl(path):
+            if str(rec.get("source_dataset") or "unknown") in excluded_sources:
+                continue
             content_sha = _record_content_sha(rec)
             if content_sha is None or content_sha in corpus:
                 continue
@@ -8298,14 +8335,14 @@ def _run_decide_split_role(
 #   sidecars, the quarantine view (quarantine.jsonl / staging/
 #   quarantine), revised.jsonl and the state rows — retirement is an
 #   EXPORT-EXCLUSION, not a deletion of acquired content. Documented
-#   boundary (RISK, stated honestly): a LATER harvest's compaction
-#   rebuilds the views from staging and would re-materialize the retired
-#   dataset's rows; the lever is therefore executed AFTER the final
-#   harvest of the release line (the ruling's order: retire -> check ->
-#   promote), and the gate report's retired_sources section is where an
-#   operator cross-checks that the exclusion still holds before
-#   promotion. Hardening compaction against the ledger is deliberately
-#   NOT part of this task's scope.
+#   boundary (post-HARDEN-1/live13): compaction is now LEDGER-AWARE —
+#   it filters ledgered (dataset, category) rows out of staging at
+#   :4042-4043, so a later harvest/revise compaction can no longer
+#   re-materialize a retired dataset's rows; the retire -> check ->
+#   promote ordering is therefore no longer required for durability
+#   (the gate report's retired_sources section remains the operator
+#   cross-check before promotion). The only re-appearance paths are a
+#   crash-window/manual restore, or removing the ledger row.
 #
 #   EXECUTION. Offline (no Hub, no LLM), under the run lockfile with its
 #   own mode name ("retire-source" — a held harvest lock refuses with
@@ -8543,9 +8580,11 @@ def _run_retire_source(
 #   LEDGER. One deferred_sources row per (dataset, category) — the
 #   CURRENT archive after the latest deferral event (schema v10, PK
 #   (dataset_id, category)). A 0-row re-deferral with a live entry is a
-#   pure no-op: no rewrite, no archive, no ledger touch. When rows come
-#   back (a future compaction) the re-deferral writes a NEW archive and
-#   UPSERTS the row; the superseded archive file stays on disk.
+#   pure no-op: no rewrite, no archive, no ledger touch. Only a
+#   crash-window/manual restore brings ledgered rows back again (since
+#   HARDEN-1 compaction filters them at :4042-4043); such a re-deferral
+#   still writes a NEW archive and UPSERTS the row; the prior archive
+#   file stays on disk.
 #
 #   CRASH WINDOW (iteration-2 correction — the true write order). The
 #   steps run in THIS order: _strip_dataset_view_rows atomically rewrites

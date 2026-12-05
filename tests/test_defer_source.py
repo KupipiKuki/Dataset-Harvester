@@ -27,8 +27,8 @@ Acceptance coverage (handoff §2):
    bare-flag audit still works (nargs regression guard).
 8. ``--help`` documents the four flags (pre-fix regression proof: this
    whole file fails against 941b520, where --defer-source does not exist).
-9. SCHEMA_VERSION 10 / HARVESTER_VERSION live12 pins here (the five
-   frozen files' pins are updated in the same change).
+9. SCHEMA_VERSION 10 / HARVESTER_VERSION live13 pins here (the version
+   literal moves with every bump; schema stays 10 through HARDEN-1).
 
 Every lever case runs through the CLI boundary (``gh.run([...])``). No
 network access; no writes outside tmp_path.
@@ -312,7 +312,7 @@ def test_defer_archive_integrity_matches_ledger_and_sidecar(tmp_path):
     assert sidecar["status"] == "pending-verification"
     assert sidecar["verification_attempts"] == []
     assert sidecar["schema"] == gh.DEFER_PROVENANCE_SCHEMA == "deferred-source.v1"
-    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live12"
+    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live13"
 
 
 def test_defer_provenance_line_map_points_at_the_original_lines(tmp_path):
@@ -719,11 +719,12 @@ def test_defer_is_idempotent_no_archive_or_ledger_churn(tmp_path, capsys):
 
 
 def test_rematerialization_new_archive_ledger_update_history_chain(tmp_path):
-    """Criterion 4: rows re-materialized by a later compaction -> a
-    RE-DEFER creates a NEW archive (distinct name), UPSERTS the ledger to
-    it, LEAVES the prior archive + sidecar on disk byte-identical, and
-    the new provenance chains the prior archive sha in
-    deferral_history. A third event chains both priors."""
+    """Criterion 4: rows re-materialized by a manual view write (a
+    crash-window/manual restore — post-HARDEN-1 compaction filters
+    ledgered rows) -> a RE-DEFER creates a NEW archive (distinct name),
+    UPSERTS the ledger to it, LEAVES the prior archive + sidecar on
+    disk byte-identical, and the new provenance chains the prior
+    archive sha in deferral_history. A third event chains both priors."""
     out_root = tmp_path / "out-re"
     db_path = tmp_path / "state-re.db"
     cfgp = _yaml(tmp_path, "remat", out_root, db_path, ["physics"])
@@ -740,7 +741,8 @@ def test_rematerialization_new_archive_ledger_update_history_chain(tmp_path):
     led1 = db.get_deferred_source("org/defer", "physics")
     db.close()
 
-    # a future compaction re-materializes rows (a new revision shows up)
+    # simulate a crash-window/manual re-materialization with a direct
+    # view write — compaction now filters ledgered rows (:4042-4043)
     d2 = _line_bytes(_record("org/defer", "shaR2", "d2"), "\r\n")
     (cat_dir / "train.jsonl").write_bytes(d1 + d2)
 

@@ -310,9 +310,11 @@ def test_retire_is_idempotent_no_ledger_churn(tmp_path, capsys):
 
 
 def test_ledger_re_records_after_a_re_materialization(tmp_path):
-    """The upsert edge: when rows reappear (e.g. a later compaction
-    re-materialized them) and a retirement removes >0 again, the ledger
-    row re-records the fresh event counts (one row, never a duplicate)."""
+    """The upsert edge: when rows reappear (a manual/crash-window
+    restore — HARDEN-1 compaction filters ledgered rows at
+    gemma_dataset_harvester.py:4042-4043) and a retirement removes >0
+    again, the ledger row re-records the fresh event counts (one row,
+    never a duplicate)."""
     out_root = tmp_path / "out-rerec"
     db_path = tmp_path / "state-rerec.db"
     cfgp = _yaml(tmp_path, "rerec", out_root, db_path, ["physics"])
