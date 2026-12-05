@@ -9,6 +9,7 @@
 | Artifact | `R-2026-12-05.zip` |
 | SHA-256 | `ddd286b74b2f4c926d053bead7bf1d5f0825c79aa7f1baebf4a492dff2b22b39` |
 | Private staging | `O:\Data\Programming\Github\DatasetHarvester_Ops\PRODUCTION_REQUALIFICATION_2026-12-03\release\private\R-2026-12-05\` |
+| Published internal store | `O:\Data\Programming\Github\DatasetHarvester_Ops\PRODUCTION_REQUALIFICATION_2026-12-03\R-2026-12-05\` (2026-12-05; zip hash re-verified identical) |
 | Package | `release\R-2026-12-05\` (31 files; `MANIFEST.json`, `SHA256SUMS`, `checksums.json`, corpus, sources, exclusions, evidence) |
 | Approval | Auditor re-review `APPROVE_PROMOTION`; promotion approval 2026-12-05 |
 | Corpus | 29,337 rows / 90 sources / 5 categories; gate exit 0; 0 blocked; 0 view failures |
@@ -37,10 +38,12 @@
 
 ## 4. Status
 
-**PUBLISHED — private/internal (staged).** The verified zip and its SHA are staged in the
-private folder above. The final copy to the designated internal store is an ops step; when
-the store/URL is recorded, append it to this record. The repo holds the code and release
-record, not the corpus.
+**PUBLISHED — private/internal (distributed to the internal store).** The verified zip and
+its SHA are staged in the private folder above and copied to the designated internal store
+at `O:\Data\Programming\Github\DatasetHarvester_Ops\PRODUCTION_REQUALIFICATION_2026-12-03\R-2026-12-05\`
+on 2026-12-05. The copy was re-hashed and matches the staged zip (`ddd286b7…`); the record
+copy at the store is byte-identical to this file. The repo holds the code and release record,
+not the corpus.
 
 ## 5. Post-publication
 
