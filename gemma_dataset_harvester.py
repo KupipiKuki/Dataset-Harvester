@@ -222,6 +222,28 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   lock-guarded (mode "retire-source"), idempotent (a re-retirement
   removes 0 rows and leaves its ledger row untouched); exits after the
   action, composable with nothing else.
+ - Deferral (DEFER-UNVERIFIED-1, operator ruling 2026-12-05, promotion
+  review): --defer-source DATASET --defer-note RATIONALE --deferred-by
+  IDENTITY [--category CAT] [--duplicate-report PATH] is the RECOVERABLE
+  counterpart of the retirement lever: instead of a permanent exclusion
+  it MOVES every (dataset, category) view row out of the release train
+  into a preserved archive at
+  <output_dir>/<category>/deferred/<slug>@<sha>__<stamp>.jsonl (train
+  then eval, file order, raw content+terminator bytes; every surviving
+  view line stays byte-for-byte verbatim, same filter as --retire-source)
+  and records a pending-verification entry in the deferred_sources ledger
+  (schema v10) plus an archive provenance sidecar (per-view counts, the
+  removed view/line map, archive sha256/bytes, the optional DUP-CHECK-1
+  duplicate profile, identity, note, UTC, status, an empty
+  verification_attempts list, deferral_history). Staging, sidecars,
+  quarantine, revised and the state rows are untouched; a fully-deferred
+  view is emptied, never deleted. The next --export-check no longer
+  counts the dataset (no view rows) and surfaces the deferral in a
+  top-level deferred_sources section. Offline, lock-guarded (mode
+  "defer-source"), idempotent (a re-deferral is a 0-row no-op; rows
+  later re-materialized produce a NEW archive, update the ledger and
+  keep the old one); exits after the action, composable with nothing
+  else except its own flags.
 """
 
 import argparse
@@ -749,7 +771,12 @@ _KNOWN_STATUS_CODES = frozenset(
 #     at the current version — safe either way. The bump (rather than
 #     holding the version) follows the v7/v8 precedent so a v9 schema is
 #     recognizable from PRAGMA user_version alone).
-SCHEMA_VERSION = 9
+# 10 = DEFER-UNVERIFIED-1 (operator ruling 2026-12-05, promotion review)
+#     deferral ledger (`deferred_sources` table; the same additive-table
+#     machinery carries the v9 -> v10 migration: CREATE TABLE IF NOT
+#     EXISTS in HarvesterStateDB.__init__, user_version bumps under the
+#     existing version gate — safe on existing and fresh databases).
+SCHEMA_VERSION = 10
 
 # R-9: coarse code-state marker for the run manifest. Bumped per
 # remediation task that changes observable behavior. R-16 -> "0.9.0-r16"
@@ -812,10 +839,16 @@ SCHEMA_VERSION = 9
 # header / near classes per category, per source and across categories,
 # written as a deterministic atomic duplicate_report.json; no state-DB
 # open, no network/LLM, no corpus writes).
+# DEFER-UNVERIFIED-1 -> "0.9.0-live12" (recoverable deferral lever:
+# --defer-source / --defer-note / --deferred-by / --duplicate-report PATH
+# — view rows move into a preserved per-category deferred/ archive with a
+# provenance sidecar, a pending-verification deferred_sources ledger row
+# (schema v10) and a report section carry the evidence; the export gate
+# logic itself is unchanged).
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live11"
+HARVESTER_VERSION = "0.9.0-live12"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -1190,6 +1223,47 @@ class HarvesterStateDB:
                 retired_by TEXT NOT NULL,
                 note TEXT NOT NULL,
                 retired_at TEXT NOT NULL,
+                PRIMARY KEY (dataset_id, category)
+            )
+            """
+        )
+        # DEFER-UNVERIFIED-1 (operator ruling 2026-12-05, promotion review):
+        # the DEFERRAL ledger — the RECOVERABLE sibling of retired_sources.
+        # One row per (dataset, category) whose view rows were MOVED into a
+        # preserved archive instead of deleted: the revision at deferral
+        # (`revision` holds the STAGING SHA-KEY, the _dataset_sha_key form,
+        # mirroring the retirement ledger — evidence, not scope: the lever
+        # strips the dataset's rows at EVERY revision), the rows deferred
+        # per view, the archive location + integrity (path, sha256, bytes),
+        # the DUP-CHECK-1 duplicate profile as JSON (NULL when no report
+        # was supplied — counts are never invented), the operator identity,
+        # the rationale, the UTC timestamp and the verification status
+        # ("pending-verification" at write; a later verification pass owns
+        # that field). PK (dataset_id, category): a re-deferral after a
+        # re-materialization UPSERTS the row (one live entry per scope) and
+        # the superseded archive stays on disk, referenced from the new
+        # provenance sidecar's deferral_history. CREATE TABLE IF NOT EXISTS
+        # doubles as the v9 -> v10 migration (the established additive-table
+        # pattern: an existing database gains the empty ledger on open, a
+        # fresh one is created with it). Rows are written ONLY by
+        # --defer-source (see _run_defer_source); the export gate reads the
+        # ledger and surfaces it, never mutates it.
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS deferred_sources (
+                dataset_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                revision TEXT NOT NULL,
+                rows_deferred_train INTEGER NOT NULL,
+                rows_deferred_eval INTEGER NOT NULL,
+                archive_path TEXT NOT NULL,
+                archive_sha256 TEXT NOT NULL,
+                archive_bytes INTEGER NOT NULL,
+                duplicate_profile TEXT,
+                deferred_by TEXT NOT NULL,
+                note TEXT NOT NULL,
+                deferred_at TEXT NOT NULL,
+                status TEXT NOT NULL,
                 PRIMARY KEY (dataset_id, category)
             )
             """
@@ -1789,6 +1863,173 @@ class HarvesterStateDB:
             }
             for row in rows
         ]
+
+    # --------------------------------------------- DEFER-UNVERIFIED-1 ledger
+
+    def set_deferred_source(
+        self,
+        dataset_id: str,
+        category: str,
+        revision: str,
+        rows_deferred_train: int,
+        rows_deferred_eval: int,
+        archive_path: str,
+        archive_sha256: str,
+        archive_bytes: int,
+        duplicate_profile: Optional[Dict[str, Any]],
+        deferred_by: str,
+        note: str,
+        deferred_at: str,
+        status: str,
+    ) -> None:
+        """
+        Record one --defer-source event (see _run_defer_source); the
+        set_retired_source idiom with the archive/evidence columns added.
+        `revision` is the sha-key CURRENT at deferral (staging sha-key
+        form) — evidence, not scope: the lever strips the dataset's rows
+        at every revision. `duplicate_profile` is the DUP-CHECK-1 sources
+        block (stored as JSON; None = no report was supplied, NULL in the
+        column — never invented counts). Upsert on (dataset_id, category):
+        a re-deferral that actually moves rows (e.g. after a later
+        compaction re-materialized them) re-records the fresh event with
+        its NEW archive reference; the superseded archive file stays on
+        disk and the new provenance sidecar chains it in
+        deferral_history. The idempotent no-op path never calls this at
+        all, so a recorded event's evidence survives a repeat invocation
+        byte-for-byte. deferred_at is caller-supplied (UTC ISO) so the
+        ledger row and the provenance sidecar stamp ONE instant.
+        """
+        if not str(dataset_id).strip() or not str(category).strip():
+            raise ValueError("deferral requires a non-blank dataset_id and category")
+        if not str(deferred_by).strip():
+            raise ValueError("deferral requires a non-blank deferred_by identity")
+        if not str(note).strip():
+            raise ValueError("deferral requires a non-blank rationale note")
+        if not str(revision).strip():
+            raise ValueError("deferral requires a non-blank revision sha-key")
+        if not str(archive_path).strip():
+            raise ValueError("deferral requires a non-blank archive_path")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(archive_sha256)):
+            raise ValueError(
+                f"deferral archive_sha256 must be 64 lowercase hex chars, got {archive_sha256!r}"
+            )
+        if not str(deferred_at).strip():
+            raise ValueError("deferral requires a non-blank deferred_at stamp")
+        if not str(status).strip():
+            raise ValueError("deferral requires a non-blank status")
+        if duplicate_profile is not None and not isinstance(duplicate_profile, dict):
+            raise ValueError(
+                f"deferral duplicate_profile must be a dict or None, got {type(duplicate_profile).__name__}"
+            )
+        for label, value in (
+            ("rows_deferred_train", rows_deferred_train),
+            ("rows_deferred_eval", rows_deferred_eval),
+            ("archive_bytes", archive_bytes),
+        ):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(
+                    f"deferral {label} must be a non-negative integer, got {value!r}"
+                )
+        self.conn.execute(
+            """
+            INSERT INTO deferred_sources
+                (dataset_id, category, revision, rows_deferred_train, rows_deferred_eval,
+                 archive_path, archive_sha256, archive_bytes, duplicate_profile,
+                 deferred_by, note, deferred_at, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dataset_id, category) DO UPDATE SET
+                revision=excluded.revision,
+                rows_deferred_train=excluded.rows_deferred_train,
+                rows_deferred_eval=excluded.rows_deferred_eval,
+                archive_path=excluded.archive_path,
+                archive_sha256=excluded.archive_sha256,
+                archive_bytes=excluded.archive_bytes,
+                duplicate_profile=excluded.duplicate_profile,
+                deferred_by=excluded.deferred_by,
+                note=excluded.note,
+                deferred_at=excluded.deferred_at,
+                status=excluded.status
+            """,
+            (
+                dataset_id,
+                category,
+                revision,
+                rows_deferred_train,
+                rows_deferred_eval,
+                archive_path,
+                archive_sha256,
+                archive_bytes,
+                None
+                if duplicate_profile is None
+                else json.dumps(duplicate_profile, sort_keys=True, ensure_ascii=False),
+                deferred_by,
+                note,
+                deferred_at,
+                status,
+            ),
+        )
+        self.conn.commit()
+
+    _DEFERRED_COLUMNS = (
+        "dataset_id, category, revision, rows_deferred_train, rows_deferred_eval,"
+        " archive_path, archive_sha256, archive_bytes, duplicate_profile,"
+        " deferred_by, note, deferred_at, status"
+    )
+
+    def get_deferred_source(self, dataset_id: str, category: str) -> Optional[Dict[str, Any]]:
+        """The live deferral entry for (dataset, category), or None. The
+        duplicate_profile column is returned PARSED (dict or None)."""
+        row = self.conn.execute(
+            f"SELECT {self._DEFERRED_COLUMNS} FROM deferred_sources"
+            " WHERE dataset_id=? AND category=?",
+            (dataset_id, category),
+        ).fetchone()
+        if row is None:
+            return None
+        return self._deferred_row_to_dict(tuple(row))
+
+    def list_deferred_sources(self, categories: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """
+        Every live deferral entry (optionally filtered to `categories`),
+        ordered (category, dataset_id) for a stable report section.
+        Read-only; the shape matches get_deferred_source.
+        """
+        if categories:
+            placeholders = ", ".join("?" for _ in categories)
+            rows = self.conn.execute(
+                f"SELECT {self._DEFERRED_COLUMNS} FROM deferred_sources"
+                f" WHERE category IN ({placeholders}) ORDER BY category, dataset_id",
+                tuple(categories),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                f"SELECT {self._DEFERRED_COLUMNS} FROM deferred_sources"
+                " ORDER BY category, dataset_id"
+            ).fetchall()
+        return [self._deferred_row_to_dict(row) for row in rows]
+
+    @staticmethod
+    def _deferred_row_to_dict(row: Tuple[Any, ...]) -> Dict[str, Any]:
+        profile_raw = row[8]
+        try:
+            profile = json.loads(profile_raw) if profile_raw is not None else None
+        except ValueError:
+            profile = None  # defensive: an unreadable blob surfaces as absent, never fake
+        return {
+            "dataset_id": row[0],
+            "category": row[1],
+            "revision": row[2],
+            "rows_deferred_train": row[3],
+            "rows_deferred_eval": row[4],
+            "archive_path": row[5],
+            "archive_sha256": row[6],
+            "archive_bytes": row[7],
+            "duplicate_profile": profile,
+            "deferred_by": row[9],
+            "note": row[10],
+            "deferred_at": row[11],
+            "status": row[12],
+        }
 
     # ------------------------------------------- R-13 (Opt-1) schema-map cache
 
@@ -7723,6 +7964,15 @@ def build_export_gate_report(
       its rationale visible to the promotion decision beside the
       verdicts. Read-only: the gate never mutates the ledger, and an
       empty ledger yields an empty section (the key is always present).
+    - DEFER-UNVERIFIED-1 (operator ruling 2026-12-05): the report carries
+      the same-shaped top-level `deferred_sources` section — every
+      `deferred_sources` ledger row whose category is in scope, archive
+      path + sha256 + bytes and the parsed duplicate profile included. A
+      deferral MOVES the view rows into that archive, so the dataset no
+      longer groups as a contributor and the gate can pass while the
+      verification stays pending; the section is READ-ONLY EVIDENCE (a
+      deferral is not a verdict and never gates), and the key is always
+      present (empty list when nothing is deferred).
     """
     report: Dict[str, Any] = {
         "schema": EXPORT_GATE_SCHEMA_VERSION,
@@ -7738,6 +7988,8 @@ def build_export_gate_report(
         "view_failures_total": 0,
         # SRC-RETIRE-1: filled after the category pass (see the docstring).
         "retired_sources": [],
+        # DEFER-UNVERIFIED-1: likewise filled after the category pass.
+        "deferred_sources": [],
     }
     all_resolved = True
     for cat in categories:
@@ -7878,6 +8130,10 @@ def build_export_gate_report(
     # view rows; the ledger section is where the promotion decision reads
     # the exclusion and its rationale).
     report["retired_sources"] = state_db.list_retired_sources(categories)
+    # DEFER-UNVERIFIED-1: the pending-verification deferrals for the scoped
+    # categories ride the same read-only shape (archive evidence, not a
+    # verdict — the gate logic above is untouched by them).
+    report["deferred_sources"] = state_db.list_deferred_sources(categories)
     return report, all_resolved
 
 
@@ -8060,21 +8316,25 @@ def _run_decide_split_role(
 # ---------------------------------------------------------------------------
 
 
-def _retire_strip_view_rows(path: Path, dataset_id: str) -> Tuple[int, List[str]]:
+def _strip_dataset_view_rows(
+    path: Path, dataset_id: str
+) -> Tuple[int, List[str], List[Tuple[int, bytes]]]:
     """
-    One view file's line-level retirement filter (see the SRC-RETIRE-1
-    block above): removes every line whose JSON object's
-    str(source_dataset) equals dataset_id (the export gate's own
-    contributor key), atomically rewrites the file with every surviving
-    segment byte-for-byte verbatim (content AND its own terminator —
-    the newline-exact \r\n / \r / \n model of the record readers), and
-    returns (rows_removed, sha fields of the removed rows in file order).
-    Missing file or nothing to remove -> (0, []) WITHOUT a rewrite.
-    Lines that do not decode/parse, or parse to a non-object, can never
-    be attributed to the dataset and are preserved verbatim.
+    DEFER-UNVERIFIED-1 shared core of the audited SRC-RETIRE-1 view
+    filter (see that block above — the read model, the match rule and the
+    atomic rewrite are unchanged, so _retire_strip_view_rows keeps its
+    exact byte-for-byte behaviour): splits the file into (content,
+    terminator) segments, removes every line whose JSON object's
+    str(source_dataset) equals dataset_id, atomically rewrites the file
+    with every surviving segment verbatim, and returns
+    (rows_removed, sha fields of the removed rows in file order,
+    removed (1-based line number, raw segment bytes) pairs in file
+    order). The extra third element is what lets the deferral lever
+    archive the removed lines as raw bytes. Missing file or nothing to
+    remove -> (0, [], []) WITHOUT a rewrite.
     """
     if not path.exists():
-        return 0, []
+        return 0, [], []
     data = path.read_bytes()
     # Split into (content, terminator) segments — the exact inverse of
     # the writer's line model, terminators attached, so a rewrite can
@@ -8098,7 +8358,8 @@ def _retire_strip_view_rows(path: Path, dataset_id: str) -> Tuple[int, List[str]
     kept: List[bytes] = []
     removed = 0
     shas: List[str] = []
-    for content, term in segments:
+    removed_segments: List[Tuple[int, bytes]] = []
+    for line_no, (content, term) in enumerate(segments, start=1):
         stripped = content.strip()
         matched = False
         sha_field: Optional[str] = None
@@ -8113,12 +8374,13 @@ def _retire_strip_view_rows(path: Path, dataset_id: str) -> Tuple[int, List[str]
                     sha_field = rec["sha"].strip()
         if matched:
             removed += 1
+            removed_segments.append((line_no, content + term))
             if sha_field is not None:
                 shas.append(sha_field)
         else:
             kept.append(content + term)
     if not removed:
-        return 0, []
+        return 0, [], []
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "wb") as fh:  # binary on purpose: zero translation
@@ -8127,6 +8389,27 @@ def _retire_strip_view_rows(path: Path, dataset_id: str) -> Tuple[int, List[str]
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, path)
+    return removed, shas, removed_segments
+
+
+def _retire_strip_view_rows(path: Path, dataset_id: str) -> Tuple[int, List[str]]:
+    """
+    One view file's line-level retirement filter (see the SRC-RETIRE-1
+    block above): removes every line whose JSON object's
+    str(source_dataset) equals dataset_id (the export gate's own
+    contributor key), atomically rewrites the file with every surviving
+    segment byte-for-byte verbatim (content AND its own terminator —
+    the newline-exact \r\n / \r / \n model of the record readers), and
+    returns (rows_removed, sha fields of the removed rows in file order).
+    Missing file or nothing to remove -> (0, []) WITHOUT a rewrite.
+    Lines that do not decode/parse, or parse to a non-object, can never
+    be attributed to the dataset and are preserved verbatim.
+    DEFER-UNVERIFIED-1: the implementation is the shared
+    _strip_dataset_view_rows core (same code, plus the removed-segment
+    list the archive needs); the retirement's observable behaviour is
+    unchanged.
+    """
+    removed, shas, _segments = _strip_dataset_view_rows(path, dataset_id)
     return removed, shas
 
 
@@ -8213,6 +8496,377 @@ def _run_retire_source(
     return 0
 
 
+# ---------------------------------------------------------------------------
+# DEFER-UNVERIFIED-1 — THE RECOVERABLE DEFERRAL LEVER (--defer-source).
+#
+# Where --retire-source PERMANENTLY excludes a source, deferral MOVES its
+# (dataset, category) rows out of the release views into a PRESERVED
+# ARCHIVE and records a "pending-verification" ledger entry: the five
+# blocked/unverified sources leave the train, the export gate can pass,
+# and a later cross-source verification pass reads the archive +
+# provenance + ledger instead of re-harvesting blind. No --restore lever
+# is part of this task — the archive is the recovery material.
+#
+#   VIEWS. The byte filter is the shared _strip_dataset_view_rows core
+#   of the audited SRC-RETIRE-1 helper: every surviving segment (other
+#   datasets' rows, blank/torn/undecodable lines, an unterminated tail)
+#   stays byte-for-byte verbatim including its own terminator; a file
+#   with nothing to remove is NOT rewritten; a fully-deferred view is
+#   emptied, NEVER deleted (an empty readable view is valid to the
+#   gate). _run_retire_source keeps its own (count, shas) projection of
+#   the same core, so the retirement behaviour is unchanged.
+#
+#   ARCHIVE. <output_dir>/<category>/deferred/<slug>@<sha>__<stamp>.jsonl
+#   — the injective _staging_stem slug (no raw '/', '..' or separators;
+#   the sha segment is slug-sanitized too) + a compact UTC stamp
+#   (colon-free: Windows-hostile filenames are not an option) + a
+#   uniquifier bump if the exact name is taken. Content is the removed
+#   RAW SEGMENTS (train file first, then eval file, original order,
+#   terminators attached) — a byte-identical replay of exactly what the
+#   views lost. Written with the same binary atomic discipline as the
+#   view rewrite (sibling .tmp + fsync + os.replace). A construction-
+#   time guard asserts the path stays under deferred/.
+#
+#   PROVENANCE. A sibling <archive>.provenance.json (the _atomic_write_json
+#   discipline) records: dataset, category, the revision display key and
+#   the FULL set of view-row shas seen (the five targets have no state
+#   row — the rows themselves are the revision evidence), per-view
+#   deferral counts, the removed view/line locations IN ARCHIVE ORDER,
+#   the archive path/sha256/bytes, the duplicate profile (the sources
+#   block of a supplied DUP-CHECK-1 report, else null + a note — counts
+#   are never invented), deferred_by, note, deferred_at (UTC, the SAME
+#   stamp as the ledger row), status "pending-verification", an empty
+#   verification_attempts list and deferral_history (the prior archive's
+#   sha/path/counts when a re-materialization forced a re-deferral — the
+#   chain survives N events by reading the prior sidecar).
+#
+#   LEDGER. One deferred_sources row per (dataset, category) — the
+#   CURRENT archive after the latest deferral event (schema v10, PK
+#   (dataset_id, category)). A 0-row re-deferral with a live entry is a
+#   pure no-op: no rewrite, no archive, no ledger touch. When rows come
+#   back (a future compaction) the re-deferral writes a NEW archive and
+#   UPSERTS the row; the superseded archive file stays on disk.
+#
+#   CRASH WINDOW (iteration-2 correction — the true write order). The
+#   steps run in THIS order: _strip_dataset_view_rows atomically rewrites
+#   train.jsonl/eval.jsonl FIRST, and only afterwards are the archive
+#   blob, the provenance sidecar and the deferred_sources ledger row
+#   written (atomic per file, not transactional across files). A crash
+#   inside that window therefore leaves the rows OUT of the views with
+#   NO archive and NO ledger row, and — for a dataset with no state row,
+#   which is every real deferral target — a re-defer then silently
+#   no-ops ("nothing to defer", rc 0, no ledger row): the deferral event
+#   is LOST unless the operator re-materializes the rows into the views
+#   from the PRESERVED STAGING FILES (which the lever never touches) and
+#   defers again. Reordering the writes archive-first — so the worst
+#   window becomes a benign orphan-archive case — is a future hardening
+#   option, deliberately NOT taken in this iteration; tests
+#   test_defer_crash_window_write_order_and_staging_recovery pins the
+#   shipped order and proves the staging-recovery path end to end.
+#
+#   DUPLICATE REPORT (input). --duplicate-report PATH beside --defer-
+#   source reads an EXISTING DUP-CHECK-1 report, validates schema/mode
+#   and that sources[dataset_id] exists, and stores that block as the
+#   duplicate_profile evidence. Invalid JSON / wrong schema / wrong
+#   mode / missing source / unreadable file: loud ValueError BEFORE the
+#   lock — no view rewrite, no archive, no ledger write. The standalone
+#   audit keeps its bare-flag form (nargs="?"); a path WITHOUT
+#   --defer-source is refused the same way (one flag, two unambiguous
+#   shapes — never a silent ignore of the operator's path).
+#
+#   EXECUTION. Offline (no Hub, no LLM), lock-guarded under its own mode
+#   ("defer-source"; a held harvest lock refuses with RUN_EXIT_LOCKED),
+#   standalone: exits after the action, composes with nothing else (like
+#   --recover / --retire-source). --defer-note and --deferred-by are
+#   REQUIRED non-blank, validated before any lock/DB/archive work: a
+#   deferral without attributable rationale is not evidence.
+# ---------------------------------------------------------------------------
+
+DEFER_STATUS_PENDING = "pending-verification"
+DEFER_PROVENANCE_SCHEMA = "deferred-source.v1"
+_DEFER_DIR_NAME = "deferred"
+
+
+def _defer_archive_slug(dataset_id: str, revision: str) -> str:
+    """Archive filename stem: injective dataset slug + '@' + sanitized
+    revision key. Both segments are _staging_stem/_sanitize_dataset_id
+    sanitized (no separators, no Windows-hostile characters) AND every
+    run of dots collapses to a single one, so no raw '..' can appear
+    anywhere in the name — the injective '__<sha256(dataset_id)[:10]>'
+    suffix keeps distinct ids distinct even after collapsing."""
+    prefix = re.sub(r"\.+", ".", _staging_stem(dataset_id))
+    rev = re.sub(r"\.+", ".", _sanitize_dataset_id(revision))
+    return f"{prefix}@{rev}"
+
+
+def _atomic_write_blob(path: Path, blob: bytes) -> None:
+    """Binary atomic write — the view filter's discipline (sibling .tmp +
+    flush + fsync + os.replace, zero translation), for raw archive
+    bytes where _atomic_write_jsonl would re-serialize and lose byte
+    identity."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as fh:
+        fh.write(blob)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _defer_archive_path(deferred_dir: Path, dataset_id: str, revision: str) -> Path:
+    """Fresh (never-existing) archive path for one deferral event inside
+    deferred_dir. Microsecond-precision UTC stamp; an exact-name clash
+    (two events in the same microsecond — defensive) bumps a suffix.
+    The construction guard asserts the result stays UNDER deferred/ for
+    every input shape."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    stem = _defer_archive_slug(dataset_id, revision)
+    path = deferred_dir / f"{stem}__{stamp}Z.jsonl"
+    bump = 1
+    while path.exists():
+        path = deferred_dir / f"{stem}__{stamp}Z-{bump}.jsonl"
+        bump += 1
+    if path.parent != deferred_dir or path.name != path.relative_to(deferred_dir).name:
+        raise RuntimeError(
+            f"DEFER archive path escaped the {_DEFER_DIR_NAME}/ directory: {path}"
+        )
+    return path
+
+
+def _load_defer_duplicate_profile(path: Path, dataset_id: str) -> Dict[str, Any]:
+    """Validate a DUP-CHECK-1 report for --defer-source ingestion and
+    return its sources[dataset_id] block. Loud ValueError on: unreadable
+    file, non-JSON, non-object, wrong schema/mode, a missing sources
+    map, or the dataset not being a source. Nothing else runs before
+    this (the caller validates pre-lock), so a failure costs nothing."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"--duplicate-report: cannot read {path} ({exc})") from exc
+    try:
+        report = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"--duplicate-report: {path} is not valid JSON ({exc})") from exc
+    if not isinstance(report, dict):
+        raise ValueError(f"--duplicate-report: {path} is not a JSON object report")
+    if report.get("schema") != DUP_REPORT_SCHEMA_VERSION:
+        raise ValueError(
+            f"--duplicate-report: {path} carries schema {report.get('schema')!r},"
+            f" expected {DUP_REPORT_SCHEMA_VERSION} (a DUP-CHECK-1 report)"
+        )
+    if report.get("mode") != "duplicate-report":
+        raise ValueError(
+            f"--duplicate-report: {path} carries mode {report.get('mode')!r},"
+            ' expected "duplicate-report" (a DUP-CHECK-1 report)'
+        )
+    sources = report.get("sources")
+    if not isinstance(sources, dict):
+        raise ValueError(f"--duplicate-report: {path} carries no sources map")
+    block = sources.get(dataset_id)
+    if not isinstance(block, dict):
+        known = sorted(sources)
+        preview = ", ".join(known[:10]) + (", ..." if len(known) > 10 else "")
+        raise ValueError(
+            f"--duplicate-report: {path} has no sources[{dataset_id!r}] block"
+            f" ({len(known)} source(s) present: {preview or 'none'})"
+        )
+    return block
+
+
+def _run_defer_source(
+    args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
+) -> int:
+    """
+    --defer-source: move every (dataset, category) view row into a
+    preserved deferred/ archive and record the pending-verification
+    entry in the deferred_sources ledger (see the DEFER-UNVERIFIED-1
+    block above). Offline, lock-guarded, idempotent, standalone; exits 0
+    after the action (RUN_EXIT_LOCKED when another run holds the lock-
+    file — nothing is moved then).
+    """
+    ds_id = str(args.defer_source).strip()
+    note = str(args.defer_note or "").strip()
+    deferred_by = str(args.deferred_by or "").strip()
+    if not ds_id:
+        raise ValueError("--defer-source requires a non-blank DATASET_ID")
+    if not note:
+        raise ValueError('--defer-source requires a non-blank --defer-note "<rationale>"')
+    if not deferred_by:
+        raise ValueError('--defer-source requires a non-blank --deferred-by "<identity>"')
+    dup_arg = args.duplicate_report
+    duplicate_profile: Optional[Dict[str, Any]] = None
+    duplicate_report_path: Optional[str] = None
+    if dup_arg is not None:
+        if not isinstance(dup_arg, str):
+            raise ValueError(
+                "--defer-source takes a PATH with --duplicate-report (the bare"
+                " flag form runs the standalone audit — it is not an input)"
+            )
+        duplicate_report_path = dup_arg
+        duplicate_profile = _load_defer_duplicate_profile(Path(dup_arg), ds_id)
+    lock_path = _run_lock_path(global_cfg)
+    if not _acquire_run_lock(lock_path, "defer-source"):
+        return RUN_EXIT_LOCKED
+    state_db = HarvesterStateDB(global_cfg["state_db"])
+    try:
+        out_root = Path(global_cfg["output_dir"])
+        total_deferred = 0
+        recorded = 0
+        for cat in target_cats:
+            cat_dir = out_root / cat
+            train_removed, train_shas, train_segments = _strip_dataset_view_rows(
+                cat_dir / "train.jsonl", ds_id
+            )
+            eval_removed, eval_shas, eval_segments = _strip_dataset_view_rows(
+                cat_dir / "eval.jsonl", ds_id
+            )
+            removed = train_removed + eval_removed
+            existing = state_db.get_deferred_source(ds_id, cat)
+            if removed == 0 and existing is not None:
+                # The idempotent no-op: the views already exclude the
+                # dataset, the archive + ledger hold the event. Touch
+                # nothing — the original evidence stands unchanged.
+                LOG.info(
+                    f"DEFER {ds_id} [{cat}]: already deferred"
+                    f" ({existing['deferred_at']}, by {existing['deferred_by']},"
+                    f" status {existing['status']}) — 0 row(s) moved,"
+                    " archive and ledger unchanged (idempotent no-op)."
+                )
+                continue
+            state_row = state_db.dataset_row(ds_id, cat)
+            if removed == 0 and existing is None and state_row is None:
+                # The dataset contributes nothing to this category and the
+                # category knows it neither — recording a phantom archive
+                # would pollute the ledger; sweep-scope calls simply skip.
+                continue
+            row_shas = train_shas + eval_shas
+            if state_row is not None:
+                sha_key = _dataset_sha_key(state_row.get("sha"))
+                revision_evidence = "state_row"
+            elif row_shas:
+                # The five blocked sources have NO state row: the single
+                # distinct view-row sha IS the revision. Multiple
+                # revisions: the sorted first is the display key, the
+                # full set rides the provenance as view_revisions.
+                sha_key = sorted(set(row_shas))[0]
+                revision_evidence = "view_rows"
+            else:
+                sha_key = _dataset_sha_key(None)
+                revision_evidence = "none"
+            deferred_at = datetime.now(timezone.utc).isoformat()
+            deferred_dir = cat_dir / _DEFER_DIR_NAME
+            archive_path = _defer_archive_path(deferred_dir, ds_id, sha_key)
+            archive_blob = b"".join(
+                segment for _line, segment in (list(train_segments) + list(eval_segments))
+            )
+            _atomic_write_blob(archive_path, archive_blob)
+            archive_sha256 = hashlib.sha256(archive_blob).hexdigest()
+            history: List[Dict[str, Any]] = []
+            if existing is not None:
+                # Re-materialized rows: a NEW archive stands, the prior
+                # one stays on disk and chains into deferral_history —
+                # the whole event line is reconstructable.
+                prior_sidecar = Path(str(existing["archive_path"]) + ".provenance.json")
+                try:
+                    prior = json.loads(prior_sidecar.read_text(encoding="utf-8"))
+                    if isinstance(prior, dict) and isinstance(
+                        prior.get("deferral_history"), list
+                    ):
+                        history.extend(prior["deferral_history"])
+                except (OSError, ValueError):
+                    pass
+                history.append(
+                    {
+                        "archive_path": existing["archive_path"],
+                        "archive_sha256": existing["archive_sha256"],
+                        "archive_bytes": existing["archive_bytes"],
+                        "rows_deferred_train": existing["rows_deferred_train"],
+                        "rows_deferred_eval": existing["rows_deferred_eval"],
+                        "deferred_at": existing["deferred_at"],
+                        "status": existing["status"],
+                    }
+                )
+            provenance = {
+                "schema": DEFER_PROVENANCE_SCHEMA,
+                "dataset_id": ds_id,
+                "category": cat,
+                "revision": sha_key,
+                "revision_evidence": revision_evidence,
+                "view_revisions": sorted(set(row_shas)),
+                "rows_deferred_train": train_removed,
+                "rows_deferred_eval": eval_removed,
+                "removed_lines": [
+                    {"view": "train.jsonl", "line": line} for line, _seg in train_segments
+                ]
+                + [
+                    {"view": "eval.jsonl", "line": line} for line, _seg in eval_segments
+                ],
+                "archive_path": str(archive_path),
+                "archive_sha256": archive_sha256,
+                "archive_bytes": len(archive_blob),
+                "duplicate_profile": duplicate_profile,
+                "duplicate_profile_note": (
+                    f"sources[{ds_id}] block of --duplicate-report {duplicate_report_path}"
+                    if duplicate_profile is not None
+                    else "--duplicate-report not supplied: duplicate counts are"
+                    " unknown (null stored, nothing invented)"
+                ),
+                "deferred_by": deferred_by,
+                "note": note,
+                "deferred_at": deferred_at,
+                "status": DEFER_STATUS_PENDING,
+                "verification_attempts": [],
+                "deferral_history": history,
+                "harvester_version": HARVESTER_VERSION,
+            }
+            _atomic_write_json(
+                Path(str(archive_path) + ".provenance.json"), provenance
+            )
+            state_db.set_deferred_source(
+                ds_id,
+                cat,
+                sha_key,
+                train_removed,
+                eval_removed,
+                str(archive_path),
+                archive_sha256,
+                len(archive_blob),
+                duplicate_profile,
+                deferred_by,
+                note,
+                deferred_at,
+                DEFER_STATUS_PENDING,
+            )
+            recorded += 1
+            total_deferred += removed
+            LOG.info(
+                f"DEFERRED {ds_id} [{cat}] revision {sha_key}: moved"
+                f" {train_removed} train + {eval_removed} eval row(s) into"
+                f" {archive_path.name} — pending verification by later"
+                " cross-source work; staging, sidecars, quarantine, revised"
+                f" and the state rows untouched; recorded in deferred_sources"
+                f" by {deferred_by}."
+            )
+        if recorded == 0:
+            LOG.info(
+                f"DEFER {ds_id}: nothing to defer in the scoped categories"
+                f" ({len(target_cats)} checked — no view rows and no state row"
+                " or a deferral already stands; the lever is idempotent)."
+            )
+        else:
+            LOG.info(
+                f"DEFER {ds_id}: {total_deferred} row(s) moved into preserved"
+                f" archives across {recorded} category(ies). The next"
+                " --export-check no longer counts the dataset as a"
+                " contributor and surfaces the deferral as pending"
+                " verification."
+            )
+    finally:
+        state_db.close()
+        _release_run_lock(lock_path)
+    return 0
+
+
 def _run_export_check(
     args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
 ) -> int:
@@ -8248,6 +8902,14 @@ def _run_export_check(
             LOG.info(
                 f"Export gate: {len(report['retired_sources'])} retired source(s)"
                 " recorded in the ledger (report retired_sources section)."
+            )
+        if report["deferred_sources"]:
+            # DEFER-UNVERIFIED-1: the same visibility rule for deferrals —
+            # they do not gate, so without this line the console would
+            # show a clean gate that silently owes verification work.
+            LOG.info(
+                f"Export gate: {len(report['deferred_sources'])} deferred source(s)"
+                " pending verification (report deferred_sources section)."
             )
         if not all_resolved:
             for cat in sorted(report["categories"]):
@@ -8986,7 +9648,12 @@ def run(argv: Optional[List[str]] = None) -> int:
     --retire-source DATASET --retire-note RATIONALE --retired-by
     IDENTITY strips the dataset's rows from the category's exported
     train/eval views, records the retired_sources ledger row, and exits
-    (see _run_retire_source).
+    (see _run_retire_source). DEFER-UNVERIFIED-1 adds the recoverable
+    counterpart: --defer-source DATASET --defer-note RATIONALE
+    --deferred-by IDENTITY [--duplicate-report PATH] moves the view rows
+    into a preserved deferred/ archive with a provenance sidecar, records
+    the pending-verification deferred_sources ledger row (schema v10) and
+    exits (see _run_defer_source).
     """
     parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
     parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
@@ -9076,7 +9743,10 @@ def run(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--duplicate-report",
-        action="store_true",
+        nargs="?",
+        const=True,
+        default=None,
+        metavar="PATH",
         help="DUP-CHECK-1 read-only duplicate audit: classify duplicated"
         " content (exact_record / target / header / near) across the"
         " materialized train/eval views — within and across sources and"
@@ -9086,7 +9756,12 @@ def run(argv: Optional[List[str]] = None) -> int:
         " --category (default: every category). Offline: no harvest, no"
         " network/LLM, no state-DB open or write; lock-guarded (mode"
         " duplicate-report). Exits after writing the report; combine with"
-        " nothing else.",
+        " nothing else. DEFER-UNVERIFIED-1 second shape: WITH --defer-source"
+        " it instead takes the PATH of an existing DUP-CHECK-1 report whose"
+        " sources[DATASET_ID] block is stored as the deferral's"
+        " duplicate_profile (an invalid report or a missing source block"
+        " fails loudly, before anything moves); the bare flag form is the"
+        " audit, a PATH alone without --defer-source is refused.",
     )
     parser.add_argument(
         "--duplicate-threshold",
@@ -9184,6 +9859,50 @@ def run(argv: Optional[List[str]] = None) -> int:
         help="SRC-RETIRE-1: non-blank operator identity recorded on the"
         " --retire-source ledger row.",
     )
+    parser.add_argument(
+        "--defer-source",
+        type=str,
+        default=None,
+        metavar="DATASET_ID",
+        help="DEFER-UNVERIFIED-1 recoverable deferral: move every (DATASET_ID,"
+        " category) row out of the category's exported train/eval VIEWS into a"
+        " preserved archive <output_dir>/<category>/deferred/<slug>@<sha>__<sta"
+        "mp>.jsonl (surviving view lines stay byte-for-byte verbatim, termina-"
+        " tors included; train then eval, file order; a fully-deferred view is"
+        " emptied, never deleted) and record a pending-verification entry in the"
+        " deferred_sources ledger with --defer-note RATIONALE and --deferred-by"
+        " IDENTITY (both required) plus a <archive>.provenance.json sidecar"
+        " (per-view counts, removed view/line map, archive sha256/bytes, dupli-"
+        " cate profile, identity, note, UTC, status, deferral_history). Optional"
+        " --duplicate-report PATH attaches the DUP-CHECK-1 sources[DATASET_ID]"
+        " block as the duplicate evidence (null when absent — never invented)."
+        " Staging files, provenance sidecars, quarantine, revised and the state"
+        " rows are NOT touched (preserve-staging discipline, like --recover)."
+        " The next --export-check no longer counts the dataset as a contributor"
+        " and surfaces the deferral in the deferred_sources section. Scope with"
+        " --category (default: every category; one ledger row per category"
+        " actually holding the dataset). Offline, idempotent (re-deferring an"
+        " already-deferred dataset is a 0-row no-op; re-materialized rows yield"
+        " a NEW archive, the old one stays), lock-guarded (mode defer-source)."
+        " Exits after the deferral; combine with nothing else.",
+    )
+    parser.add_argument(
+        "--defer-note",
+        type=str,
+        default=None,
+        metavar="RATIONALE",
+        help="DEFER-UNVERIFIED-1: non-blank deferral rationale stored with the"
+        " --defer-source ledger row and provenance sidecar and surfaced in the"
+        " export-gate report.",
+    )
+    parser.add_argument(
+        "--deferred-by",
+        type=str,
+        default=None,
+        metavar="IDENTITY",
+        help="DEFER-UNVERIFIED-1: non-blank operator identity recorded on the"
+        " --defer-source ledger row.",
+    )
     args = parser.parse_args(argv)
 
     # R-14: loud flag validation before any work — the same pre-work
@@ -9196,6 +9915,14 @@ def run(argv: Optional[List[str]] = None) -> int:
     if args.duplicate_report and not (0.0 < args.duplicate_threshold <= 1.0):
         raise ValueError(
             f"--duplicate-threshold must be in (0, 1], got {args.duplicate_threshold}"
+        )
+    # DEFER-UNVERIFIED-1: --duplicate-report PATH is the deferral's input
+    # shape; standalone the flag takes NO path (the audit writes its own
+    # fixed report file). Refuse the ambiguous combination before any work.
+    if isinstance(args.duplicate_report, str) and args.defer_source is None:
+        raise ValueError(
+            "--duplicate-report PATH is the DUP-CHECK-1 input for --defer-source;"
+            " the standalone audit takes the bare flag (no path)."
         )
 
     # R-9 (H-5): friendly dependency guards BEFORE any work. A missing
@@ -9310,6 +10037,12 @@ def run(argv: Optional[List[str]] = None) -> int:
     # documented "combine with nothing else" contract of --recover).
     if args.retire_source is not None:
         return _run_retire_source(args, global_cfg, target_cats)
+    # DEFER-UNVERIFIED-1: the recoverable deferral lever — the same
+    # standalone family (it exits after the action; "combine with nothing
+    # else" except its own flags, --duplicate-report PATH included, which
+    # it CONSUMES as input here instead of running the audit).
+    if args.defer_source is not None:
+        return _run_defer_source(args, global_cfg, target_cats)
     if args.export_check:
         return _run_export_check(args, global_cfg, target_cats)
     # DUP-CHECK-1: the read-only duplicate audit — same standalone family

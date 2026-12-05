@@ -1399,10 +1399,11 @@ def test_migration_v4_to_v5_preserves_every_field_full_compare(tmp_path):
     # NEAR-2's canonical-content split-ownership table) + license_decisions
     # (v7, the P0-3 export-gate decision ledger — starts empty) +
     # split_role_decisions (v8) + retired_sources (v9, SRC-RETIRE-1's
-    # retirement ledger — starts empty)
+    # retirement ledger — starts empty) + deferred_sources (v10,
+    # DEFER-UNVERIFIED-1's deferral ledger — starts empty)
     assert set(after) - set(before) == {
         "schema_map_cache", "canonical_owner", "license_decisions",
-        "split_role_decisions", "retired_sources",
+        "split_role_decisions", "retired_sources", "deferred_sources",
     }
     for table, rows in before.items():
         if table == "content_category":

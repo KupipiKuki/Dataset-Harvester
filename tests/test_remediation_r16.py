@@ -1074,8 +1074,10 @@ def test_harvester_version_bumped():
     moves with it in the same change. LIVE-8 = the P0/P1 remediation
     (revision pinning, split-role policy, export gate, stream
     isolation, composite cache fingerprint). live10 = SRC-RETIRE-1 (the
-    --retire-source exclusion lever + retired_sources ledger)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live11"
+    --retire-source exclusion lever + retired_sources ledger). live12 =
+    DEFER-UNVERIFIED-1 (the --defer-source recoverable deferral lever +
+    deferred_sources ledger, schema v10)."""
+    assert gh.HARVESTER_VERSION == "0.9.0-live12"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():
