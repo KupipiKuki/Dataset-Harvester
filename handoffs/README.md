@@ -509,6 +509,8 @@ Rules:
 | **DUP-CHECK-1** | ✅ committed `34b9de3`; QAQC PASS (28/28 tests); auditor APPROVE (0 required changes) — read-only `--duplicate-report` ready | run on the candidate; then use the profile for the 5-source deferral |
 | **DEFER-UNVERIFIED-1** | ✅ committed `7820d11`; QAQC iter2 PASS (FAIL-1 closed); auditor APPROVE (0 required changes) — recoverable archive + `deferred_sources` ledger ready | none — closed |
 | **5-source deferral execution** | ✅ executed 2026-12-05 — 2,310 rows archived, **29,337 remain**; DB v10, 5 deferred + 9 retired; gate **exit 0** (0 blocked, 0 view failures) | evidence `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` |
-| Post-cycle | owner decision: 68 distinct train/eval header overlaps (electrical boilerplate pair driver); then promotion; live harvest, module split, external auditor package | `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` §8; `PROJECT_STATE_HANDOFF.md` §8 |
+| **Promotion ruling — 68 headers** | ✅ accepted 2026-12-05 — 68 distinct + electrical boilerplate note; no filter/dedupe | `qa_qc/reports/PROMOTION_RULING_2026-12-05.md` |
+| **Candidate promotion** | ✅ **PROMOTION_READY** — 29,337 rows, 90 contributors, 0 blocked, gate exit 0; frozen fingerprint | package/release; deferred cross-source verification is a future pass |
+| Post-cycle | live harvest, module split, external auditor package, archive-first deferral hardening | `PROJECT_STATE_HANDOFF.md` §8 |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.

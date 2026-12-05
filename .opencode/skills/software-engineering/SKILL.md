@@ -228,5 +228,5 @@ next task unless its scope is independent and the user's request implies it.
 | **DUP-CHECK-1** — read-only duplicate audit (exact/target/header/near, per-source/cross-category) | ✅ DONE `34b9de3`; QAQC PASS, auditor APPROVE | run on the candidate; then the deferral |
 | **DEFER-UNVERIFIED-1** — archive the 5 blocked sources + `deferred_sources` ledger | ✅ DONE `7820d11`; QAQC iter2 PASS, auditor APPROVE | execute on the candidate |
 | **5-source deferral execution** — archive 2,310 rows, remove from views | ✅ executed 2026-12-05 — **29,337 remain**, gate exit 0 (0 blocked, 0 view failures) | evidence `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` |
-| Promotion ruling — 68 train/eval question-header overlaps | open | owner decision: accept as-is (recommended: 68 distinct + electrical boilerplate note) or filter/dedupe before release |
-| **Promotion** — 29,337-row candidate | ready after the header ruling | package + release (9 retired + 5 deferred exclusions recorded) |
+| Promotion ruling — 68 train/eval question-header overlaps | ✅ accepted 2026-12-05 — 68 distinct + electrical boilerplate note; no filter | `qa_qc/reports/PROMOTION_RULING_2026-12-05.md` |
+| **Promotion** — 29,337-row candidate | ✅ **PROMOTION_READY** — frozen fingerprint; 9 retired + 5 deferred recorded | package/release; deferred verification is a future pass |
