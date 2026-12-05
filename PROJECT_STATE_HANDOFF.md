@@ -1,6 +1,6 @@
 # Project State & Handoff — Gemma Local Dataset Harvester
 
-**December 3, 2026 update.** The P0/P1 export-gate engineering phase is complete. Closeout commit `8fd02a4` records acceptance at tested baseline `764c0a0` and passing CI run `47083221440`. Production corpus requalification is the next phase. The historical snapshot and roadmap below remain useful for earlier decisions. [Phase closeout](qa_qc/reports/P0P1-2026-12-02_phase_closeout.md) · [Next phase handoff](handoffs/PRODUCTION_REQUALIFICATION_operator_handoff.md)
+**December 5, 2026 update — project closeout.** `R-2026-12-05` is complete for the approved private/internal release: **29,337 rows / 90 sources / 5 categories**, export gate **exit 0** (0 blocked, 0 view failures), 9 retired + 5 deferred. The verified package (zip `ddd286b7…`) is published to the designated internal store at `O:\Data\Programming\Github\DatasetHarvester_Ops\PRODUCTION_REQUALIFICATION_2026-12-03\R-2026-12-05\`. The prior promotion hold, both hardening tasks, and the comment cleanup are closed; the historical snapshot and roadmap below (dated 2026-11-29) remain useful for earlier decisions. The only open work is the next-generation admission decision (three requalified sources; biology evaluation coverage) and the recorded engineering backlog. [Publication record](qa_qc/reports/PUBLICATION_RECORD_2026-12-05.md) · [Completeness review](qa_qc/reports/PROJECT_COMPLETENESS_REVIEW_2026-12-05.md) · [Requalification](qa_qc/reports/REQUALIFICATION_2026-12-05.md)
 
 | Field | Value |
 |---|---|
