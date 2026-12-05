@@ -513,7 +513,9 @@ Rules:
 | **Candidate promotion** | ✅ **APPROVED 2026-12-05** — auditor re-review APPROVE_PROMOTION; frozen DB `a46f5997…`, gate replay exit 0, refrozen fingerprint `6b3c169a…` | release packaging |
 | **Release package R-2026-12-05** | ✅ **BUILT / VERIFIED** — 29,337 rows, 90 sources; zip `ddd286b7…`; SHA256SUMS 30/0; exclusions 9 retired/5 deferred | outstanding items review |
 | **HARDEN-1** — exclusion-ledger durability at compaction | ✅ DONE `12b5e5d`; QAQC PASS, auditor APPROVE (iter2) | none — closed |
-| **HARDEN-2** — archive-first deferral ordering + crash recovery | next | coder -> architect verify -> QAQC -> auditor |
+| **HARDEN-2** — archive-first deferral ordering + crash recovery | ✅ DONE `3bec7b6`; QAQC PASS, auditor APPROVE (0 required changes) | none — closed |
+| **Read-only verification/reviews** — deferred/retired re-check, license, fingerprint docs | next | architect read-only + owner decisions |
+| **Publication** — package destination/access | owner decision | after the reviews |
 | **Promotion review remediation** | ✅ approved — HOLD resolved; frozen DB recovered/verified, logical identity, replay exit 0; header denominator corrected | none — closed |
 | **Auditor re-review** | ✅ **APPROVE_PROMOTION** 2026-12-05 — required changes none | none — closed |
 | **PRODUCTION_REQUALIFICATION handoff** | ✅ verified complete 2026-12-05 — final return `READY_FOR_PROMOTION_REVIEW`; 58 license decisions reconciled | none — closed |
