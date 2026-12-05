@@ -1,0 +1,229 @@
+---
+name: Software Engineering Cycle
+description: Drive one repo task at a time through architect -> coder -> qaqc -> auditor with issued handoffs, evidence, iteration caps, and bookkeeping. Use when asked to implement, verify, audit, or "run the cycle" on an engineering task, or to work the handoff queue.
+---
+
+# Software Engineering Cycle
+
+In-harness transport for the repo's engineering protocol. `handoffs/README.md` is the
+canonical rulebook (roles, evidence, execution modes, return blocks, safety rails).
+This skill is the executable orchestration on top of it. **Portable handoffs remain
+the task contract** — the rig executes them; it does not replace them.
+
+Rules that never change regardless of transport: one task in flight, serial tasks,
+max 3 iterations, the orchestrator never edits source/tests/probes, no test or probe
+weakening, dependency additions need auditor approval, falsification via `git
+worktree` (never `git stash`), EOL discipline (CR = 0), evidence under
+`qa_qc/reports/`, ledger in `qa_qc/cycle_log.md`.
+
+## Roster
+
+The agent frontmatter is the source of truth; this table is the current record.
+
+| Role | Agent ID | Model | Independence |
+|---|---|---|---|
+| Architect / orchestrator | `architect` (or the session agent) | inherits session model | keeps a further family out of the implementation loop |
+| Coder | `coder` | `alibaba-token-plan/qwen3.8-flash` | Qwen family |
+| QAQC | `qaqc` | `mistral/zai-glm-5-3-flash` | GLM family — different from coder |
+| Auditor | `auditor` | `mistral/mistral-large-latest` (Mistral Large 4) | Mistral family — different from both |
+
+Cross-family independence coder != QAQC != auditor is the invariant worth preserving
+when swapping models. Variant/tier is a cost-depth dial. QAQC and auditor may share a
+provider as long as they are different model families.
+
+If the same model must act as both coder and QAQC, the four compensations in
+`handoffs/README.md` section 2.1 are mandatory and must be recorded.
+
+## 1. Preflight (once per cycle session)
+
+1. Confirm the repo and tree:
+   `git rev-parse --short HEAD`, `git status --porcelain`.
+2. Read `qa_qc/cycle_log.md` for the last completed task and any in-flight/BLOCKED
+   entry. Confirm no other task is in flight.
+3. Run the baseline battery and record it verbatim:
+   `python -m pytest tests -q`; `python -m pyflakes gemma_dataset_harvester.py`;
+   `python gemma_dataset_harvester.py --help`. If the baseline is already red, stop
+   and surface it before any dispatch.
+4. Resolve scope (section 2) and read every artifact the task names.
+5. Confirm the task's fences: production tree, state DB, snapshots, configs, probes.
+
+## 2. Scope resolution and the queue
+
+Resolve, in this order:
+
+1. **Explicit task ID** — if `handoffs/<ID>_coder_handoff.md` exists, that file is the
+   contract; read it in full. Also read the operator/audit ruling it cites.
+2. **Backlog row** — `AUDIT_REPORT.md` section 6 task row plus the binding brief in
+   `REMEDIATION_PLAN.md`.
+3. **Post-closure work** — `LIVE_WORK_PLAN.md`, `COMPLETION_SUBPLAN.md`, or the
+   promotion-review report (`qa_qc/reports/PRODUCTION_REQUALIFICATION_operator_report.md`).
+4. **Queue default** — the first not-DONE row in the active plan, or "next" in
+   `handoffs/README.md` section 11.
+
+Do not start a second task until the current one is committed or BLOCKED. Never
+parallelize coder work in this repo (shared SQLite state, append-mode JSONL views,
+single plan/report files).
+
+If a task has no handoff, the architect writes one from
+`handoffs/templates/coder_handoff.md`, including: objective and acceptance criteria
+verbatim, binding context, expected file set, mandatory battery, firsthand
+requirements, return contract, and fences. Issued handoffs are immutable; a changed
+ask becomes the next iteration file.
+
+## 3. Per-task protocol
+
+### Step 0 — Architect dispatch
+
+Before spawning the coder:
+
+- Record `BASE_COMMIT` (the dispatch HEAD) and the clean/dirty state.
+- Verify the handoff's expected file set and fences are still accurate against the
+  current tree; note any drift in the cycle log rather than editing the handoff.
+- Capture the current HEAD so the falsification worktree can be created later.
+
+### Step 1 — Spawn `coder`
+
+Use the template in section 6.1. The prompt must be self-contained: task ID, repo
+path, handoff path, verbatim objective and acceptance criteria, battery, fences,
+report path, and return contract. Include prior-iteration FAIL/REJECT items verbatim
+when iteration >= 2.
+
+The coder leaves the tree dirty. Do not commit its work.
+
+### Step 2 — Architect return verification (before QAQC)
+
+1. **Scope check** — `git status --porcelain` and `git diff --stat <BASE_COMMIT>`
+   against the handoff's expected set. Files outside it are a finding.
+2. **Re-run the battery** — never accept "tests pass" from the report. Run the
+   handoff battery yourself; use `qa_qc/run_battery.py --task <ID> --iter <N> --base
+   <BASE_COMMIT> --fast` when you want hashed logs + a manifest (drop `--fast` to
+   include coverage). The architect's run governs.
+3. **Falsification spot-check** — create a `git worktree` at the pre-fix commit, add
+   the new test file (and the base `tests/conftest.py` if the test needs it), and
+   confirm the new tests fail there for the right reason. Never `git stash`.
+4. **Claim audit** — every assertion in the coder report must match the code or the
+   observed output. Reports have misstated code before; docs have been rejected for
+   false sentences.
+5. **EOL / byte-identity** — CR = 0 on every modified text file; files declared
+   untouched are content-identical to HEAD.
+
+If the coder's evidence disagrees with the local re-run, the local run wins. Route a
+scope or honesty failure back to the coder rather than repairing it yourself.
+
+### Step 3 — Spawn `qaqc`
+
+Use the template in section 6.2. Give QAQC the handoff, the coder's report, the
+architect's observed scope/battery result, and the report path. QAQC must reproduce
+the criteria firsthand and write `<ID>_iter<N>_qa.md`.
+
+- `FAIL` -> increment iteration; if under cap, return to Step 1 with the failure list
+  verbatim; else escalate (section 4).
+- `PASS` -> Step 4.
+
+### Step 4 — Spawn `auditor`
+
+Use the template in section 6.3. Give the auditor the handoff, coder report, QAQC
+report and dispositions, the changed-file list, and prior cycle context. The auditor
+writes `<ID>_iter<N>_audit.md` and returns APPROVE/REJECT.
+
+- `REJECT` -> increment iteration; if under cap, return to Step 1 with
+  REQUIRED-CHANGES verbatim; else escalate.
+- `APPROVE` -> Step 5.
+
+### Step 5 — Bookkeeping (architect only)
+
+1. Commit the task work: `git add -A` then
+   `git commit -m "<ID>: <title> [audited]"`. Never mix a task commit with
+   workflow/config changes.
+2. Append a cycle-log entry with: iterations (QAQC fails, auditor rejects), files,
+   evidence paths, verdicts, rulings, carries, and the gate numbers.
+3. Mark the task row DONE in its plan/report (e.g. `AUDIT_REPORT.md` section 6,
+   `LIVE_WORK_PLAN.md`, or the promotion-review queue). Do not otherwise rewrite
+   history.
+4. Report ~5 lines to the user: task, iterations, verdicts, gate numbers, next item.
+5. Continue only if the user's scope implies it; otherwise stop.
+
+## 4. Iteration cap and escalation
+
+Cap = 3 coder iterations per task; a QAQC FAIL or auditor REJECT each consume one.
+
+On exhaustion: stop the task, mark it BLOCKED in `qa_qc/cycle_log.md` with the full
+evidence trail, present the blocker to the user, and ask whether to re-scope, raise
+the cap, switch the coder model/variant, or take over manually. Do not start the
+next task unless its scope is independent and the user's request implies it.
+
+## 5. Evidence conventions
+
+- Coder report: `qa_qc/reports/<ID>_iter<N>_coder.md` (or the path the handoff names).
+- QAQC report: `qa_qc/reports/<ID>_iter<N>_qa.md`.
+- Auditor report: `qa_qc/reports/<ID>_iter<N>_audit.md`.
+- Architect verification: `qa_qc/reports/<ID>_iter<N>_orchestrator_verify.md`.
+- Raw logs + manifest: `qa_qc/reports/logs/<ID>_iter<N>_<stamp>_<nn>_<slug>.log` and
+  `..._manifest_<stamp>.json`, produced by `qa_qc/run_battery.py`. Never overwrite a
+  run; never paraphrase output and delete the log.
+- Each role returns the `=== HANDOFF RETURN ===` block from
+  `handoffs/README.md` section 7 in both the chat reply and the evidence file; the two
+  copies must be identical.
+- Never rewrite historical evidence. A correction is a new artifact plus a cycle-log
+  note.
+
+## 6. Prompt templates
+
+### 6.1 Coder
+
+> Implement task {ID} in the repo at {repo_path}. Read the issued handoff
+> `{handoff_path}` in full before editing — it is the binding contract (objective,
+> acceptance criteria, binding context, expected files, battery, return contract,
+> fences). Current dispatch base: {BASE_COMMIT}; recorded handoff base: {handoff
+> base}. Working tree: {clean/dirty}. Objective: "{objective}". Acceptance criteria
+> (verbatim): {criteria}. Fences: {fences}. Write your evidence file to
+> {report_path} and end both it and your reply with the required
+> `=== HANDOFF RETURN ===` block (ROLE: CODER; verdict DONE/BLOCKED/NEEDS-DECISION).
+> Do not commit; leave the tree dirty for verification. {iteration >= 2: prior
+> FAIL/REJECT items verbatim + evidence paths; do not redo accepted work.}
+
+### 6.2 QAQC
+
+> Verify task {ID}, iteration {N}, in the repo at {repo_path}. Read the handoff
+> `{handoff_path}` and the coder's report `{coder_report_path}`. Acceptance criteria
+> (verbatim): {criteria}. Architect-observed scope: {scope}; architect battery:
+> {pytest/pyflakes/key lines}. Reproduce every criterion firsthand; do not trust the
+> coder's claims. Run the handoff battery, the falsification check at {BASE_COMMIT},
+> and the EOL/scope audit. Write `qa_qc/reports/{ID}_iter{N}_qa.md` and return the
+> `=== HANDOFF RETURN ===` block (ROLE: QAQC; verdict PASS/FAIL). FAIL requires
+> numbered failures with evidence and an acceptance-testable required change.
+
+### 6.3 Auditor
+
+> Audit task {ID}, iteration {N}, in the repo at {repo_path}. Handoff:
+> `{handoff_path}`. Acceptance criteria (verbatim): {criteria}. Coder report:
+> `{coder_report_path}`. QAQC report and dispositions: `{qa_report_path}`. Changed
+> files: {list}. Read the changed code yourself; re-run targeted checks if useful.
+> Judge root cause, data-integrity invariants, architectural coherence, new risk
+> surface, and test adequacy. Write `qa_qc/reports/{ID}_iter{N}_audit.md` and return
+> the `=== HANDOFF RETURN ===` block (ROLE: AUDITOR; verdict APPROVE/REJECT).
+> REJECT requires numbered REQUIRED-CHANGES; do not reject for taste.
+
+## 7. Hard fences
+
+- The architect never edits `gemma_dataset_harvester.py`, `tests/`, or
+  `qa_qc/probe_findings.py`; all changes come from a coder execution.
+- Never weaken or delete tests/probe assertions to get green.
+- Never write to the checkout's `harvested_datasets/`, `harvester_state.db`, or a
+  named rollback snapshot. Candidate corpora stay in the operator workspace.
+- Do not modify `configs/production_categories.yaml` or policy allowlists outside a
+  task that explicitly names them.
+- Falsification uses `git worktree`; never `git stash` on a dirty tree.
+- Every new/modified text file is UTF-8 / LF (CR = 0).
+- No dependency addition, output-layout change, or config/policy change without
+  auditor approval and a cycle-log record.
+- Do not commit task work together with workflow/config changes.
+
+## 8. Current queue (2026-12-04)
+
+| Item | State | Next action |
+|---|---|---|
+| **SRC-RETIRE-1** — `--retire-source` lever (views removal + `retired_sources` ledger + gate/report surfacing) | issued; ready for coder | coder -> architect verify -> QAQC -> auditor |
+| Promotion ruling — 5 discovery-window misses | open | owner decision: accept unresolved or widen the review window |
+| Promotion ruling — 70 train/eval question-header overlaps | open | owner decision: accept as-is or filter/dedupe before release |
+| 9-source retirement execution on the candidate | blocked on SRC-RETIRE-1 | architect/operator, after APPROVE |

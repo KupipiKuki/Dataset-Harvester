@@ -24,6 +24,14 @@ A handoff document is portable: it can be pasted into any capable model, run by 
 human, or attached to a repo bundle. It is also auditable — the issued handoff is
 the record of what was asked.
 
+**Transport status (2026-12-04).** The in-harness rig is active again for the
+promotion-review phase (`.opencode/`; skill `software-engineering`). It executes the
+same protocol through the `architect` -> `coder` -> `qaqc` -> `auditor` subagents.
+Handoffs remain the canonical task contract; the rig adds the delivery mechanism and
+must satisfy every rule in this document. Current roster: coder
+`alibaba-token-plan/qwen3.8-flash`, QAQC `mistral/zai-glm-5-3-flash`, auditor
+`mistral/mistral-large-latest`.
+
 ---
 
 ## 2. Roles
@@ -496,6 +504,7 @@ Rules:
 | **R-16** | ✅ committed `12e46db`; QAQC 2 iterations PASS; auditor APPROVE (0 required changes) | none — closed |
 | **A-1** | ✅ closure addendum appended (`AUDIT_REPORT.md` §8) | none — closed |
 | **LIVE-1** | issued, **not started** — fence stripping before code verification | `handoffs/LIVE-1_coder_handoff.md`, or `/remediate LIVE-1` in the restored rig |
-| Post-cycle | owner decisions: live harvest, record budget, module split, external auditor package | `PROJECT_STATE_HANDOFF.md` §8 |
+| **SRC-RETIRE-1** | issued `fb975ae`; **in flight** — `--retire-source` lever for the 9-source exclusion | `handoffs/SRC-RETIRE-1_coder_handoff.md`; coder -> architect verify -> QAQC -> auditor |
+| Post-cycle | owner decisions: 5 discovery-window misses, 70 question-header overlaps, live harvest, module split, external auditor package | `PROJECT_STATE_HANDOFF.md` §8; `qa_qc/reports/PRODUCTION_REQUALIFICATION_operator_report.md` §6 |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.

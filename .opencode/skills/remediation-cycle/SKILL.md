@@ -13,15 +13,20 @@ never edits code itself.
 ## Roster
 
 Current assignment lives in the agent frontmatter (`.opencode/agents/*.md`) — that
-is the source of truth; edit one line there to swap a model. Current roster
-(user-updated 2026-11-29, provider `opencode-go`):
+is the source of truth; edit one line there to swap a model. For non-remediation or
+post-closure work, prefer the general `software-engineering` skill, which carries the
+same rules plus handoff-issued tasks. Current roster (user-updated 2026-12-04):
 
 | Role | Agent ID | Model | Why |
 |---|---|---|---|
-| Coder | `coder` | `opencode-go/glm-5.3-flash` | GLM family, agentic-coding strength; flash tier. |
-| QAQC | `qaqc` | `opencode-go/minimax-m3.1-flash` | MiniMax family — independent of the coder (never grading its own homework); flash tier fits the high-frequency verify loop. |
-| Auditor | `auditor` | `opencode-go/qwen3.8-flash` | Qwen family — independent of both coder and QAQC. (Moved from `deepseek-v4.1-flash` on 2026-11-29; the original P0-band roster used `alibaba-token-plan` with `glm-5.3#high` / `deepseek-v4.1-flash-1017#high` / `deepseek-v4-pro-0813#max`.) |
-| Orchestrator | (session agent) | inherits session model | Keeps a further family out of the loop. |
+| Coder | `coder` | `alibaba-token-plan/qwen3.8-flash` | Qwen family, strong agentic coding; flash tier. |
+| QAQC | `qaqc` | `mistral/zai-glm-5-3-flash` | GLM family — independent of the coder (never grading its own homework). |
+| Auditor | `auditor` | `mistral/mistral-large-latest` | Mistral Large 4 — third family, independent of both coder and QAQC. |
+| Architect / Orchestrator | `architect` (or the session agent) | inherits session model | Keeps a further family out of the implementation loop; issues and verifies handoffs. |
+
+Cross-family independence coder != QAQC != auditor is the invariant worth preserving
+when swapping; variant/tier is a cost-depth dial. The earlier `opencode-go`
+minimax/qwen/glm roster is superseded.
 
 Cross-family independence coder↔qaqc↔auditor is the invariant worth preserving
 when swapping; variant/tier is a cost-depth dial.

@@ -372,3 +372,12 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - record: closeout accepted into the project record with baseline `764c0a0` and CI run `47083221440` kept alongside it (`qa_qc/reports/P0P1-2026-12-02_phase_closeout.md` + this entry, committed together)
 - next phase (handed to operator): production corpus requalification on an isolated snapshot per `handoffs/PRODUCTION_REQUALIFICATION_operator_handoff.md`; operator report to `qa_qc/reports/PRODUCTION_REQUALIFICATION_operator_report.md`
 - carries: generation-based publication and locking, QA identity / question-group split ownership, `NEAR-3`, `SPLIT-1` and performance work remain in their engineering plans; requalification supplies the next corpus and measurements
+
+## CYCLE RIG — 2026-12-04 — architect-driven in-harness cycle reactivated (SRC-RETIRE-1 in flight)
+- trigger: promotion review ruled the 9 unvalidatable sources EXCLUDED (8 upstream train-split removal + 1 model rejection; 532 legacy rows) and issued `handoffs/SRC-RETIRE-1_coder_handoff.md` (commit `fb975ae`); no CLI lever exists to remove a source's rows from the candidate views.
+- roster (agent frontmatter is source of truth): architect = session/`architect`; coder `alibaba-token-plan/qwen3.8-flash`; QAQC `mistral/zai-glm-5-3-flash`; auditor `mistral/mistral-large-latest` (Mistral Large 4). Cross-family independence preserved.
+- protocol: `.opencode/skills/software-engineering/SKILL.md` (in-harness transport); `handoffs/README.md` remains the canonical rulebook and the issued handoff remains the task contract. `/engineer <ID>` dispatches the architect.
+- baseline at `fb975ae`: tree clean; `pytest tests -q` **755 passed / 1 skipped**; `pyflakes gemma_dataset_harvester.py` exit 0; module `0.9.0-live9`, schema v8.
+- task in flight: **SRC-RETIRE-1** — `--retire-source` removes exactly `(dataset, category)` rows from the train/eval views atomically, records a `retired_sources` ledger, surfaces the retirement in the export report, is idempotent, lock-guarded, and preserves staging/quarantine. Gate stays exit 3 until it lands and the 9 retirements execute on the candidate.
+- queue behind it: owner ruling on the 5 discovery-window misses; owner ruling on the 70 train/eval question-header overlaps; then execute the 9 retirements on the candidate (expected inventory 32,179 - 532 = 31,647 rows).
+- workflow/config changes are committed separately from task work per the safety rails.
