@@ -505,7 +505,7 @@ Rules:
 | **A-1** | ✅ closure addendum appended (`AUDIT_REPORT.md` §8) | none — closed |
 | **LIVE-1** | issued, **not started** — fence stripping before code verification | `handoffs/LIVE-1_coder_handoff.md`, or `/remediate LIVE-1` in the restored rig |
 | **SRC-RETIRE-1** | ✅ committed `30a0311`; QAQC PASS (25/25 checks); auditor APPROVE (0 required changes) — `--retire-source` lever ready | none — closed |
-| **9-source retirement execution** | ready — candidates: chemistry `hails/agieval-gaokao-chemistry`, `joey234/mmlu-college_chemistry-neg`, `joey234/mmlu-high_school_chemistry-neg-prepend`; biology `hails/agieval-gaokao-biology`, `joey234/mmlu-college_biology-neg`, `joey234/mmlu-high_school_biology-neg-prepend-fix`; electrical `brucewlee1/mmlu-electrical-engineering`, `cristiano-sartori/electrical_engineering`; physics `HydraLM/physics_dataset_standardized` | operator/architect on the candidate, then `--export-check` (expected 31,647 rows) |
+| **9-source retirement execution** | ✅ executed 2026-12-04 on the candidate — 532 rows removed, **31,647 remain**; DB v9, 9 ledger rows; gate exit 3 with the 5 window misses | evidence `qa_qc/reports/SRC-RETIRE-1_execution.md`; next: 5-source ruling |
 | Post-cycle | owner decisions: 5 discovery-window misses, 70 question-header overlaps, live harvest, module split, external auditor package | `PROJECT_STATE_HANDOFF.md` §8; `qa_qc/reports/PRODUCTION_REQUALIFICATION_operator_report.md` §6 |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.
