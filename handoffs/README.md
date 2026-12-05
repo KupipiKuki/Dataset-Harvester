@@ -514,11 +514,11 @@ Rules:
 | **Release package R-2026-12-05** | ✅ **BUILT / VERIFIED** — 29,337 rows, 90 sources; zip `ddd286b7…`; SHA256SUMS 30/0; exclusions 9 retired/5 deferred | outstanding items review |
 | **HARDEN-1** — exclusion-ledger durability at compaction | ✅ DONE `12b5e5d`; QAQC PASS, auditor APPROVE (iter2) | none — closed |
 | **HARDEN-2** — archive-first deferral ordering + crash recovery | ✅ DONE `3bec7b6`; QAQC PASS, auditor APPROVE (0 required changes) | none — closed |
-| **Read-only verification/reviews** — deferred/retired re-check, license, fingerprint docs | ✅ DONE 2026-12-05 — targeted requalification completed (**3 admit / 2 exclude**; 1,310 rows) in `REQUALIFICATION_2026-12-05.md`; 8 retired still have no train split; license private-path recommended; docs recorded | `OUTSTANDING_ITEMS_2026-12-05.md` |
+| **Read-only verification/reviews** — deferred/retired re-check, license, fingerprint docs | ✅ DONE 2026-12-05 — three requalified sources and 1,310 eligible rows available as needed for a future generation. Two sources remain deferred, and eight retired sources still have no train split. | `OUTSTANDING_ITEMS_2026-12-05.md` |
 | **Publication** — package destination/access | ✅ **PUBLISHED private/internal** 2026-12-05 — zip `ddd286b7…` copied to the designated internal store `O:\Data\Programming\Github\DatasetHarvester_Ops\PRODUCTION_REQUALIFICATION_2026-12-03\R-2026-12-05\` and re-hashed identical; no public corpus; access/terms recorded | `PUBLICATION_RECORD_2026-12-05.md` |
 | **Promotion review remediation** | ✅ approved — HOLD resolved; frozen DB recovered/verified, logical identity, replay exit 0; header denominator corrected | none — closed |
 | **Auditor re-review** | ✅ **APPROVE_PROMOTION** 2026-12-05 — required changes none | none — closed |
 | **PRODUCTION_REQUALIFICATION handoff** | ✅ verified complete 2026-12-05 — final return `READY_FOR_PROMOTION_REVIEW`; 58 license decisions reconciled | none — closed |
-| Post-cycle | next-generation admission decision (3 requalified sources; biology eval coverage), module split, external auditor package | `PROJECT_STATE_HANDOFF.md` §8 |
+| Post-cycle | next-generation biology evaluation coverage, module split, external auditor package | `OUTSTANDING_ITEMS_2026-12-05.md` |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.
