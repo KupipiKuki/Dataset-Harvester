@@ -431,7 +431,7 @@ def test_revise_manifest_drained_counters_and_mode(tmp_path, monkeypatch):
 
     manifest = _read_manifest(tmp_path, "man")
     assert manifest["run"]["mode"] == "revise"
-    assert manifest["run"]["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live9"
+    assert manifest["run"]["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live10"
     assert manifest["categories"] == [
         {
             "category": "python",

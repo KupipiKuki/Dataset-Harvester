@@ -1073,8 +1073,9 @@ def test_harvester_version_bumped():
     """The version marker names the current code state; r6's literal pin
     moves with it in the same change. LIVE-8 = the P0/P1 remediation
     (revision pinning, split-role policy, export gate, stream
-    isolation, composite cache fingerprint)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live9"
+    isolation, composite cache fingerprint). live10 = SRC-RETIRE-1 (the
+    --retire-source exclusion lever + retired_sources ledger)."""
+    assert gh.HARVESTER_VERSION == "0.9.0-live10"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():

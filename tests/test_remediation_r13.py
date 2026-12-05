@@ -872,8 +872,10 @@ def test_migration_v4_to_v5_creates_cache_table(tmp_path):
     _seed_v4_db(db_path)
 
     # P0-3 (remediation report 2026-12-02) bumped the schema to v7
-    # (license_decisions); the pin follows the constant.
-    assert gh.SCHEMA_VERSION == 8
+    # (license_decisions), the iter-2 audit to v8 (split_role_decisions)
+    # and SRC-RETIRE-1 to v9 (retired_sources); the pin follows the
+    # constant.
+    assert gh.SCHEMA_VERSION == 9
     db = HarvesterStateDB(db_path)  # migrates: table created + version bumped
     tables = {
         row[0]

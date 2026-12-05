@@ -205,6 +205,23 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   accepted-verdict and EMPTY_DATASET schema_json as an INFORMATIONAL
   signal ("split" always, "config" only when chosen — never a status,
   never on LOAD_ERROR, whose error detail stands)).
+- Source retirement (SRC-RETIRE-1, operator ruling 2026-12-04, promotion
+  review): --retire-source DATASET --retire-note RATIONALE --retired-by
+  IDENTITY [--category CAT] is the exclusion lever the export surface
+  lacked: it removes every row of (dataset, category) from the category's
+  materialized train/eval views (atomic temp+rename rewrite, surviving
+  lines byte-for-byte verbatim including their own terminators) and
+  records the retirement in the retired_sources ledger (schema v9; the
+  revision current at retirement, rows removed per view, identity,
+  rationale, UTC timestamp). Staging files, sidecars and the quarantine
+  view are NOT touched (the --recover preserve-staging discipline); the
+  gate report gains a retired_sources section so a subsequent
+  --export-check shows the exclusion with its rationale and the retired
+  dataset is no longer a contributor (verdicts are per contributor found
+  IN the views — zero view rows means zero contributions). Offline,
+  lock-guarded (mode "retire-source"), idempotent (a re-retirement
+  removes 0 rows and leaves its ledger row untouched); exits after the
+  action, composable with nothing else.
 """
 
 import argparse
@@ -723,7 +740,16 @@ _KNOWN_STATUS_CODES = frozenset(
 #     until a decision scoped to (dataset, split) is recorded. Deliber-
 #     ately SEPARATE from `license_decisions`: a source split's training
 #     eligibility and a contributor's license are distinct reviews).
-SCHEMA_VERSION = 8
+# 9 = SRC-RETIRE-1 (operator ruling 2026-12-04, promotion review) source
+#     retirement ledger (`retired_sources` table; the established
+#     additive-table machinery carries the migration: CREATE TABLE IF NOT
+#     EXISTS in HarvesterStateDB.__init__ doubles as the v8 -> v9 step,
+#     an EXISTING database gains the empty ledger on open and user_ver-
+#     sion bumps under the existing version gate, a FRESH one is created
+#     at the current version — safe either way. The bump (rather than
+#     holding the version) follows the v7/v8 precedent so a v9 schema is
+#     recognizable from PRAGMA user_version alone).
+SCHEMA_VERSION = 9
 
 # R-9: coarse code-state marker for the run manifest. Bumped per
 # remediation task that changes observable behavior. R-16 -> "0.9.0-r16"
@@ -776,10 +802,15 @@ SCHEMA_VERSION = 8
 # and requires a reviewed training-role decision for unknown source
 # splits (holdout precedence enforced throughout, config overlap
 # included; `split_role_decisions` ledger, schema v8).
+# SRC-RETIRE-1 -> "0.9.0-live10" (operator ruling 2026-12-04, promotion
+# review: the --retire-source exclusion lever — `retired_sources` ledger
+# (schema v9), byte-verbatim atomic view-row removal, retired_sources
+# section in the export-gate report; staging/sidecars/quarantine un-
+# touched, idempotent, lock-guarded).
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-live9"
+HARVESTER_VERSION = "0.9.0-live10"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -1119,6 +1150,42 @@ class HarvesterStateDB:
                 decided_at TEXT NOT NULL,
                 note TEXT,
                 PRIMARY KEY (dataset_id, split)
+            )
+            """
+        )
+        # SRC-RETIRE-1 (operator ruling 2026-12-04, promotion review): the
+        # SOURCE-RETIREMENT ledger. One row per (dataset, category) the
+        # operator excluded from the exported corpus: the revision that
+        # was CURRENT at retirement (`sha` holds the STAGING SHA-KEY, the
+        # _dataset_sha_key form, mirroring license_decisions — evidence
+        # of what the corpus pointed at, not the row scope: retirement
+        # strips the dataset's rows at EVERY revision), the rows the
+        # lever removed per view, the operator identity, the rationale,
+        # and the UTC timestamp. Scoped (dataset, category) — NOT the
+        # revision: an exclusion is a corpus-membership decision.
+        # retired_by/note are NOT NULL by design: an exclusion without
+        # attributable rationale is not evidence (the CLI enforces it,
+        # this constraint re-pins it at the storage layer). CREATE TABLE
+        # IF NOT EXISTS doubles as the v8 -> v9 migration: an existing
+        # database gains the empty ledger on open (user_version bumps
+        # under the existing gate), a fresh one is created with it — the
+        # same additive pattern as license_decisions (v7) and
+        # split_role_decisions (v8). Rows are written ONLY by
+        # --retire-source (see _run_retire_source); the export gate reads
+        # the ledger and surfaces it, never mutates it. Staging is never
+        # deleted by a retirement (preserve-staging discipline, --recover).
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS retired_sources (
+                dataset_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                sha TEXT NOT NULL,
+                rows_removed_train INTEGER NOT NULL,
+                rows_removed_eval INTEGER NOT NULL,
+                retired_by TEXT NOT NULL,
+                note TEXT NOT NULL,
+                retired_at TEXT NOT NULL,
+                PRIMARY KEY (dataset_id, category)
             )
             """
         )
@@ -1592,6 +1659,131 @@ class HarvesterStateDB:
             "decided_at": row[2],
             "note": row[3],
         }
+
+    # ------------------- SRC-RETIRE-1 source-retirement ledger
+
+    def set_retired_source(
+        self,
+        dataset_id: str,
+        category: str,
+        sha: str,
+        rows_removed_train: int,
+        rows_removed_eval: int,
+        retired_by: str,
+        note: str,
+    ) -> None:
+        """
+        SRC-RETIRE-1: records (or re-records) the retirement of one
+        (dataset, category). The table's NOT NULL pair makes an
+        unattributable/unrationalized exclusion impossible; this
+        re-validates it for direct callers so a violation fails loudly,
+        not at COMMIT (the set_license_decision idiom). `sha` is the
+        revision CURRENT at retirement (staging sha-key form) — evidence,
+        not scope: the lever strips the dataset's rows at every revision.
+        Upsert on (dataset_id, category): a re-retirement that actually
+        removes rows (e.g. after a later harvest re-materialized them)
+        re-records the fresh counts/revision/timestamp; the lever's
+        idempotent no-op path never calls this at all (see
+        _run_retire_source), so a recorded event's evidence survives a
+        repeat invocation byte-for-byte.
+        """
+        if not str(dataset_id).strip() or not str(category).strip():
+            raise ValueError("retirement requires a non-blank dataset_id and category")
+        if not str(retired_by).strip():
+            raise ValueError("retirement requires a non-blank retired_by identity")
+        if not str(note).strip():
+            raise ValueError("retirement requires a non-blank rationale note")
+        if not str(sha).strip():
+            raise ValueError("retirement requires a non-blank revision sha-key")
+        for label, value in (
+            ("rows_removed_train", rows_removed_train),
+            ("rows_removed_eval", rows_removed_eval),
+        ):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(
+                    f"retirement {label} must be a non-negative integer, got {value!r}"
+                )
+        self.conn.execute(
+            """
+            INSERT INTO retired_sources
+                (dataset_id, category, sha, rows_removed_train, rows_removed_eval,
+                 retired_by, note, retired_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dataset_id, category) DO UPDATE SET
+                sha=excluded.sha,
+                rows_removed_train=excluded.rows_removed_train,
+                rows_removed_eval=excluded.rows_removed_eval,
+                retired_by=excluded.retired_by,
+                note=excluded.note,
+                retired_at=excluded.retired_at
+            """,
+            (
+                dataset_id,
+                category,
+                sha,
+                rows_removed_train,
+                rows_removed_eval,
+                retired_by,
+                note,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        self.conn.commit()
+
+    def get_retired_source(self, dataset_id: str, category: str) -> Optional[Dict[str, Any]]:
+        """The recorded retirement for (dataset, category), or None."""
+        row = self.conn.execute(
+            "SELECT sha, rows_removed_train, rows_removed_eval, retired_by, note, retired_at"
+            " FROM retired_sources WHERE dataset_id=? AND category=?",
+            (dataset_id, category),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "dataset_id": dataset_id,
+            "category": category,
+            "sha": row[0],
+            "rows_removed_train": row[1],
+            "rows_removed_eval": row[2],
+            "retired_by": row[3],
+            "note": row[4],
+            "retired_at": row[5],
+        }
+
+    def list_retired_sources(self, categories: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """
+        Every recorded retirement (optionally filtered to `categories`),
+        ordered (category, dataset_id) for a stable report section.
+        Read-only; the shape matches get_retired_source.
+        """
+        columns = (
+            "dataset_id, category, sha, rows_removed_train, rows_removed_eval,"
+            " retired_by, note, retired_at"
+        )
+        if categories:
+            placeholders = ", ".join("?" for _ in categories)
+            rows = self.conn.execute(
+                f"SELECT {columns} FROM retired_sources WHERE category IN ({placeholders})"
+                " ORDER BY category, dataset_id",
+                tuple(categories),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                f"SELECT {columns} FROM retired_sources ORDER BY category, dataset_id"
+            ).fetchall()
+        return [
+            {
+                "dataset_id": row[0],
+                "category": row[1],
+                "sha": row[2],
+                "rows_removed_train": row[3],
+                "rows_removed_eval": row[4],
+                "retired_by": row[5],
+                "note": row[6],
+                "retired_at": row[7],
+            }
+            for row in rows
+        ]
 
     # ------------------------------------------- R-13 (Opt-1) schema-map cache
 
@@ -7516,6 +7708,16 @@ def build_export_gate_report(
       (dataset, split) in the `split_role_decisions` ledger before the
       license verdict is consulted (SPLIT_ROLE_UNREVIEWED /
       SPLIT_ROLE_BLOCKED).
+    - SRC-RETIRE-1 (operator ruling 2026-12-04): the report carries a
+      top-level `retired_sources` section — every `retired_sources`
+      ledger row whose category is in scope (dataset, category, revision
+      at retirement, rows removed per view, retired_by, note,
+      retired_at). A retirement deletes the dataset's view rows, so it
+      no longer GROUPS as a contributor (verdicts are per (dataset,
+      revision) found in the views); the section keeps the exclusion and
+      its rationale visible to the promotion decision beside the
+      verdicts. Read-only: the gate never mutates the ledger, and an
+      empty ledger yields an empty section (the key is always present).
     """
     report: Dict[str, Any] = {
         "schema": EXPORT_GATE_SCHEMA_VERSION,
@@ -7529,6 +7731,8 @@ def build_export_gate_report(
         "contributors_blocked": 0,
         "rows_considered": 0,
         "view_failures_total": 0,
+        # SRC-RETIRE-1: filled after the category pass (see the docstring).
+        "retired_sources": [],
     }
     all_resolved = True
     for cat in categories:
@@ -7663,6 +7867,12 @@ def build_export_gate_report(
             all_resolved = False
             report["view_failures_total"] = report.get("view_failures_total", 0) + len(view_failures)
         report["categories"][cat] = cat_report
+    # SRC-RETIRE-1: surface the recorded exclusions for the scoped
+    # categories (state + staging + sidecars may all still exist behind a
+    # retirement — what makes a dataset a NON-contributor is its absent
+    # view rows; the ledger section is where the promotion decision reads
+    # the exclusion and its rationale).
+    report["retired_sources"] = state_db.list_retired_sources(categories)
     return report, all_resolved
 
 
@@ -7783,6 +7993,221 @@ def _run_decide_split_role(
     return 0
 
 
+# ---------------------------------------------------------------------------
+# SRC-RETIRE-1 (operator ruling 2026-12-04, promotion review): the
+# --retire-source exclusion lever. Escalation 2 of the production
+# requalification report ruled 9 contributors (8 upstream train-split
+# removals, 1 model rejection — 532 legacy rows) EXCLUDED from the
+# release inventory; no CLI command removed a source's rows from the
+# exported views, so the export gate kept reporting them as blocked.
+# This lever executes an exclusion:
+#
+#   SCOPE. One (dataset, category) per invocation, scoped by --category
+#   (default: every configured category — one ledger row per category
+#   the dataset actually contributes to or is known in).
+#
+#   VIEWS. The train/eval view files are the export surface; the gate
+#   groups contributors FROM the views, so removing the dataset's rows
+#   makes it a non-contributor (state row, staging and sidecars may all
+#   remain — the views are the authority for membership). The rewrite is
+#   a LINE-LEVEL filter over the raw bytes: a row is removed exactly
+#   when its JSON parses to an object whose str(source_dataset) equals
+#   the dataset id (the gate's own grouping key); EVERY surviving seg-
+#   ment — other datasets' rows, blank lines, torn/non-JSON lines, even
+#   an undecodable byte run — is written back VERBATIM, terminators
+#   included (\r\n / \r / \n per the newline-exact reader model), so the
+#   line-ending discipline of the file is preserved byte-for-byte. The
+#   write is the established atomic discipline (sibling .tmp + flush +
+#   fsync + os.replace, the _atomic_write_jsonl/_atomic_write_lines
+#   family); the binary write is deliberate — _atomic_write_jsonl would
+#   re-serialize records (losing key order and byte identity of any
+#   foreign line) and _atomic_write_lines would normalize terminators —
+#   both violate the verbatim requirement. A file with nothing to remove
+#   is NOT rewritten at all (idempotency, and no crash-window churn); a
+#   file whose every row retires becomes EMPTY, never deleted (an empty
+#   readable view is valid to the gate — VIEW_MISSING would block).
+#
+#   LEDGER. Every executed retirement records one `retired_sources` row
+#   (revision current at retirement, rows removed per view, identity,
+#   rationale, UTC timestamp). A re-retirement that removes 0 rows and
+#   finds its ledger row is a pure no-op: no rewrite, no ledger touch —
+#   the original event's evidence survives the repeat invocation.
+#
+#   PRESERVES (the --recover discipline): staging files, provenance
+#   sidecars, the quarantine view (quarantine.jsonl / staging/
+#   quarantine), revised.jsonl and the state rows — retirement is an
+#   EXPORT-EXCLUSION, not a deletion of acquired content. Documented
+#   boundary (RISK, stated honestly): a LATER harvest's compaction
+#   rebuilds the views from staging and would re-materialize the retired
+#   dataset's rows; the lever is therefore executed AFTER the final
+#   harvest of the release line (the ruling's order: retire -> check ->
+#   promote), and the gate report's retired_sources section is where an
+#   operator cross-checks that the exclusion still holds before
+#   promotion. Hardening compaction against the ledger is deliberately
+#   NOT part of this task's scope.
+#
+#   EXECUTION. Offline (no Hub, no LLM), under the run lockfile with its
+#   own mode name ("retire-source" — a held harvest lock refuses with
+#   RUN_EXIT_LOCKED like every other mutating action), standalone: it
+#   exits after the retirement and composes with nothing else, like
+#   --recover. --retire-note and --retired-by are REQUIRED: an exclusion
+#   without attributable rationale is not evidence.
+# ---------------------------------------------------------------------------
+
+
+def _retire_strip_view_rows(path: Path, dataset_id: str) -> Tuple[int, List[str]]:
+    """
+    One view file's line-level retirement filter (see the SRC-RETIRE-1
+    block above): removes every line whose JSON object's
+    str(source_dataset) equals dataset_id (the export gate's own
+    contributor key), atomically rewrites the file with every surviving
+    segment byte-for-byte verbatim (content AND its own terminator —
+    the newline-exact \r\n / \r / \n model of the record readers), and
+    returns (rows_removed, sha fields of the removed rows in file order).
+    Missing file or nothing to remove -> (0, []) WITHOUT a rewrite.
+    Lines that do not decode/parse, or parse to a non-object, can never
+    be attributed to the dataset and are preserved verbatim.
+    """
+    if not path.exists():
+        return 0, []
+    data = path.read_bytes()
+    # Split into (content, terminator) segments — the exact inverse of
+    # the writer's line model, terminators attached, so a rewrite can
+    # reproduce every surviving segment byte-for-byte.
+    segments: List[Tuple[bytes, bytes]] = []
+    i, n = 0, len(data)
+    while i < n:
+        j = i
+        while j < n and data[j] not in (0x0A, 0x0D):
+            j += 1
+        if j < n:
+            if data[j] == 0x0D and j + 1 < n and data[j + 1] == 0x0A:
+                term = data[j : j + 2]
+            else:
+                term = data[j : j + 1]
+            segments.append((data[i:j], term))
+            i = j + len(term)
+        else:
+            segments.append((data[i:j], b""))
+            i = n
+    kept: List[bytes] = []
+    removed = 0
+    shas: List[str] = []
+    for content, term in segments:
+        stripped = content.strip()
+        matched = False
+        sha_field: Optional[str] = None
+        if stripped:
+            try:
+                rec = json.loads(stripped.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                rec = None
+            if isinstance(rec, dict) and str(rec.get("source_dataset")) == dataset_id:
+                matched = True
+                if isinstance(rec.get("sha"), str) and rec["sha"].strip():
+                    sha_field = rec["sha"].strip()
+        if matched:
+            removed += 1
+            if sha_field is not None:
+                shas.append(sha_field)
+        else:
+            kept.append(content + term)
+    if not removed:
+        return 0, []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as fh:  # binary on purpose: zero translation
+        for segment in kept:
+            fh.write(segment)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    return removed, shas
+
+
+def _run_retire_source(
+    args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
+) -> int:
+    """
+    --retire-source: remove (dataset, category) from the exported
+    train/eval views and record the exclusion in the retired_sources
+    ledger (see the SRC-RETIRE-1 block above). Offline, lock-guarded,
+    idempotent, standalone; exits 0 after the action (RUN_EXIT_LOCKED
+    when another run holds the lockfile — nothing is removed then).
+    """
+    ds_id = str(args.retire_source)
+    note = str(args.retire_note or "").strip()
+    retired_by = str(args.retired_by or "").strip()
+    if not note:
+        raise ValueError('--retire-source requires a non-blank --retire-note "<rationale>"')
+    if not retired_by:
+        raise ValueError('--retire-source requires a non-blank --retired-by "<identity>"')
+    lock_path = _run_lock_path(global_cfg)
+    if not _acquire_run_lock(lock_path, "retire-source"):
+        return RUN_EXIT_LOCKED
+    state_db = HarvesterStateDB(global_cfg["state_db"])
+    try:
+        out_root = Path(global_cfg["output_dir"])
+        total_removed = 0
+        recorded = 0
+        for cat in target_cats:
+            cat_dir = out_root / cat
+            train_removed, train_shas = _retire_strip_view_rows(cat_dir / "train.jsonl", ds_id)
+            eval_removed, eval_shas = _retire_strip_view_rows(cat_dir / "eval.jsonl", ds_id)
+            removed = train_removed + eval_removed
+            existing = state_db.get_retired_source(ds_id, cat)
+            if removed == 0 and existing is not None:
+                # The idempotent no-op: views already exclude the dataset
+                # and the ledger holds the event. Touch nothing — the
+                # original evidence stands unchanged.
+                LOG.info(
+                    f"RETIRE {ds_id} [{cat}]: already retired"
+                    f" ({existing['retired_at']}, by {existing['retired_by']}) —"
+                    " 0 row(s) removed, ledger unchanged (idempotent no-op)."
+                )
+                continue
+            state_row = state_db.dataset_row(ds_id, cat)
+            if removed == 0 and existing is None and state_row is None:
+                # The dataset contributes nothing to this category and
+                # the category knows it neither (no state row, no prior
+                # retirement) — recording a phantom exclusion row would
+                # pollute the ledger; sweep-scope calls simply skip.
+                continue
+            row_shas = train_shas + eval_shas
+            if state_row is not None:
+                sha_key = _dataset_sha_key(state_row.get("sha"))
+            else:
+                sha_key = _dataset_sha_key(row_shas[0] if row_shas else None)
+            state_db.set_retired_source(
+                ds_id, cat, sha_key, train_removed, eval_removed, retired_by, note
+            )
+            recorded += 1
+            total_removed += removed
+            LOG.info(
+                f"RETIRED {ds_id} [{cat}] revision {sha_key}: removed"
+                f" {train_removed} train + {eval_removed} eval row(s) from the"
+                " exported views — staging, sidecars and the quarantine view"
+                f" untouched; recorded in retired_sources by {retired_by}."
+            )
+        if recorded == 0:
+            LOG.info(
+                f"RETIRE {ds_id}: nothing to retire in the scoped categories"
+                f" ({len(target_cats)} checked — no view rows and no state row"
+                " or a retirement already stands; the lever is idempotent)."
+            )
+        else:
+            LOG.info(
+                f"RETIRE {ds_id}: {total_removed} row(s) removed from the"
+                f" exported views across {recorded} category(ies). The next"
+                " --export-check no longer counts the dataset as a contributor"
+                " and surfaces the retirement with its rationale."
+            )
+    finally:
+        state_db.close()
+        _release_run_lock(lock_path)
+    return 0
+
+
 def _run_export_check(
     args: argparse.Namespace, global_cfg: Dict[str, Any], target_cats: List[str]
 ) -> int:
@@ -7811,6 +8236,14 @@ def _run_export_check(
             f" {report['contributors_blocked']} blocked, {report['rows_considered']}"
             f" row(s) considered -> {report_path}"
         )
+        if report["retired_sources"]:
+            # SRC-RETIRE-1: retirements are visible on the console too —
+            # a blocked/allowed verdict list alone would silently omit
+            # the excluded sources from the operator's view.
+            LOG.info(
+                f"Export gate: {len(report['retired_sources'])} retired source(s)"
+                " recorded in the ledger (report retired_sources section)."
+            )
         if not all_resolved:
             for cat in sorted(report["categories"]):
                 cat_report = report["categories"][cat]
@@ -7886,7 +8319,11 @@ def run(argv: Optional[List[str]] = None) -> int:
     cached verdicts (optionally scoped by --dataset), --no-schema-cache
     bypasses cache reads for one harvest run, --list-deadletters is
     the read-only inventory, --unlock removes a (stale or otherwise)
-    lock and exits.
+    lock and exits. SRC-RETIRE-1 adds the export-exclusion lever:
+    --retire-source DATASET --retire-note RATIONALE --retired-by
+    IDENTITY strips the dataset's rows from the category's exported
+    train/eval views, records the retired_sources ledger row, and exits
+    (see _run_retire_source).
     """
     parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
     parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
@@ -8027,6 +8464,42 @@ def run(argv: Optional[List[str]] = None) -> int:
         default=None,
         help="The source split name for --decide-split-role.",
     )
+    parser.add_argument(
+        "--retire-source",
+        type=str,
+        default=None,
+        metavar="DATASET_ID",
+        help="SRC-RETIRE-1 operator exclusion: remove every (DATASET_ID,"
+        " category) row from the category's exported train/eval VIEWS (atomic"
+        " rewrite; every surviving line stays byte-for-byte verbatim, term-"
+        " inators included) and record the retirement in the retired_sources"
+        " ledger with --retire-note RATIONALE and --retired-by IDENTITY (both"
+        " required). Staging files, provenance sidecars and the quarantine"
+        " view are NOT touched (preserve-staging discipline, like --recover);"
+        " the next --export-check no longer counts the dataset as a"
+        " contributor and surfaces the retirement with its rationale. Scope"
+        " with --category (default: every category; one ledger row per"
+        " category actually holding the dataset). Offline, idempotent (re-"
+        " retiring an already-retired dataset is a 0-row no-op that leaves"
+        " the ledger untouched), lock-guarded. Exits after the retirement;"
+        " combine with nothing else.",
+    )
+    parser.add_argument(
+        "--retire-note",
+        type=str,
+        default=None,
+        metavar="RATIONALE",
+        help="SRC-RETIRE-1: non-blank exclusion rationale stored with the"
+        " --retire-source ledger row and surfaced in the export-gate report.",
+    )
+    parser.add_argument(
+        "--retired-by",
+        type=str,
+        default=None,
+        metavar="IDENTITY",
+        help="SRC-RETIRE-1: non-blank operator identity recorded on the"
+        " --retire-source ledger row.",
+    )
     args = parser.parse_args(argv)
 
     # R-14: loud flag validation before any work — the same pre-work
@@ -8144,6 +8617,11 @@ def run(argv: Optional[List[str]] = None) -> int:
         return _run_decide_license(args, global_cfg, target_cats)
     if args.decide_split_role is not None:
         return _run_decide_split_role(args, global_cfg, target_cats)
+    # SRC-RETIRE-1: the retirement lever — a standalone lock-guarded
+    # action in the same family (it exits after the exclusion; with the
+    # documented "combine with nothing else" contract of --recover).
+    if args.retire_source is not None:
+        return _run_retire_source(args, global_cfg, target_cats)
     if args.export_check:
         return _run_export_check(args, global_cfg, target_cats)
 

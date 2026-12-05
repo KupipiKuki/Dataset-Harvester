@@ -216,13 +216,14 @@ def test_canonical_key_pure_and_idempotent():
 def test_fresh_db_sets_current_schema_and_creates_canonical_owner(tmp_path):
     """Opening a fresh DB creates the canonical_owner table and stamps
     the current schema version (PRAGMA user_version). P0-3 (remediation
-    report 2026-12-02) bumped the schema to v7 (license_decisions) and the
-    iter-2 audit (P0P1-2026-12-02_iter1 F3) to v8 (split_role_decisions);
-    the pin follows the constant."""
-    assert gh.SCHEMA_VERSION == 8
+    report 2026-12-02) bumped the schema to v7 (license_decisions), the
+    iter-2 audit (P0P1-2026-12-02_iter1 F3) to v8 (split_role_decisions)
+    and SRC-RETIRE-1 to v9 (retired_sources); the pin follows the
+    constant."""
+    assert gh.SCHEMA_VERSION == 9
     db = HarvesterStateDB(str(tmp_path / "state.db"))
     version = db.conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == gh.SCHEMA_VERSION == 8
+    assert version == gh.SCHEMA_VERSION == 9
     tables = {
         row[0]
         for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
