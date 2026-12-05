@@ -508,7 +508,7 @@ Rules:
 | **9-source retirement execution** | ✅ executed 2026-12-04 on the candidate — 532 rows removed, **31,647 remain**; DB v9, 9 ledger rows; gate exit 3 with the 5 window misses | evidence `qa_qc/reports/SRC-RETIRE-1_execution.md`; next: 5-source ruling |
 | **DUP-CHECK-1** | ✅ committed `34b9de3`; QAQC PASS (28/28 tests); auditor APPROVE (0 required changes) — read-only `--duplicate-report` ready | run on the candidate; then use the profile for the 5-source deferral |
 | **DEFER-UNVERIFIED-1** | ✅ committed `7820d11`; QAQC iter2 PASS (FAIL-1 closed); auditor APPROVE (0 required changes) — recoverable archive + `deferred_sources` ledger ready | none — closed |
-| **5-source deferral execution** | next — archive the 5 blocked sources' 2,310 rows with the candidate duplicate profile, remove from the release views | operator/architect: run `--defer-source` ×5, then `--export-check` (expected 29,337 rows, exit 0) |
-| Post-cycle | owner decisions: 70 question-header overlaps, live harvest, module split, external auditor package | `PROJECT_STATE_HANDOFF.md` §8; `qa_qc/reports/PRODUCTION_REQUALIFICATION_operator_report.md` §6 |
+| **5-source deferral execution** | ✅ executed 2026-12-05 — 2,310 rows archived, **29,337 remain**; DB v10, 5 deferred + 9 retired; gate **exit 0** (0 blocked, 0 view failures) | evidence `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` |
+| Post-cycle | owner decision: 68 distinct train/eval header overlaps (electrical boilerplate pair driver); then promotion; live harvest, module split, external auditor package | `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` §8; `PROJECT_STATE_HANDOFF.md` §8 |
 
 The overall project state is in `PROJECT_STATE_HANDOFF.md`.

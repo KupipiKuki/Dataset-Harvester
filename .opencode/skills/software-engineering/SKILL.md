@@ -227,5 +227,6 @@ next task unless its scope is independent and the user's request implies it.
 | **9-source retirement execution on the candidate** | ✅ executed — 532 rows removed, **31,647 remain**; gate exit 3 with 5 window misses | owner ruling on the 5 misses + 70 overlaps |
 | **DUP-CHECK-1** — read-only duplicate audit (exact/target/header/near, per-source/cross-category) | ✅ DONE `34b9de3`; QAQC PASS, auditor APPROVE | run on the candidate; then the deferral |
 | **DEFER-UNVERIFIED-1** — archive the 5 blocked sources + `deferred_sources` ledger | ✅ DONE `7820d11`; QAQC iter2 PASS, auditor APPROVE | execute on the candidate |
-| **5-source deferral execution** — archive 2,310 rows, remove from views | next | architect/operator: `--defer-source` x5 + `--export-check` (expected 29,337 rows, exit 0) |
-| Promotion ruling — 70 train/eval question-header overlaps | open | owner decision: accept as-is (recommended: 69 distinct headers + electrical boilerplate note) or filter/dedupe before release |
+| **5-source deferral execution** — archive 2,310 rows, remove from views | ✅ executed 2026-12-05 — **29,337 remain**, gate exit 0 (0 blocked, 0 view failures) | evidence `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` |
+| Promotion ruling — 68 train/eval question-header overlaps | open | owner decision: accept as-is (recommended: 68 distinct + electrical boilerplate note) or filter/dedupe before release |
+| **Promotion** — 29,337-row candidate | ready after the header ruling | package + release (9 retired + 5 deferred exclusions recorded) |
