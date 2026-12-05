@@ -234,7 +234,7 @@ next task unless its scope is independent and the user's request implies it.
 | **HARDEN-1** — exclusion-ledger durability at compaction | ✅ DONE `12b5e5d`; QAQC PASS, auditor APPROVE (iter2) | none — closed |
 | **HARDEN-2** — archive-first deferral ordering + crash recovery | ✅ DONE `3bec7b6`; QAQC PASS, auditor APPROVE (0 required changes) | none — closed |
 | **Read-only verification/reviews** — deferred/retired re-check, license, fingerprint docs | ✅ DONE 2026-12-05 — 5 deferred still have train splits; 8 retired still no train; license private-path recommended; docs recorded | `OUTSTANDING_ITEMS_2026-12-05.md` |
-| **Publication** — package destination/access | ⏳ **owner decision** — private artifact (recommended) / public code-only / public corpus (legal sign-off) | `RELEASE_PUBLICATION_CHECKLIST_2026-12-05.md` |
+| **Publication** — package destination/access | ✅ **PUBLISHED private/internal (staged)** 2026-12-05 — zip `ddd286b7…` in `release/private/R-2026-12-05/`; no public corpus; final internal-store copy is an ops step | `PUBLICATION_RECORD_2026-12-05.md` |
 | **Promotion review remediation** | ✅ approved — HOLD resolved; frozen DB recovered/verified, replay exit 0; header denominator corrected | none — closed |
 | **Auditor re-review** | ✅ **APPROVE_PROMOTION** 2026-12-05 — required changes none | none — closed |
 | **PRODUCTION_REQUALIFICATION handoff** | ✅ verified complete 2026-12-05 — final return `READY_FOR_PROMOTION_REVIEW`; 58 license decisions reconciled | none — closed |

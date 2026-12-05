@@ -484,3 +484,9 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - **Package:** built/verified; HARDEN-1/2 post-date it but are corpus-neutral (29,337 rows/hashes unchanged); a metadata-only live14 refresh is optional.
 - **Publication:** `RELEASE_PUBLICATION_CHECKLIST_2026-12-05.md` — owner chooses private artifact (recommended) / public code-only / public corpus (legal sign-off). This is the only open decision.
 - **All other items** are closed or explicitly deferred with rationale: header 68 accepted; 37 generic targets closed; freshness auditor stub (D-6); NEAR-3/SPLIT-1 deferred; r14 monitored; reproducibility documented; recovery-hardening observations future. Register: `qa_qc/reports/OUTSTANDING_ITEMS_2026-12-05.md`.
+
+## PUBLICATION — R-2026-12-05 — PRIVATE / INTERNAL — 2026-12-05
+- **Owner decision:** private/internal artifact; no public corpus redistribution. Verified zip `R-2026-12-05.zip` sha256 `ddd286b74b2f4c926d053bead7bf1d5f0825c79aa7f1baebf4a492dff2b22b39`, staged at `release/private/R-2026-12-05/`; package 31 files, `SHA256SUMS` 30/0, zip test clean, 29,337 rows / 90 sources, frozen DB `a46f5997…`, auditor `APPROVE_PROMOTION`.
+- **Access:** owner-controlled internal NCM use; per-source `sources.json`/`LICENSES.md` travel with the corpus; 53 missing-license + 5 custom sources remain under the accepted owner policy (public corpus would need separate legal sign-off).
+- **Status:** **PUBLISHED_PRIVATE (staged)**; final copy to the designated internal store is an ops step (record destination/URL when known). The package is immutable; future changes are a new generation. The 5 deferred archives remain the pending register; the 9 retired sources remain excluded.
+- **Evidence:** `qa_qc/reports/PUBLICATION_RECORD_2026-12-05.md`, `RELEASE_PUBLICATION_CHECKLIST_2026-12-05.md`, `LICENSE_COMPLIANCE_REVIEW_2026-12-05.md`, `OUTSTANDING_ITEMS_2026-12-05.md`.
