@@ -230,6 +230,7 @@ next task unless its scope is independent and the user's request implies it.
 | **5-source deferral execution** — archive 2,310 rows, remove from views | ✅ executed 2026-12-05 — **29,337 remain**, gate exit 0 (0 blocked, 0 view failures) | evidence `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` |
 | Promotion ruling — 68 train/eval question-header overlaps | ✅ accepted 2026-12-05 — 68 distinct + electrical boilerplate note; no filter | `qa_qc/reports/PROMOTION_RULING_2026-12-05.md` |
 | **Promotion** — 29,337-row candidate | ✅ **APPROVED 2026-12-05** — auditor re-review APPROVE_PROMOTION; frozen DB `a46f5997…`, gate replay exit 0, refrozen fingerprint `6b3c169a…` | release packaging |
+| **Release package R-2026-12-05** | ✅ **BUILT / VERIFIED** — 29,337 rows, 90 sources; zip `ddd286b7…`; SHA256SUMS 30/0; exclusions 9 retired/5 deferred | outstanding items review |
 | **Promotion review remediation** | ✅ approved — HOLD resolved; frozen DB recovered/verified, replay exit 0; header denominator corrected | none — closed |
 | **Auditor re-review** | ✅ **APPROVE_PROMOTION** 2026-12-05 — required changes none | none — closed |
 | **PRODUCTION_REQUALIFICATION handoff** | ✅ verified complete 2026-12-05 — final return `READY_FOR_PROMOTION_REVIEW`; 58 license decisions reconciled | none — closed |
