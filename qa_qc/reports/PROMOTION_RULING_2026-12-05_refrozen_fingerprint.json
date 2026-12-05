@@ -1,0 +1,204 @@
+{
+  "candidate": "O:\\Data\\Programming\\Github\\DatasetHarvester_Ops\\PRODUCTION_REQUALIFICATION_2026-12-03\\candidate",
+  "views": {
+    "python": {
+      "train": {
+        "rows": 12073,
+        "sha256": "e09d270cbf6e9f3a7c3f46657012f34b2f52b990c7d7d7ef0db2a097cda6b0dd",
+        "bytes": 11554133
+      },
+      "eval": {
+        "rows": 1349,
+        "sha256": "896a614dfc17f842fe8a285d5a2217a24e2de9069fd42772d3ba86c641eb0bf4",
+        "bytes": 1324129
+      }
+    },
+    "physics": {
+      "train": {
+        "rows": 3795,
+        "sha256": "3955df3d205fc16147802fcb602e8299cc46ab87a88dcbb24705c38af9b68ce8",
+        "bytes": 3535674
+      },
+      "eval": {
+        "rows": 405,
+        "sha256": "df525d9a0a8a46579e5f2b139defeb060dfb9c82d2ec5849a40f758080285ebc",
+        "bytes": 383195
+      }
+    },
+    "chemistry": {
+      "train": {
+        "rows": 4338,
+        "sha256": "042844fa23e08362a50850ba60cc09f162e5502e33414a84ba1c13a687d17b8a",
+        "bytes": 3498977
+      },
+      "eval": {
+        "rows": 450,
+        "sha256": "c8494e4f1290b7f4f213d01e6080db4b404b8d77533291f2fe470897f7ddee61",
+        "bytes": 370704
+      }
+    },
+    "biology": {
+      "train": {
+        "rows": 3136,
+        "sha256": "4bcde49271bd58861ae822a11abed944687e306e2c4e942791b451150676134e",
+        "bytes": 1897454
+      },
+      "eval": {
+        "rows": 299,
+        "sha256": "34fc9f27181d94c4f056e3327f041141665d78adc782022334b1e577dd9dd562",
+        "bytes": 196017
+      }
+    },
+    "electrical": {
+      "train": {
+        "rows": 3172,
+        "sha256": "58116b053d66bed1a2857c905a92c4f3f2d37f7a0667402ca48fe56ff5f47976",
+        "bytes": 2298812
+      },
+      "eval": {
+        "rows": 320,
+        "sha256": "3b80366dd0499411364c6b68e6c575c6576cb7c9e963b8c0d47d5bc53e8189b5",
+        "bytes": 229473
+      }
+    }
+  },
+  "archives": {
+    "biology\\deferred\\maximkayo_biology_default_guacomole__abf6e4e15b@50257098bad1bd9aa246d6e1b1bb2b6bf6416e49__20261205T063710923750Z.jsonl": {
+      "sha256": "7ea6b70e1576464d96b2af02d08237273c7c9c717b04a0693c2ef61a913960bc",
+      "bytes": 202248
+    },
+    "python\\deferred\\code-rag-bench_github-repos-python__3c199f6045@307ea799bf6fc64ca1145e51f0dd27e5c91f0fe3__20261205T063702820768Z.jsonl": {
+      "sha256": "40690c88e9b0083ffa90ea38e47d97f1240f1f8e577069b520081945f5158784",
+      "bytes": 386379
+    },
+    "python\\deferred\\CodeT5SmallCAPS_CAPS_Python__22731b252a@70d4d73872f42366c00cddbc578259ad386ea715__20261205T063659148324Z.jsonl": {
+      "sha256": "c239162fc90bc8c00acd795e4862ab2f24e6e208a40ec89340d30e0519699fe4",
+      "bytes": 408975
+    },
+    "python\\deferred\\dlface_python_code_starcoder_completion__5c8f2d0859@2c45829c93ce314ef834001d9156e96ea06cf522__20261205T063706173351Z.jsonl": {
+      "sha256": "21310233009b345ad5edb91c0557fadb90bfa324466d4590b792c594b5b12ae4",
+      "bytes": 506303
+    },
+    "python\\deferred\\vlinhd11_python-github-code__72bc1436bb@84c218c95d90a238774bb8735b6f792cc4e6dfac__20261205T063709003788Z.jsonl": {
+      "sha256": "e5b92e67e82c0c5663fdb152ce8632d79214c8fbe790c40b1beceae44416e294",
+      "bytes": 404165
+    }
+  },
+  "gate": {
+    "sha256": "6f8b021250eb7864f01c49c9e02bb010fff04b3ee035cabcfb8e202bc4e38efc",
+    "rows": 29337,
+    "contributors": 90,
+    "blocked": 0,
+    "view_failures": 0,
+    "retired": 9,
+    "deferred": 5
+  },
+  "db": {
+    "original_fingerprint_sha256": "a46f59971ee85f6a2f95b51684f730183b9c743d15653be51102c08e5f400f93",
+    "frozen_backup_sha256": "a46f59971ee85f6a2f95b51684f730183b9c743d15653be51102c08e5f400f93",
+    "frozen_backup_path": "O:\\Data\\Programming\\Github\\DatasetHarvester_Ops\\PRODUCTION_REQUALIFICATION_2026-12-03\\candidate\\frozen_harvester_state_v10.db",
+    "live_file_sha256": "7ca005c93dc7d0bfc4984343c0eac337ce1a446ddea86ad62a25fe65014bb0a0",
+    "user_version": 10,
+    "retired_rows": 9,
+    "deferred_rows": 5,
+    "logical_digests": {
+      "harvested_datasets": {
+        "rows": 279,
+        "sha256": "7684a30d8a914861f0dd6a94caf6c2a8d9e5d313b2927ee0574949d95bde89cb"
+      },
+      "license_decisions": {
+        "rows": 58,
+        "sha256": "b91e25e285d269d86af1798f0db2d9421a561db5aca16e01fd4f948682b3ceb7"
+      },
+      "split_role_decisions": {
+        "rows": 1,
+        "sha256": "fa5c2e846a4d748c9d72735daadffce14edfcf056c7928c39b8913a50b1cd88b"
+      },
+      "retired_sources": {
+        "rows": 9,
+        "sha256": "74e40a5a2e4789df79fdd431373bdd341a9fc0b80f874614ba0eae43db68b465"
+      },
+      "deferred_sources": {
+        "rows": 5,
+        "sha256": "a85be4614ad14218ce8e5cc5a83482e2ced69d05c9b3eca9684fd0e3c2b9e74f"
+      },
+      "content_index": {
+        "rows": 32251,
+        "sha256": "31e9cd98cc337c2d51891910aff7de03906b43858f7244c6c66a28acb5eb8130"
+      },
+      "content_category": {
+        "rows": 32295,
+        "sha256": "74db642db9c39e93bfd784e4c776bcc4351bbd4abd4d21c56cc8b068f8e0add8"
+      },
+      "canonical_owner": {
+        "rows": 31218,
+        "sha256": "2d062a1d45417b7147ac22c797be43115ab97c7ae8701f26c40351629b4f0509"
+      },
+      "schema_map_cache": {
+        "rows": 326,
+        "sha256": "c84d1b578cceadcfe604e2ea7c172ca2576d7945e9522046950c9ea07cd91766"
+      },
+      "harvest_meta": {
+        "rows": 6,
+        "sha256": "47c79921ce149689de6bf5e2bbbdb714031fb9c0b0ad3de44c816a274f285637"
+      }
+    },
+    "live_equals_frozen_logically": true,
+    "note": "The original fingerprint's DB hash was computed on a consistent SQLite backup, not the live file. The live file differs at the byte level (SQLite backup page/header layout) but all ten table digests and row counts are identical. A preserved frozen backup reproduces the recorded hash exactly; the gate replays against the frozen DB and the checked output tree."
+  },
+  "duplicate_report": {
+    "sha256": "023e5e01ef1ca694b2f893d99e73e16cc1ca68776f74921b767db4ff912170cb",
+    "rows": 29337,
+    "classes": {
+      "exact_record": {
+        "pairs": 0,
+        "rows_with_duplicates": 0
+      },
+      "target": {
+        "pairs": 37,
+        "rows_with_duplicates": 50
+      },
+      "header": {
+        "pairs": 68114,
+        "rows_with_duplicates": 1164
+      },
+      "near": {
+        "pairs": 1727,
+        "rows_with_duplicates": 750
+      }
+    },
+    "threshold": 0.9
+  },
+  "total_rows": 29337,
+  "harvest_manifest": {
+    "sha256": "e9f62b28d3228a1d70435a9aec50e28712795718957ae59a0aa64612991e47b5",
+    "bytes": 19166
+  },
+  "tree_files": 300,
+  "tree_sha256": "0b62d951e8c2c192bc1d34f3af1f94a9a09db6567a6af43c6d2f011afb0afa5a",
+  "supersedes": "promotion_readiness_fingerprint.json (same views/archives/gate/duplicate/tree; DB identity clarified)",
+  "corrected_at": "2026-12-05T12:03Z",
+  "gate_replay": {
+    "scope": "frozen DB + full checked output tree (views + staging + sidecars)",
+    "exit": 0,
+    "rows": 29337,
+    "contributors": 90,
+    "blocked": 0,
+    "view_failures": 0,
+    "retired": 9,
+    "deferred": 5,
+    "report_sha256": "e897abcc60cc560ce95fdfcd2efc02de8775be106cd25a93ce062703d6a51791",
+    "replay_dir": "O:\\Data\\Programming\\Github\\DatasetHarvester_Ops\\PRODUCTION_REQUALIFICATION_2026-12-03\\evidence\\promotion_replay_full_20261205T120312Z",
+    "note": "A views-only replay correctly blocked all 90 contributors as LEGACY_PROVENANCE because the gate also requires the staging provenance sidecars; the full-tree replay passes."
+  },
+  "header_denominator": {
+    "distinct_header_values": 68,
+    "all_pairs": 68114,
+    "cross_split_pairs": 11356,
+    "electrical_boilerplate_pairs": 10527,
+    "electrical_share_of_cross_split": 0.927,
+    "electrical_variant_pairs": 450,
+    "combined_share_of_cross_split": 0.967,
+    "note": "The 68 distinct acceptance stands; the all-pairs total is 68,114, while the electrical boilerplate share is measured against the 11,356 train/eval pairs."
+  }
+}

@@ -229,5 +229,6 @@ next task unless its scope is independent and the user's request implies it.
 | **DEFER-UNVERIFIED-1** — archive the 5 blocked sources + `deferred_sources` ledger | ✅ DONE `7820d11`; QAQC iter2 PASS, auditor APPROVE | execute on the candidate |
 | **5-source deferral execution** — archive 2,310 rows, remove from views | ✅ executed 2026-12-05 — **29,337 remain**, gate exit 0 (0 blocked, 0 view failures) | evidence `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` |
 | Promotion ruling — 68 train/eval question-header overlaps | ✅ accepted 2026-12-05 — 68 distinct + electrical boilerplate note; no filter | `qa_qc/reports/PROMOTION_RULING_2026-12-05.md` |
-| **Promotion** — 29,337-row candidate | ✅ **PROMOTION_READY** — frozen fingerprint; 9 retired + 5 deferred recorded | package/release; deferred verification is a future pass |
+| **Promotion** — 29,337-row candidate | ⛔ **ON HOLD** — auditor review: DB fingerprint mismatch; frozen DB recovered/verified, replay exit 0; refrozen fingerprint | independent re-review before promotion |
+| **Promotion review remediation** | ✅ reconciled 2026-12-05 — frozen DB `a46f5997…`, live `7ca005c9…` (logical identity), replay exit 0; header denominator corrected | awaiting auditor re-review |
 | **PRODUCTION_REQUALIFICATION handoff** | ✅ verified complete 2026-12-05 — final return `READY_FOR_PROMOTION_REVIEW`; 58 license decisions reconciled | none — closed |
