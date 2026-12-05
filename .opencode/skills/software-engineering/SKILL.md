@@ -225,5 +225,6 @@ next task unless its scope is independent and the user's request implies it.
 |---|---|---|
 | **SRC-RETIRE-1** — `--retire-source` lever (views removal + `retired_sources` ledger + gate/report surfacing) | ✅ DONE `30a0311`; QAQC PASS, auditor APPROVE (0 required changes) | none — closed |
 | **9-source retirement execution on the candidate** | ✅ executed — 532 rows removed, **31,647 remain**; gate exit 3 with 5 window misses | owner ruling on the 5 misses + 70 overlaps |
-| Promotion ruling — 5 discovery-window misses | open | owner decision: accept unresolved or widen the review window |
+| **DUP-CHECK-1** — read-only duplicate audit (exact/target/header/near, per-source/cross-category) | ✅ DONE `34b9de3`; QAQC PASS, auditor APPROVE | run on the candidate; then the deferral |
+| **DEFER-UNVERIFIED-1** — archive the 5 blocked sources + `deferred_sources` ledger | next | coder -> architect verify -> QAQC -> auditor; expected 29,337 rows / exit 0 |
 | Promotion ruling — 70 train/eval question-header overlaps | open | owner decision: accept as-is or filter/dedupe before release |
