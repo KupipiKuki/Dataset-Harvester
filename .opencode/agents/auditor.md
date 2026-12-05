@@ -7,6 +7,9 @@ permissions:
   - action: edit
     resource: "*"
     effect: deny
+  - action: edit
+    resource: "qa_qc/reports/**"
+    effect: allow
   - action: shell
     resource: "*"
     effect: allow

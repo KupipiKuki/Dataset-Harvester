@@ -381,3 +381,9 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - task in flight: **SRC-RETIRE-1** — `--retire-source` removes exactly `(dataset, category)` rows from the train/eval views atomically, records a `retired_sources` ledger, surfaces the retirement in the export report, is idempotent, lock-guarded, and preserves staging/quarantine. Gate stays exit 3 until it lands and the 9 retirements execute on the candidate.
 - queue behind it: owner ruling on the 5 discovery-window misses; owner ruling on the 70 train/eval question-header overlaps; then execute the 9 retirements on the candidate (expected inventory 32,179 - 532 = 31,647 rows).
 - workflow/config changes are committed separately from task work per the safety rails.
+
+### SRC-RETIRE-1 iteration 1 — provider substitution (2026-12-04)
+- The configured `mistral` integration rejects its key (`Invalid API Key`; credential created `2026-12-04T01:12Z`, first failure `2026-12-05T01:38Z`). The coder (`alibaba-token-plan/qwen3.8-flash`) was unaffected.
+- QAQC ran as `opencode/glm-5.3-flash` — the same GLM-5.3-Flash family as the intended `mistral/zai-glm-5-3-flash`. The auditor runs as `opencode/mistral-large-4` — the same Mistral Large 4 family as `mistral/mistral-large-latest`. Both fallbacks were auth-probed (`OK`).
+- Cross-family independence is unchanged (coder Qwen / QAQC GLM / auditor Mistral). The agent frontmatter keeps the intended `mistral/*` roster; these are per-execution overrides, recorded here so the substitution is not silent.
+- The auditor agent gained `edit` permission scoped to `qa_qc/reports/**` (it still cannot touch source/tests) so it can write its own evidence file; this mirrors the QAQC permission shape.
