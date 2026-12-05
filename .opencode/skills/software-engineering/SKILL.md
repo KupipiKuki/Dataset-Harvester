@@ -230,3 +230,4 @@ next task unless its scope is independent and the user's request implies it.
 | **5-source deferral execution** — archive 2,310 rows, remove from views | ✅ executed 2026-12-05 — **29,337 remain**, gate exit 0 (0 blocked, 0 view failures) | evidence `qa_qc/reports/DEFER-UNVERIFIED-1_execution.md` |
 | Promotion ruling — 68 train/eval question-header overlaps | ✅ accepted 2026-12-05 — 68 distinct + electrical boilerplate note; no filter | `qa_qc/reports/PROMOTION_RULING_2026-12-05.md` |
 | **Promotion** — 29,337-row candidate | ✅ **PROMOTION_READY** — frozen fingerprint; 9 retired + 5 deferred recorded | package/release; deferred verification is a future pass |
+| **PRODUCTION_REQUALIFICATION handoff** | ✅ verified complete 2026-12-05 — final return `READY_FOR_PROMOTION_REVIEW`; 58 license decisions reconciled | none — closed |
