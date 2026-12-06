@@ -1,0 +1,41 @@
+# command: python qa_qc/tree_audit.py --expect tests/test_remediation_r14.py --allow-untracked handoffs/,qa_qc/reports/R14-FLAKE-1_coder_notes.md
+# exit: 1
+# --- raw output ---
+=== TREE AUDIT ===
+repo: O:\Data\Programming\Github\Dataset Harvester
+
+[1] SCOPE
+  tracked modified : 1 (expected 1)
+  scope: PASS
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/R14-FLAKE-1_iter1_bodydiff.py
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/R14-FLAKE-1_iter1_mutation_probe.py
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/R14-FLAKE-1_iter1_runlog.py
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_01_pytest_full.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_02_pyflakes.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_03_probes.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_04_tree_audit.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r1.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r2.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r3.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r4.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r5.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_06_prefix_oldtest_x2.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_07_hashseed0.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_08_hashseed12345.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_09_targeted_r14.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_10_wt_newfile_targeted.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_11_wt_instrumented.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_12_wt_mutated.log
+    UNTRACKED-NOT-ALLOWED qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_14_wt_mutated_keepthreads.log
+
+[2] BYTE-IDENTITY (content identity vs HEAD)
+  checked 571 tracked file(s); the only changes are the 1 declared file(s)
+  byte-identity: PASS
+
+[3] EOL (CR = 0 in every modified/untracked text file)
+  checked 24 text file(s), 0 binary skipped
+  eol: PASS
+
+=== VERDICT ===
+  FAIL scope: untracked file(s) not allowed: qa_qc/reports/R14-FLAKE-1_iter1_bodydiff.py, qa_qc/reports/R14-FLAKE-1_iter1_mutation_probe.py, qa_qc/reports/R14-FLAKE-1_iter1_runlog.py, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_01_pytest_full.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_02_pyflakes.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_03_probes.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_04_tree_audit.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r1.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r2.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r3.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r4.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_05_speedup_r5.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_06_prefix_oldtest_x2.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_07_hashseed0.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_08_hashseed12345.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_09_targeted_r14.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_10_wt_newfile_targeted.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_11_wt_instrumented.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_12_wt_mutated.log, qa_qc/reports/logs/R14-FLAKE-1_iter1_20261205T000000Z_14_wt_mutated_keepthreads.log
+TREE AUDIT: FAIL
