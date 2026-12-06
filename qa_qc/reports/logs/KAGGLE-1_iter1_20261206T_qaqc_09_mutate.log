@@ -1,0 +1,21 @@
+scratch: C:\Users\jmc53\AppData\Local\Temp\opencode\dh_kaggle1_qa_mut
+CONTROL un-mutated scratch: rc=0 18 passed in 3.36s failed=[]
+M1-discovery-direct: rc=1 1 failed, 17 passed in 4.34s -> CAUGHT
+    FAILED tests/test_kaggle_source.py::test_custom_source_replaces_all_three_responsibilities
+M2-bulk-open-direct: rc=1 1 failed, 17 passed in 2.98s -> CAUGHT
+    FAILED tests/test_kaggle_source.py::test_custom_source_replaces_all_three_responsibilities
+M3-license-direct: rc=1 1 failed, 17 passed in 3.90s -> CAUGHT
+    FAILED tests/test_kaggle_source.py::test_custom_source_replaces_all_three_responsibilities
+M4-preview-fresh-hf-source: rc=1 1 failed, 17 passed in 4.52s -> CAUGHT
+    FAILED tests/test_kaggle_source.py::test_custom_source_replaces_all_three_responsibilities
+M5-key-namespaces-hf: rc=1 5 failed, 13 passed in 4.71s -> CAUGHT
+    FAILED tests/test_kaggle_source.py::test_qualified_key_hf_passthrough_unchanged
+    FAILED tests/test_kaggle_source.py::test_qualified_key_hf_passthrough_is_unconditional
+    FAILED tests/test_kaggle_source.py::test_qualified_key_known_theoretical_collision_is_out_of_scope
+    FAILED tests/test_kaggle_source.py::test_hf_fixture_run_raw_ids_and_delegation
+    FAILED tests/test_kaggle_source.py::test_module_imports_in_subprocess_without_kaggle
+M6-provider-hardcoded: rc=0 18 passed in 4.05s -> NOT CAUGHT (tests still green)
+    stderr tail: 
+PREFIX worktree@31c21df + new tests: rc=2 1 error in 0.47s
+pre-fix module has HuggingFaceSource: False | qualified_dataset_key: False
+DONE

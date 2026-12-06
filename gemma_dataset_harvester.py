@@ -263,7 +263,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Protocol, Tuple
 
 try:
     import yaml
@@ -5442,6 +5442,150 @@ def _close_stream_best_effort(stream: Any) -> None:
             return
 
 
+# ---------------------------------------------------------------------------
+# KAGGLE-1: dataset-source provider boundary.
+#
+# `DatasetSource` is the seam a non-Hub provider (Kaggle in KAGGLE-2; later
+# maybe OpenML/Zenodo) implements so the harvest pipeline in harvest_category
+# never grows per-provider branches. It covers exactly the three concerns the
+# loop already exercises through the HF seams, and nothing more:
+#   * discover() — candidates as the same List[Tuple[rank_source, ds_info]]
+#     shape fetch_top_datasets returns today;
+#   * open_stream() — one dataset's streaming view, returning the same
+#     (stream, split_used, config_used) triple as _open_dataset_stream;
+#   * extract_license() — the best-effort upstream-license read
+#     (_extract_dataset_license's call site moves behind the seam).
+#
+# There is deliberately NO provider registry and no per-provider dispatch
+# inside the pipeline: the caller constructs the source it wants and passes
+# it via harvest_category(source=...). A caller that omits `source` gets an
+# HuggingFaceSource built from harvest_category's own api/dataset_loader
+# arguments (falling back to the module defaults), so every existing direct
+# caller and injected seam keeps working unchanged.
+#
+# Call-time resolution: HuggingFaceSource DELEGATES to the existing module
+# functions fetch_top_datasets / _open_dataset_stream / _extract_license and
+# falls back to the hf_load_dataset module global inside the method body —
+# every name is resolved at call time, never at import, so the suite's
+# monkeypatching of gh.hf_load_dataset (and of the helpers themselves)
+# keeps working exactly as before (handoff §3.2).
+# ---------------------------------------------------------------------------
+
+HF_PROVIDER = "huggingface"
+
+
+class DatasetSource(Protocol):
+    """Structural interface every harvest source implements (KAGGLE-1).
+
+    `provider` is the stable provider id used by qualified_dataset_key and
+    carried on each harvest plan item; "huggingface" is reserved for the
+    legacy HF identity (raw dataset ids, no namespace prefix).
+    """
+
+    provider: str
+
+    def discover(
+        self,
+        search_query: str,
+        top_k: int,
+        errors_out: Optional[Dict[str, str]] = None,
+        workers: Optional[int] = None,
+    ) -> List[Tuple[str, Any]]:
+        """Candidates for `search_query`: [(rank_source, ds_info-like), ...]."""
+        ...
+
+    def open_stream(
+        self,
+        ds_id: str,
+        split: str = "train",
+        config: Optional[str] = None,
+        revision: Optional[str] = None,
+        pin_report: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Iterable[Dict[str, Any]], str, Optional[str]]:
+        """Open a dataset stream; returns (stream, split_used, config_used)."""
+        ...
+
+    def extract_license(self, ds_info: Any) -> Optional[str]:
+        """Best-effort upstream license for a discovery object, or None."""
+        ...
+
+
+class HuggingFaceSource:
+    """DatasetSource over the existing HF seams — pure delegation.
+
+    Holds the api object and loader callable the caller already resolved
+    (harvest_category injects its own api/dataset_loader arguments, so the
+    suite's injected doubles keep flowing through the same path as before).
+    Every method body resolves its module-global helper at call time —
+    never at import — so monkeypatching the module seams keeps working.
+    """
+
+    provider: str = HF_PROVIDER
+
+    def __init__(
+        self,
+        api: Any = None,
+        loader: Optional[Callable[..., Iterable[Dict[str, Any]]]] = None,
+    ) -> None:
+        self.api = api
+        self.loader = loader
+
+    def discover(
+        self,
+        search_query: str,
+        top_k: int,
+        errors_out: Optional[Dict[str, str]] = None,
+        workers: Optional[int] = None,
+    ) -> List[Tuple[str, Any]]:
+        return fetch_top_datasets(
+            self.api,
+            search_query,
+            top_k,
+            errors_out=errors_out,
+            workers=workers,
+        )
+
+    def open_stream(
+        self,
+        ds_id: str,
+        split: str = "train",
+        config: Optional[str] = None,
+        revision: Optional[str] = None,
+        pin_report: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Iterable[Dict[str, Any]], str, Optional[str]]:
+        loader = self.loader if self.loader is not None else hf_load_dataset
+        return _open_dataset_stream(
+            loader,
+            ds_id,
+            split=split,
+            config=config,
+            revision=revision,
+            pin_report=pin_report,
+        )
+
+    def extract_license(self, ds_info: Any) -> Optional[str]:
+        return _extract_dataset_license(ds_info)
+
+
+def qualified_dataset_key(provider: str, dataset_id: str) -> str:
+    """Provider-qualified corpus identity for a dataset id (KAGGLE-1).
+
+    DATA-INTEGRITY INVARIANT (handoff §3.3): the "huggingface" provider
+    returns `dataset_id` UNCHANGED — every existing state row, ledger
+    entry, staging stem, and provenance sidecar keys the raw HF id, and a
+    prefix would silently orphan all of them. Any other provider gets the
+    deterministic "<provider>:<dataset_id>" form, which cannot collide
+    with an HF id because HF repo ids cannot contain ":".
+
+    Deterministic and injective for reasonable ids (provider ids without
+    ':'; HF ids cannot contain ':' by Hub rule). KAGGLE-2 calls this for
+    Kaggle datasets; HF call sites keep passing the raw id.
+    """
+    if provider == HF_PROVIDER:
+        return dataset_id
+    return f"{provider}:{dataset_id}"
+
+
 class _HarvestPlanItem:
     """
     R-14: coordinator-owned per-candidate record. One instance per
@@ -5475,13 +5619,25 @@ class _HarvestPlanItem:
         "split",
         "config",
         "preview_revision_pinned",
+        # KAGGLE-1: provider id of the source this candidate came from
+        # ("huggingface" for the legacy HF path). Informational only —
+        # not persisted anywhere new in this task.
+        "provider",
     )
 
-    def __init__(self, ds_id: str, rank_source: str, sha: Optional[str], last_mod: str) -> None:
+    def __init__(
+        self,
+        ds_id: str,
+        rank_source: str,
+        sha: Optional[str],
+        last_mod: str,
+        provider: str = HF_PROVIDER,
+    ) -> None:
         self.ds_id = ds_id
         self.rank_source = rank_source
         self.sha = sha
         self.last_mod = last_mod
+        self.provider = provider
         self.license_value: Optional[str] = None
         self.license_note: Dict[str, Any] = {}
         self.preview_rows: Optional[List[Dict[str, Any]]] = None
@@ -5811,14 +5967,15 @@ def _open_dataset_stream(
 
 
 def _preview_fetch(
-    loader: Callable[..., Iterable[Dict[str, Any]]], item: _HarvestPlanItem
+    source: DatasetSource, item: _HarvestPlanItem
 ) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str], Optional[str], Optional[str], bool]:
     """
     R-14 phase-1 worker body: open this dataset's PREVIEW stream, pull at
     most 3 rows, close the stream. Runs inline on the coordinator when
     workers <= 1, else on a pool thread — pure either way: no DB, no
-    summary mutation, no FRESHNESS_STRATEGIES read, no print (the
-    carried R-13/R-11 constraints).
+    summary mutation, no FRESHNESS_STRATEGIES read, no print (the carried
+    R-13/R-11 constraints). KAGGLE-1: the open goes through the caller's
+    DatasetSource (`source`) instead of a bare loader callable.
 
     The R-12 (M-4) lifecycle is per-dataset and unchanged: the preview
     stream is closed and discarded BEFORE the (cache-or-LLM) verdict —
@@ -5854,8 +6011,8 @@ def _preview_fetch(
     stream: Any = None
     pin_report: Dict[str, Any] = {}
     try:
-        stream, used_split, used_config = _open_dataset_stream(
-            loader, item.ds_id, split=item.split, config=item.config, revision=item.sha,
+        stream, used_split, used_config = source.open_stream(
+            item.ds_id, split=item.split, config=item.config, revision=item.sha,
             pin_report=pin_report,
         )
         preview_pinned = bool(pin_report.get("pinned"))
@@ -5927,6 +6084,7 @@ def harvest_category(
     dataset_loader: Optional[Callable[..., Iterable[Dict[str, Any]]]] = None,
     workers: Optional[int] = None,
     llm_timeout: Optional[float] = None,
+    source: Optional[DatasetSource] = None,
 ) -> Dict[str, Any]:
     # R-14 (Opt-5): resolve this call's parallelism settings FIRST —
     # cheap argument validation precedes even the loader dependency
@@ -5959,6 +6117,17 @@ def harvest_category(
     loader = dataset_loader or hf_load_dataset
     if loader is None:
         raise RuntimeError("`datasets` package is required when no custom dataset_loader is supplied.")
+
+    # KAGGLE-1: resolve the dataset source. Omitted (`source=None`) — the
+    # shape every existing caller and the whole suite uses — the HF source
+    # is built from THIS call's own api/dataset_loader arguments, so
+    # injected doubles keep flowing through the identical delegation path
+    # (fetch_top_datasets / _open_dataset_stream / _extract_license) with
+    # call-time module-global resolution. A caller-supplied `source`
+    # (KAGGLE-2's pinned-Kaggle path later) replaces all four call sites
+    # below wholesale; api/dataset_loader stay untouched and unchanged.
+    if source is None:
+        source = HuggingFaceSource(api=api, loader=loader)
 
     out_dir = Path(global_cfg["output_dir"]) / category
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -6113,8 +6282,10 @@ def harvest_category(
     # three sources run concurrently when resolved_workers > 1 (the
     # merge stays RANK_SOURCES-ordered; see fetch_top_datasets).
     discovery_errors: Dict[str, str] = {}
-    candidates = fetch_top_datasets(
-        api,
+    # KAGGLE-1: discovery goes through the resolved source (delegating to
+    # fetch_top_datasets for the HF source — same call shape, same
+    # RANK_SOURCES merge/error ordering).
+    candidates = source.discover(
         cat_cfg["search_query"],
         top_k=global_cfg["top_k"],
         errors_out=discovery_errors,
@@ -6258,7 +6429,7 @@ def harvest_category(
         ds_id = ds_info.id
         sha = getattr(ds_info, "sha", None)
         last_mod = str(getattr(ds_info, "last_modified", ""))
-        item = _HarvestPlanItem(ds_id, rank_source, sha, last_mod)
+        item = _HarvestPlanItem(ds_id, rank_source, sha, last_mod, provider=source.provider)
 
         if not state_db.needs_harvest(ds_id, category, sha, last_mod):
             summary["datasets_skipped"] += 1
@@ -6273,7 +6444,9 @@ def harvest_category(
         # LICENSE_BLOCKED is terminal-for-this-version (R-5 taxonomy):
         # re-enabled only by an upstream version change, never by a timer
         # or attempt cap.
-        license_value = _extract_dataset_license(ds_info)
+        # KAGGLE-1: the license read goes through the source (delegating to
+        # _extract_dataset_license for the HF source).
+        license_value = source.extract_license(ds_info)
         item.license_value = license_value
         if license_value is None:
             if block_missing_license:
@@ -6303,7 +6476,7 @@ def harvest_category(
     # by the row loop below. Results come back in candidate order
     # regardless of completion order.
     preview_results = _run_jobs(
-        [(lambda item=item: _preview_fetch(loader, item)) for item in plans],
+        [(lambda item=item: _preview_fetch(source, item)) for item in plans],
         resolved_workers,
     )
     verdict_pending: List[_HarvestPlanItem] = []
@@ -6577,8 +6750,9 @@ def harvest_category(
         # detail, never a silent shape change.
         try:
             bulk_pin_report: Dict[str, Any] = {}
-            stream, bulk_split, bulk_config = _open_dataset_stream(
-                loader, ds_id, split=item.split, config=item.config, revision=sha,
+            # KAGGLE-1: the fresh bulk open goes through the source as well.
+            stream, bulk_split, bulk_config = source.open_stream(
+                ds_id, split=item.split, config=item.config, revision=sha,
                 pin_report=bulk_pin_report,
             )
             bulk_revision_pinned = bool(bulk_pin_report.get("pinned"))

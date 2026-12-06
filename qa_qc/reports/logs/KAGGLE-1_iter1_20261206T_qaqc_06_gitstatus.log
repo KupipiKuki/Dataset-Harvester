@@ -1,0 +1,12 @@
+ M gemma_dataset_harvester.py
+A  tests/test_kaggle_source.py
+?? handoffs/KAGGLE-1_coder_handoff.md
+?? handoffs/KAGGLE-1_qaqc_handoff.md
+?? qa_qc/reports/KAGGLE-1_coder_notes.md
+?? qa_qc/reports/KAGGLE-1_iter1_orchestrator_note.md
+?? qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_01_pytest.log
+?? qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_02_pyflakes.log
+?? qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_03_help.log
+?? qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_04_probes.log
+?? qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_05_treeaudit.log
+?? qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_06_gitstatus.log

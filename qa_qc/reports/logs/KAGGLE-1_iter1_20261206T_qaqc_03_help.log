@@ -1,0 +1,183 @@
+usage: gemma_dataset_harvester.py [-h] [--config CONFIG] [--category CATEGORY]
+                                  [--revise] [--workers WORKERS]
+                                  [--timeout TIMEOUT] [--recover DATASET_ID]
+                                  [--clear-schema-cache] [--no-schema-cache]
+                                  [--list-deadletters] [--dataset DATASET_ID]
+                                  [--unlock] [--export-check]
+                                  [--duplicate-report [PATH]]
+                                  [--duplicate-threshold DUPLICATE_THRESHOLD]
+                                  [--decide-license DATASET]
+                                  [--decision {allow,block}]
+                                  [--decision-sha DECISION_SHA]
+                                  [--decision-note DECISION_NOTE]
+                                  [--decided-by DECIDED_BY]
+                                  [--decide-split-role DATASET]
+                                  [--decision-split DECISION_SPLIT]
+                                  [--retire-source DATASET_ID]
+                                  [--retire-note RATIONALE]
+                                  [--retired-by IDENTITY]
+                                  [--defer-source DATASET_ID]
+                                  [--defer-note RATIONALE]
+                                  [--deferred-by IDENTITY]
+
+Run Gemma-driven HuggingFace dataset harvester for NCM.
+
+options:
+  -h, --help            show this help message and exit
+  --config CONFIG       Path to categories.yaml
+  --category CATEGORY   Run a single category (default: all)
+  --revise              Revision stage: drain the quarantine work queue
+                        (deterministic codemods + re-audit + reintegration)
+                        instead of harvesting; offline, no LLM/Hub calls
+  --workers WORKERS     R-14: max worker threads for the parallel phases
+                        (discovery rank sources, dataset preview streams,
+                        Gemma schema-map calls). 1 = exactly the serial
+                        baseline (default: 1). Harvesting/staging/compaction
+                        stay sequential on the coordinator thread regardless
+                        of this value.
+  --timeout TIMEOUT     R-14: per-call timeout in seconds for every Gemma
+                        chat-completion HTTP call; the repair retry gets its
+                        own equal budget (default: 60.0).
+  --recover DATASET_ID  R-16 operator recovery: delete the dataset's state
+                        rows so the next harvest re-attempts it (re-qualifies
+                        YIELD_EXHAUSTED / ERROR_EXHAUSTED / EMPTY_DATASET /
+                        LICENSE_BLOCKED rows; idempotent, never deletes
+                        staging). Scope with --category (default: all
+                        categories). Exits after the deletion; combine with
+                        nothing else.
+  --clear-schema-cache  R-16 operator recovery (R-13 lever): delete cached
+                        schema-map verdicts - the only way to force a re-judge
+                        of a sticky cached verdict, rejections included. Scope
+                        with --category and/or --dataset (default: every
+                        category). Exits after the deletion.
+  --no-schema-cache     R-16: bypass schema-map cache READS for this harvest
+                        run (every verdict is a fresh LLM consultation; fresh
+                        verdicts are still STORED, healing any poisoned row).
+                        Harvest mode only; --revise never consults the cache.
+  --list-deadletters    R-16 read-only inventory: list dead-letter/blocked
+                        rows (YIELD_EXHAUSTED / ERROR_EXHAUSTED /
+                        EMPTY_DATASET / LICENSE_BLOCKED) with their recovery
+                        levers. Exits without harvesting.
+  --dataset DATASET_ID  Optional dataset scope for --clear-schema-cache.
+  --unlock              R-16: remove the run lockfile and exit (operator
+                        recovery after a crashed run left it behind - force-
+                        clears even a live lock, the operator's call).
+  --export-check        P0-3: run the STRICT EXPORT GATE against the
+                        materialized train/eval views - every contributor
+                        (dataset, revision) must resolve to a policy decision
+                        (explicit via --decide-license, or a clean single
+                        allowlist match). Writes export_gate_report.json;
+                        exits RUN_EXIT_EXPORT_BLOCKED (3) when anything is
+                        blocked or requires review.
+  --duplicate-report [PATH]
+                        DUP-CHECK-1 read-only duplicate audit: classify
+                        duplicated content (exact_record / target / header /
+                        near) across the materialized train/eval views ù
+                        within and across sources and categories. Writes
+                        duplicate_report.json (atomic; deterministic, no wall-
+                        clock fields; the near class uses MinHash/LSH over
+                        full_code token shingles at --duplicate-threshold).
+                        Scope with --category (default: every category).
+                        Offline: no harvest, no network/LLM, no state-DB open
+                        or write; lock-guarded (mode duplicate-report). Exits
+                        after writing the report; combine with nothing else.
+                        DEFER-UNVERIFIED-1 second shape: WITH --defer-source
+                        it instead takes the PATH of an existing DUP-CHECK-1
+                        report whose sources[DATASET_ID] block is stored as
+                        the deferral's duplicate_profile (an invalid report or
+                        a missing source block fails loudly, before anything
+                        moves); the bare flag form is the audit, a PATH alone
+                        without --defer-source is refused.
+  --duplicate-threshold DUPLICATE_THRESHOLD
+                        DUP-CHECK-1: Jaccard threshold for the near class of
+                        --duplicate-report, 0 < t <= 1 (default: 0.9).
+  --decide-license DATASET
+                        P0-3: record the reviewed license decision for DATASET
+                        (with --decision allow|block, optional --decision-sha
+                        / --decision-note / --decided-by), resolving it in the
+                        next --export-check.
+  --decision {allow,block}
+                        The decision value for --decide-license / --decide-
+                        split-role.
+  --decision-sha DECISION_SHA
+                        Optional revision (staging sha-key) to scope the
+                        --decide-license decision to; defaults to the
+                        dataset's current state-DB revision.
+  --decision-note DECISION_NOTE
+                        Optional evidence note stored with the --decide-
+                        license decision.
+  --decided-by DECIDED_BY
+                        Optional reviewer identity stored with the --decide-
+                        license decision.
+  --decide-split-role DATASET
+                        P0/P1 iter-2 (audit F3): record the reviewed training-
+                        eligibility decision for one source split (with
+                        --decision-split NAME and --decision allow|block;
+                        optional --decision-note / --decided-by), resolving an
+                        unknown-role contributor (e.g. filedata) in the next
+                        --export-check. Separate ledger from --decide-license;
+                        held-out splits are not decidable.
+  --decision-split DECISION_SPLIT
+                        The source split name for --decide-split-role.
+  --retire-source DATASET_ID
+                        SRC-RETIRE-1 operator exclusion: remove every
+                        (DATASET_ID, category) row from the category's
+                        exported train/eval VIEWS (atomic rewrite; every
+                        surviving line stays byte-for-byte verbatim, term-
+                        inators included) and record the retirement in the
+                        retired_sources ledger with --retire-note RATIONALE
+                        and --retired-by IDENTITY (both required). Staging
+                        files, provenance sidecars and the quarantine view are
+                        NOT touched (preserve-staging discipline, like
+                        --recover); the next --export-check no longer counts
+                        the dataset as a contributor and surfaces the
+                        retirement with its rationale. Scope with --category
+                        (default: every category; one ledger row per category
+                        actually holding the dataset). Offline, idempotent
+                        (re- retiring an already-retired dataset is a 0-row
+                        no-op that leaves the ledger untouched), lock-guarded.
+                        Exits after the retirement; combine with nothing else.
+  --retire-note RATIONALE
+                        SRC-RETIRE-1: non-blank exclusion rationale stored
+                        with the --retire-source ledger row and surfaced in
+                        the export-gate report.
+  --retired-by IDENTITY
+                        SRC-RETIRE-1: non-blank operator identity recorded on
+                        the --retire-source ledger row.
+  --defer-source DATASET_ID
+                        DEFER-UNVERIFIED-1 recoverable deferral: move every
+                        (DATASET_ID, category) row out of the category's
+                        exported train/eval VIEWS into a preserved archive <ou
+                        tput_dir>/<category>/deferred/<slug>@<sha>__<stamp>.js
+                        onl (surviving view lines stay byte-for-byte verbatim,
+                        termina- tors included; train then eval, file order; a
+                        fully-deferred view is emptied, never deleted) and
+                        record a pending-verification entry in the
+                        deferred_sources ledger with --defer-note RATIONALE
+                        and --deferred-by IDENTITY (both required) plus a
+                        <archive>.provenance.json sidecar (per-view counts,
+                        removed view/line map, archive sha256/bytes, dupli-
+                        cate profile, identity, note, UTC, status,
+                        deferral_history). Optional --duplicate-report PATH
+                        attaches the DUP-CHECK-1 sources[DATASET_ID] block as
+                        the duplicate evidence (null when absent ù never
+                        invented). Staging files, provenance sidecars,
+                        quarantine, revised and the state rows are NOT touched
+                        (preserve-staging discipline, like --recover). The
+                        next --export-check no longer counts the dataset as a
+                        contributor and surfaces the deferral in the
+                        deferred_sources section. Scope with --category
+                        (default: every category; one ledger row per category
+                        actually holding the dataset). Offline, idempotent
+                        (re-deferring an already-deferred dataset is a 0-row
+                        no-op; re-materialized rows yield a NEW archive, the
+                        old one stays), lock-guarded (mode defer-source).
+                        Exits after the deferral; combine with nothing else.
+  --defer-note RATIONALE
+                        DEFER-UNVERIFIED-1: non-blank deferral rationale
+                        stored with the --defer-source ledger row and
+                        provenance sidecar and surfaced in the export-gate
+                        report.
+  --deferred-by IDENTITY
+                        DEFER-UNVERIFIED-1: non-blank operator identity
+                        recorded on the --defer-source ledger row.

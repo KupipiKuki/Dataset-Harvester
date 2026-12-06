@@ -1,0 +1,19 @@
+Completed 'python': {'category': 'python', 'datasets_checked': 1, 'datasets_skipped': 0, 'datasets_harvested': 1, 'datasets_rejected': 0, 'train_rows': 1, 'eval_rows': 0, 'quarantined': 0, 'duplicates_skipped': 0, 'cross_category_duplicates': 0, 'datasets_dup_only': 0, 'schema_invalid': 0, 'harvested_empty': 0, 'yield_exhausted': 0, 'error_exhausted': 0, 'license_blocked': 0, 'staging_warnings': [], 'discovery_errors': [], 'schema_cache_hits': 0, 'schema_cache_misses': 1, 'max_chars': 1200, 'freshness_strategy': 'python_ast'}
+Saved handoff manifest -> C:\Users\jmc53\AppData\Local\Temp\opencode\tmprqcdumpz\out\harvest_manifest.json
+PASS  A3 hf passthrough  
+PASS  A3 hf single-segment passthrough  
+PASS  A3 hf passthrough unconditional (colon literal)  
+PASS  A3 non-hf namespaced  
+PASS  A3 non-hf distinct from raw  
+PASS  A3 deterministic  
+PASS  A3 injective on sample  keys=['org/a', 'org/b', 'kaggle:org/a', 'kaggle:b', 'openml:1', 'zenodo:rec-1', 'kaggle-b']
+FAIL  A3 colon-provider raises  did NOT raise; returned 'kaggle:x:ds'
+FAIL  A3 empty-provider raises  did NOT raise; returned ':ds'
+PASS  A4 no kaggle import text in module  needles=[]
+PASS  A4 no kaggle* names in module vars  
+PASS  A4 subprocess import with kaggle blocked (independent blocker)  rc=0 out=QAQC-A4-SUBPROCESS-OK err=
+PASS  run() builds a HuggingFaceSource inside harvest_category (source=None default)  constructions=1 kwargs={'api': <__main__._API object at 0x0000022FAB43E3C0>, 'loader': <function run_effect_check.<locals>.<lambda> at 0x0000022FAB57AB90>}
+PASS  run() path routes discovery/open(x2)/license through the source  counts={'fetch': 1, 'open': 2, 'license': 1} rc=0
+PASS  run() state row keyed by raw HF id, none prefixed  row=[('org/run-effect-ds', 'HARVESTED')] prefixed=0
+PASS  plan-item provider comes from source.provider (custom source => 'kaggle')  providers=['kaggle'] harvested=1
+OVERALL: FAIL

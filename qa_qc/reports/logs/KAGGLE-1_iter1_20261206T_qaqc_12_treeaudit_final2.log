@@ -1,0 +1,19 @@
+=== TREE AUDIT ===
+repo: O:\Data\Programming\Github\Dataset Harvester
+
+[1] SCOPE
+  tracked modified : 2 (expected 2)
+  scope: PASS
+  untracked        : 18 (all allowed)
+  untracked: PASS
+
+[2] BYTE-IDENTITY (content identity vs HEAD)
+  checked 598 tracked file(s); the only changes are the 2 declared file(s)
+  byte-identity: PASS
+
+[3] EOL (CR = 0 in every modified/untracked text file)
+  checked 20 text file(s), 0 binary skipped
+  eol: PASS
+
+=== VERDICT ===
+TREE AUDIT: PASS
