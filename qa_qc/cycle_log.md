@@ -504,7 +504,7 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
 - **Next:** KAGGLE-1 (provider boundary) — tracked in `KAGGLE_IMPLEMENTATION_PLAN.md`.
 
 ## KAGGLE-1 — dataset-source provider boundary (HF wrapped first) — DONE 2026-12-06
-- **Commit:** `__COMMIT__`. Iterations: **2** (iter-1 auditor REJECT: plan-item `provider` field untested — hard-coding it passed 18/18; iter-2 test closes it, QAQC PASS both iterations).
+- **Commit:** `db9321e`. Iterations: **2** (iter-1 auditor REJECT: plan-item `provider` field untested — hard-coding it passed 18/18; iter-2 test closes it, QAQC PASS both iterations).
 - **Plan context:** `KAGGLE_IMPLEMENTATION_PLAN.md` is a **living outline** (owner direction 2026-12-06), not a contract; where its wording conflicts with the existing-data-preservation invariant, the invariant wins (recorded in the coder handoff §3.4).
 - **Files:** `gemma_dataset_harvester.py` (+188/−14): `HF_PROVIDER`, `DatasetSource` protocol, delegating `HuggingFaceSource` (call-time module-global resolution so monkeypatching still works), `qualified_dataset_key` (HF ids passthrough unchanged; other providers `<provider>:<id>`), `harvest_category(..., source=None)` builds the HF source from its own `api`/`dataset_loader` and routes discovery / preview open / bulk open / license / plan-item `provider=` through it; `_preview_fetch` takes the source; `_HarvestPlanItem` gains `provider`. `tests/test_kaggle_source.py` (new, 632 lines, 19 tests). No DB/schema/ledger/sidecar change.
 - **Gate:** full suite **857 passed / 1 skipped** (838 baseline + 19); pyflakes 0; probe sentinel exit 0; `--help` ok; `tree_audit.py` PASS (598 files, only the 2 declared differ); CR=0.
