@@ -15,21 +15,20 @@ never edits code itself.
 Current assignment lives in the agent frontmatter (`.opencode/agents/*.md`) — that
 is the source of truth; edit one line there to swap a model. For non-remediation or
 post-closure work, prefer the general `software-engineering` skill, which carries the
-same rules plus handoff-issued tasks. Current roster (user-updated 2026-12-04):
+same rules plus handoff-issued tasks. Current roster (user-updated 2026-12-06):
 
 | Role | Agent ID | Model | Why |
 |---|---|---|---|
-| Coder | `coder` | `alibaba-token-plan/qwen3.8-flash` | Qwen family, strong agentic coding; flash tier. |
-| QAQC | `qaqc` | `mistral/zai-glm-5-3-flash` | GLM family — independent of the coder (never grading its own homework). |
-| Auditor | `auditor` | `mistral/mistral-large-latest` | Mistral Large 4 — third family, independent of both coder and QAQC. |
+| Coder | `coder` | `mistral/zai-glm-5-3-flash` | GLM-5.3-Flash; strong agentic coding, flash tier. |
+| QAQC | `qaqc` | `mistral/mistral-large-4` | Mistral Large 4 — independent family from the coder (never grading its own homework). |
+| Auditor | `auditor` | `mistral/deepseek-v4-1-flash-1017` | DeepSeek V4.1 Flash 1017 — third family, independent of both coder and QAQC. |
 | Architect / Orchestrator | `architect` (or the session agent) | inherits session model | Keeps a further family out of the implementation loop; issues and verifies handoffs. |
 
 Cross-family independence coder != QAQC != auditor is the invariant worth preserving
 when swapping; variant/tier is a cost-depth dial. The earlier `opencode-go`
-minimax/qwen/glm roster is superseded.
-
-Cross-family independence coder↔qaqc↔auditor is the invariant worth preserving
-when swapping; variant/tier is a cost-depth dial.
+minimax/qwen/glm roster is superseded. All three roles now ride the `mistral`
+provider, so for third-family scepticism (KAGGLE-* line) use
+`alibaba-token-plan/qwen3.8-flash` ad hoc, per `software-engineering`.
 
 ## Preflight (once per cycle session)
 

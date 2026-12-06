@@ -1,7 +1,7 @@
 ---
 description: Independent verifier for one engineering task. Runs the battery, audits every acceptance criterion firsthand, and returns PASS/FAIL with evidence. Different model family from the coder.
 mode: subagent
-model: mistral/zai-glm-5-3-flash
+model: mistral/mistral-large-4
 color: "#3b7dd8"
 permissions:
   - action: edit
