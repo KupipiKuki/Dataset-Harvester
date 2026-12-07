@@ -160,6 +160,28 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   categories.yaml is untouched (adding keys there would break the
   R-11 read-coverage contract) — and both are recorded in the harvest
   manifest's run header.
+- Pinned Kaggle reads (KAGGLE-2): a second DatasetSource behind the
+  KAGGLE-1 provider seam. A dataset is ingested ONLY when it is named
+  EXPLICITLY in an optional pin file (--kaggle-config PATH, YAML:
+  category -> [{dataset, version, file, license?}, ...]) — owner/dataset
+  plus a specific version plus a specific file, so every read is
+  deterministic and reviewable; there is deliberately NO catalog search,
+  no competition data, no private datasets, no notebook outputs. The
+  identity written to state/staging/provenance is the provider-qualified
+  key ("kaggle:owner/dataset" via qualified_dataset_key), so a Kaggle
+  handle can never collide with an HF id; HF ids stay raw. open_stream
+  downloads through the OPTIONAL kagglehub dependency (guarded import;
+  versioned handle "owner/dataset/versions/<n>") into a bounded cache
+  keyed by dataset+version+file, streams CSV/JSONL/Parquet rows, and
+  records truthful pin evidence (pinned=True only when the exact
+  configured version+file were used). The provenance sidecar gains
+  ADDITIVE provider fields for non-HF acquisitions only (provider,
+  source_version, source_file, source_checksum, source_url,
+  declared_license) — PROVENANCE_SCHEMA_VERSION is unchanged and HF
+  sidecars keep the exact pre-KAGGLE-2 key set. Dependency/auth/access/
+  format failures surface through the existing LOAD_ERROR family and
+  backoff (no 12th status); a missing kagglehub is a clear per-dataset
+  LOAD_ERROR, never a crash.
 - Ops baseline (R-16, L-1..L-5 + L-8): every console line rides ONE
   module logger whose stdout handler run() installs — library paths
   emit nothing except harvest_category's single LIVE-4 zero-candidate
@@ -248,6 +270,7 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
 
 import argparse
 import ast
+import csv
 import fnmatch
 import hashlib
 import inspect
@@ -256,14 +279,17 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import sys
+import tempfile
 import tokenize
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Tuple, Union
 
 try:
     import yaml
@@ -3124,6 +3150,12 @@ def _write_staging_provenance(
     probe_error: Optional[str],
     revision_pinned_preview: bool = False,
     revision_pinned_bulk: bool = False,
+    provider: Optional[str] = None,
+    source_version: Any = None,
+    source_file: Optional[str] = None,
+    source_checksum: Optional[str] = None,
+    source_url: Optional[str] = None,
+    declared_license: Optional[str] = None,
 ) -> None:
     """
     P0-1 (remediation report, "Store the resolved SHA, config, split,
@@ -3149,6 +3181,16 @@ def _write_staging_provenance(
     re-verifies this binding against the physical file, so a partial
     update (staging rewritten, sidecar not) is a blocked mismatched
     pair, never old bytes under new evidence.
+
+    KAGGLE-2: for NON-HF providers the sidecar additionally carries the
+    additive acquisition fields — `provider`, `source_version`,
+    `source_file`, `source_checksum` (sha256 of the downloaded pinned
+    file), `source_url`, and `declared_license` (the declared license OR
+    its absence). HF acquisitions pass no provider and keep the exact
+    pre-KAGGLE-2 payload (byte-identical sidecars, no new keys);
+    PROVENANCE_SCHEMA_VERSION is deliberately NOT bumped — the export
+    gate compares `schema` equality and reads only its known fields, so
+    the additive keys are inert to it.
     """
     payload: Dict[str, Any] = {
         "schema": PROVENANCE_SCHEMA_VERSION,
@@ -3178,6 +3220,25 @@ def _write_staging_provenance(
     payload["staging_sha256"] = (
         _file_sha256(corpus_staging) if corpus_staging.exists() else None
     )
+    # KAGGLE-2: ADDITIVE provider provenance, NON-HF ONLY. The HF call
+    # path passes no provider (the default None), so an HF sidecar's
+    # payload is byte-identical to pre-KAGGLE-2 — no new keys, old
+    # sidecars and the export gate behave identically (the gate compares
+    # `schema` equality and reads only its known fields, so the extra
+    # keys on non-HF sidecars are inert to it). source_version is the
+    # pinned version exactly as configured; declared_license records the
+    # DECLARED license OR ITS ABSENCE (None) — the honest evidence pair.
+    if provider is not None and provider != HF_PROVIDER:
+        payload["provider"] = provider
+        if source_version is not None:
+            payload["source_version"] = source_version
+        if source_file is not None:
+            payload["source_file"] = source_file
+        if source_checksum is not None:
+            payload["source_checksum"] = source_checksum
+        if source_url is not None:
+            payload["source_url"] = source_url
+        payload["declared_license"] = declared_license
     _atomic_write_json(_provenance_path(out_dir, dataset_id, sha), payload)
 
 
@@ -5580,10 +5641,637 @@ def qualified_dataset_key(provider: str, dataset_id: str) -> str:
     Deterministic and injective for reasonable ids (provider ids without
     ':'; HF ids cannot contain ':' by Hub rule). KAGGLE-2 calls this for
     Kaggle datasets; HF call sites keep passing the raw id.
+
+    KAGGLE-2 (the carried KAGGLE-1 item): the provider must be a
+    non-empty string WITHOUT ':' — a malformed provider would mint an
+    ambiguous key that silently crosses the HF/foreign namespace
+    boundary this helper exists to police (an empty provider yields
+    '":<id>"', a ':'-bearing provider chains 'a:b:<id>'), so it is
+    rejected loudly with ValueError. The HF passthrough itself is
+    unchanged.
     """
+    if not isinstance(provider, str) or not provider or ":" in provider:
+        raise ValueError(
+            f"provider must be a non-empty string without ':', got {provider!r}"
+        )
     if provider == HF_PROVIDER:
         return dataset_id
     return f"{provider}:{dataset_id}"
+
+
+# ---------------------------------------------------------------------------
+# KAGGLE-2: pinned Kaggle reads — the second DatasetSource.
+#
+# Scope (handoff §2.1): a Kaggle dataset is ingested ONLY when it is named
+# EXPLICITLY in a pin list — owner/dataset + specific version + specific
+# file — so every read is deterministic and reviewable. There is
+# deliberately NO catalog search here (bounded discovery is a later,
+# explicitly opt-in step), no competition data, no private datasets, and no
+# notebook outputs; no test touches the live network.
+#
+# Dependencies (handoff §1): `kagglehub` is an OPTIONAL dependency (pyproject
+# [kaggle] extra). Its import is GUARDED and lazy — resolved inside
+# _kagglehub_module at call time — so the module imports cleanly with the
+# dependency absent (B5) and a missing dependency degrades to the existing
+# per-dataset LOAD_ERROR family (B6), never a crash and never a 12th status.
+# The `kaggle` client (discovery/metadata) belongs to the later
+# bounded-discovery task and is deliberately not imported here.
+#
+# Identity (B4): KaggleDatasetInfo.id is the PROVIDER-QUALIFIED key
+# ("kaggle:owner/dataset", minted through qualified_dataset_key), so a
+# Kaggle handle can never collide with an HF id in the state DB, the
+# staging stems, the provenance sidecars, or the content ledgers. HF keeps
+# the raw id; the raw Kaggle handle rides alongside for the download call.
+#
+# Pin truth (B2): open_stream sets pin_report["pinned"] = True ONLY when
+# the exact configured version+file were the bytes actually opened; the
+# report starts at False (fail closed) and a caller-requested revision that
+# contradicts the pin raises instead of silently streaming other bytes.
+#
+# Config surface (handoff §2.2.2 as realizable under the fences — see the
+# coder report §1): the R-11 read-coverage pins
+# (tests/test_remediation_r11.py: the shipped categories.yaml must use
+# EVERY CONFIG_CATEGORY_KEYS entry and vice versa, and the unknown-key
+# error names that registry verbatim) freeze the shipped per-category yaml
+# surface, and this task must not touch categories.yaml — so the pin lists
+# live in a SEPARATE optional file (--kaggle-config PATH), the same
+# zero-yaml-surface decision the module already records for --workers /
+# --timeout. validate_kaggle_config applies the same bounded-error
+# discipline (exact key paths, capped bulleted ConfigError).
+# ---------------------------------------------------------------------------
+
+KAGGLE_PROVIDER = "kaggle"
+KAGGLE_RANK_SOURCE = "config"
+
+KAGGLE_CONFIG_TOP_KEY = "kaggle_datasets"
+CONFIG_KAGGLE_PIN_KEYS = frozenset({"dataset", "version", "file", "license"})
+
+# A Kaggle dataset handle is exactly "<owner>/<slug>" — one '/', no
+# whitespace, no path/Windows separators inside either half.
+_KAGGLE_HANDLE_RE = re.compile(r"[^/\s\\:]+/[^/\s\\:]+")
+
+_KAGGLEHUB_MISSING_MESSAGE = (
+    "the optional 'kagglehub' package is required for pinned Kaggle reads;"
+    " install it with `pip install kagglehub` (or the"
+    " gemma-dataset-harvester[kaggle] extra)"
+)
+
+
+class KaggleSourceError(RuntimeError):
+    """KAGGLE-2: a pinned Kaggle acquisition could not be performed.
+
+    Raised by KaggleSource for a missing optional dependency, a rejected
+    handle/file, a failed or contradicted pin resolution, an unsupported
+    file format, or a client-side auth/access failure. RuntimeError is
+    deliberately a member of EXPECTED_STREAM_ERROR_TYPES, so a mid-scan
+    failure isolates to ITS dataset (LOAD_ERROR + bounded error_detail,
+    the R-5 backoff matrix) instead of aborting the category — B6, no
+    12th status."""
+
+
+def _kagglehub_module() -> Optional[Any]:
+    """The optional kagglehub dependency, imported GUARDED and LAZILY.
+
+    The `try/except ImportError` lives inside this function (never at
+    module top level) so the module imports cleanly with kagglehub
+    uninstalled (B5); the resolved module is returned at CALL time, which
+    also lets tests inject a fake client through sys.modules. Returns
+    None when the dependency is absent — callers turn that into a
+    KaggleSourceError (a per-dataset failure, B5/B6).
+    """
+    try:
+        import kagglehub
+    except ImportError:
+        return None
+    return kagglehub
+
+
+def _kagglehub_dataset_download(versioned_handle: str, file_path: str) -> Path:
+    """Default pinned-file downloader: kagglehub.dataset_download on the
+    VERSIONED handle ("owner/dataset/versions/<n>" — kagglehub's pinned
+    form, parse_dataset_handle's NUM_VERSIONED_DATASET_PARTS shape) with
+    the dataset-relative file path. A module-level function (not a
+    lambda) so tests inject a fake client the same way they inject
+    hf_load_dataset."""
+    kagglehub_module = _kagglehub_module()
+    if kagglehub_module is None:
+        raise KaggleSourceError(_KAGGLEHUB_MISSING_MESSAGE)
+    return Path(kagglehub_module.dataset_download(versioned_handle, path=file_path))
+
+
+def _kaggle_file_path_error(value: Any) -> Optional[str]:
+    """Bounded defect string for a non-dataset-relative file path (None
+    when usable). Mirrors kagglehub's normalize_dataset_path rejections
+    (NUL, drive, leading '/', '..', empty components) plus a backslash
+    ban, so the validated form is directly usable as the cache key."""
+    if not isinstance(value, str) or not value.strip():
+        return "must be a non-empty dataset-relative file path"
+    if "\x00" in value:
+        return "must not contain a null byte"
+    if "\\" in value:
+        return "must use '/' separators, not backslashes"
+    segments = value.split("/")
+    if any(segment in ("", ".", "..") for segment in segments):
+        return "must be a relative path of non-empty components without '.'/'..'"
+    if any(":" in segment for segment in segments):
+        return "must not contain ':' (a drive-like path is not dataset-relative)"
+    return None
+
+
+def _kaggle_pin_errors(entry: Any) -> List[str]:
+    """Bounded per-entry defect list for ONE pinned entry (empty ==
+    valid). ONE validation implementation shared by validate_kaggle_config
+    (collects into the bulleted ConfigError) and KaggleSource.__init__
+    (raises a loud ValueError for direct callers)."""
+    if not isinstance(entry, dict):
+        return [
+            "must be a mapping with dataset/version/file, got "
+            + _bounded_repr(entry)
+        ]
+    errors: List[str] = []
+    extra = set(entry) - CONFIG_KAGGLE_PIN_KEYS
+    if extra:
+        errors.append(_unknown_keys_message("key(s)", extra, CONFIG_KAGGLE_PIN_KEYS))
+    dataset = entry.get("dataset")
+    if not isinstance(dataset, str) or not _KAGGLE_HANDLE_RE.fullmatch(dataset):
+        errors.append(
+            "'dataset' must be a Kaggle handle 'owner/dataset' (exactly one '/',"
+            f" no whitespace), got {_bounded_repr(dataset)}"
+        )
+    version = entry.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        errors.append(
+            "'version' must be a positive integer (the pinned version number),"
+            f" got {_bounded_repr(version)}"
+        )
+    file_defect = _kaggle_file_path_error(entry.get("file"))
+    if file_defect is not None:
+        errors.append(f"'file' {file_defect}, got {_bounded_repr(entry.get('file'))}")
+    license_declared = entry.get("license")
+    if license_declared is not None and (
+        not isinstance(license_declared, str) or not license_declared.strip()
+    ):
+        errors.append(
+            "'license' must be a non-empty string or null (the dataset's"
+            f" declared license), got {_bounded_repr(license_declared)}"
+        )
+    return errors
+
+
+def _default_kaggle_cache_dir() -> Path:
+    """The bounded download-cache root: $GEMMA_KAGGLE_CACHE_DIR when set,
+    else a fixed directory under the system temp dir. Deliberately
+    OUTSIDE the corpus output tree — scratch downloads are not corpus
+    artifacts, and the staging reconciliation audits everything under
+    output_dir. Per-source override: KaggleSource(cache_dir=...)."""
+    configured = os.environ.get("GEMMA_KAGGLE_CACHE_DIR")
+    if configured:
+        return Path(configured)
+    return Path(tempfile.gettempdir()) / "gemma_dataset_harvester_kaggle_cache"
+
+
+class KaggleDatasetInfo:
+    """KAGGLE-2 ds_info-like discovery object for ONE pinned entry.
+
+    The pipeline reads .id/.sha/.last_modified via getattr exactly as it
+    does for Hub objects. `id` is the PROVIDER-QUALIFIED key
+    (qualified_dataset_key(KAGGLE_PROVIDER, handle)) — the single
+    identity written to state/staging/provenance (B4); `sha` carries the
+    pinned version as its string form (the corpus revision key) and
+    `last_modified` is derived from the version alone, so pinning a newer
+    version re-enables the dataset in needs_harvest and re-harvests it.
+    """
+
+    __slots__ = (
+        "id",
+        "sha",
+        "last_modified",
+        "gated",
+        "handle",
+        "version",
+        "file",
+        "license_declared",
+        "url",
+    )
+
+    def __init__(
+        self,
+        handle: str,
+        version: int,
+        file: str,
+        license_declared: Optional[str],
+    ) -> None:
+        self.handle = handle
+        self.version = version
+        self.file = file
+        self.license_declared = license_declared
+        self.id = qualified_dataset_key(KAGGLE_PROVIDER, handle)
+        self.sha = str(version)
+        self.last_modified = f"kaggle-v{version}"
+        self.gated = False
+        self.url = f"https://www.kaggle.com/datasets/{handle}/versions/{version}"
+
+    def __repr__(self) -> str:  # bounded, operator-facing (manifests/logs)
+        return (
+            f"KaggleDatasetInfo(id={self.id!r}, version={self.version},"
+            f" file={self.file!r})"
+        )
+
+
+def _iter_parquet_rows(path: Path) -> Iterator[Dict[str, Any]]:
+    """Stream a parquet file row by row (bounded batches). pyarrow is an
+    import-time-optional reader dependency: absent -> a loud
+    KaggleSourceError for THIS dataset (LOAD_ERROR family), never a
+    module-level dependency."""
+    try:
+        import pyarrow.parquet
+    except ImportError as exc:
+        raise KaggleSourceError(
+            "pyarrow is required to read parquet Kaggle files; install it"
+            " with `pip install pyarrow`"
+        ) from exc
+    reader = pyarrow.parquet.ParquetFile(path)
+    for batch in reader.iter_batches(batch_size=1024):
+        for row in batch.to_pylist():
+            yield row
+
+
+def _iter_kaggle_file_rows(path: Path) -> Iterator[Dict[str, Any]]:
+    """Yield row dicts from ONE downloaded pinned file, by extension:
+    .csv (DictReader), .jsonl/.ndjson (one JSON object per non-blank
+    line), .parquet (pyarrow). Parse/decode failures raise ValueError
+    family exceptions and unsupported formats raise KaggleSourceError —
+    every one inside EXPECTED_STREAM_ERROR_TYPES, so the row loop
+    isolates the failure to this dataset (LOAD_ERROR, B6)."""
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        with path.open("r", encoding="utf-8-sig", newline="") as fh:
+            for row in csv.DictReader(fh):
+                yield dict(row)
+        return
+    if suffix in (".jsonl", ".ndjson"):
+        with path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise KaggleSourceError(
+                        f"kaggle jsonl row is not an object: {type(row).__name__}"
+                    )
+                yield row
+        return
+    if suffix == ".parquet":
+        yield from _iter_parquet_rows(path)
+        return
+    raise KaggleSourceError(
+        f"unsupported pinned-file format {suffix!r} for {path.name!r}"
+        f" (supported: .csv, .jsonl/.ndjson, .parquet)"
+    )
+
+
+class KaggleSource:
+    """KAGGLE-2: the pinned-Kaggle DatasetSource (the DatasetSource
+    protocol: discover / open_stream / extract_license; provider
+    KAGGLE_PROVIDER).
+
+    Constructed with the EXPLICITLY configured pin list — one entry per
+    dataset the operator reviewed (handle + version + file). discover()
+    returns exactly those N candidates under KAGGLE_RANK_SOURCE; there is
+    deliberately NO catalog search and top_k never truncates the pin
+    list. The optional kagglehub dependency is resolved at call time; a
+    download failure (dependency absent, auth, access, bad path) raises
+    KaggleSourceError, which the pipeline bounds into the existing
+    LOAD_ERROR family (B5/B6). Worker purity (the R-14 contract):
+    open_stream touches only the filesystem cache — never the DB, the
+    summary, or the logger.
+    """
+
+    provider: str = KAGGLE_PROVIDER
+    rank_source: str = KAGGLE_RANK_SOURCE
+
+    def __init__(
+        self,
+        pins: Iterable[Dict[str, Any]],
+        cache_dir: Optional[Union[str, Path]] = None,
+        downloader: Optional[Callable[[str, str], Path]] = None,
+    ) -> None:
+        validated: List[Dict[str, Any]] = []
+        seen: set = set()
+        for index, entry in enumerate(pins):
+            defects = _kaggle_pin_errors(entry)
+            if defects:
+                raise ValueError(
+                    f"invalid kaggle pin entry {index}: " + "; ".join(defects)
+                )
+            key = (entry["dataset"], entry["version"], entry["file"])
+            if key in seen:
+                raise ValueError(
+                    f"duplicate kaggle pin entry {index}: {entry['dataset']!r}"
+                    f" version {entry['version']} file {entry['file']!r}"
+                )
+            seen.add(key)
+            license_declared = entry.get("license")
+            validated.append(
+                {
+                    "dataset": entry["dataset"],
+                    "version": entry["version"],
+                    "file": entry["file"],
+                    "license": (
+                        license_declared.strip()
+                        if isinstance(license_declared, str)
+                        else None
+                    ),
+                }
+            )
+        self.pins: Tuple[Dict[str, Any], ...] = tuple(validated)
+        self._by_qualified_id: Dict[str, Dict[str, Any]] = {
+            qualified_dataset_key(KAGGLE_PROVIDER, pin["dataset"]): pin
+            for pin in self.pins
+        }
+        self.cache_dir: Path = (
+            Path(cache_dir) if cache_dir is not None else _default_kaggle_cache_dir()
+        )
+        self._downloader = downloader
+
+    def _kaggle_cache_path(self, pin: Dict[str, Any]) -> Path:
+        """The bounded cache location for ONE pinned file: keyed by
+        owner/dataset + version + file (B7) — a newer version lands at a
+        NEW path and can never reuse or overwrite an older one."""
+        owner, _, slug = pin["dataset"].partition("/")
+        file_parts = [part for part in pin["file"].split("/") if part not in ("", ".")]
+        return self.cache_dir.joinpath(f"{owner}__{slug}", f"v{pin['version']}", *file_parts)
+
+    def _ensure_pinned_file(self, pin: Dict[str, Any]) -> Path:
+        """Guarantee the pinned version+file is on disk under the bounded
+        cache and return its path. Idempotent for the same version+file:
+        a present cache entry is REUSED and the downloader is not called
+        again (B7). The copy lands atomically (temp file + fsync +
+        os.replace), so a torn download can never be served as a cache
+        hit."""
+        target = self._kaggle_cache_path(pin)
+        if target.is_file():
+            return target
+        downloader = (
+            self._downloader
+            if self._downloader is not None
+            else _kagglehub_dataset_download
+        )
+        versioned_handle = f"{pin['dataset']}/versions/{pin['version']}"
+        downloaded = Path(downloader(versioned_handle, pin["file"]))
+        if not downloaded.is_file():
+            raise KaggleSourceError(
+                f"kaggle download for {versioned_handle!r} file"
+                f" {pin['file']!r} did not produce a file"
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f"{target.name}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}")
+        try:
+            with downloaded.open("rb") as src_fh, tmp.open("wb") as dst_fh:
+                shutil.copyfileobj(src_fh, dst_fh, length=1024 * 1024)
+                dst_fh.flush()
+                os.fsync(dst_fh.fileno())
+            os.replace(tmp, target)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        return target
+
+    def discover(
+        self,
+        search_query: str,
+        top_k: int,
+        errors_out: Optional[Dict[str, str]] = None,
+        workers: Optional[int] = None,
+    ) -> List[Tuple[str, Any]]:
+        """The pinned candidates EXACTLY as configured — NOT a search (B1).
+
+        search_query/top_k/errors_out/workers are accepted for the
+        DatasetSource protocol and deliberately ignored: the pin list IS
+        the operator's explicit candidate set, so top_k does not truncate
+        it and there is no Hub query that could fail. N configured pins
+        return N (KAGGLE_RANK_SOURCE, KaggleDatasetInfo) items."""
+        return [
+            (
+                self.rank_source,
+                KaggleDatasetInfo(
+                    pin["dataset"], pin["version"], pin["file"], pin["license"]
+                ),
+            )
+            for pin in self.pins
+        ]
+
+    def open_stream(
+        self,
+        ds_id: str,
+        split: str = "train",
+        config: Optional[str] = None,
+        revision: Optional[str] = None,
+        pin_report: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Iterable[Dict[str, Any]], str, Optional[str]]:
+        """Download (bounded cache, B7) and open the pinned version+file.
+
+        Pin truth (B2): pin_report["pinned"] starts False and becomes
+        True ONLY when the exact configured version+file were the bytes
+        opened; the report also carries the sidecar's additive provenance
+        extras (source_version/source_file/source_checksum/source_url).
+        A caller-supplied revision that contradicts the pin RAISES (the
+        pipeline bounds it into LOAD_ERROR) instead of streaming
+        different bytes under a false revision label. The requested
+        split/config are echoed unchanged — a Kaggle file exposes no
+        split axis, so the canonical ("train", None) defaults make the
+        pipeline's bulk shape gate a no-op."""
+        if pin_report is not None:
+            pin_report["pinned"] = False
+        pin = self._by_qualified_id.get(ds_id)
+        if pin is None:
+            raise KaggleSourceError(
+                f"no pinned kaggle entry for dataset id {ds_id!r}"
+                f" (configured pinned entries: {len(self.pins)})"
+            )
+        if revision is not None and str(revision) != str(pin["version"]):
+            raise KaggleSourceError(
+                f"pinned kaggle acquisition mismatch for {ds_id!r}: config pins"
+                f" version {pin['version']} but the caller requested revision"
+                f" {str(revision)[:100]!r}"
+            )
+        path = self._ensure_pinned_file(pin)
+        if pin_report is not None:
+            pin_report["pinned"] = True
+            pin_report["source_version"] = pin["version"]
+            pin_report["source_file"] = pin["file"]
+            pin_report["source_checksum"] = _file_sha256(path)
+            pin_report["source_url"] = (
+                f"https://www.kaggle.com/datasets/{pin['dataset']}"
+                f"/versions/{pin['version']}"
+            )
+        return _iter_kaggle_file_rows(path), split, config
+
+    def extract_license(self, ds_info: Any) -> Optional[str]:
+        """The declared license captured for the pinned entry
+        (config-level, operator-reviewed) — None when the entry declares
+        none, in which case the existing license_missing_policy gate
+        decides (B3: the declared license or its absence)."""
+        return getattr(ds_info, "license_declared", None)
+
+
+def validate_kaggle_config(
+    cfg: Any,
+    allowed_categories: Optional[Iterable[str]] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """KAGGLE-2: schema validation for the optional pinned-Kaggle config
+    file (--kaggle-config PATH). The SAME bounded-error discipline as
+    validate_config: exact key paths, every embedded value repr bounded,
+    first _CONFIG_ERROR_MAX_ITEMS violations reported with a suppression
+    count, one bulleted ConfigError. Returns the validated
+    {category: [pin, ...]} mapping.
+
+    Shape:
+        kaggle_datasets:
+          python:
+            - dataset: owner/dataset   # exactly one '/', no whitespace
+              version: 3               # positive int, the pinned version
+              file: data/train.csv     # dataset-relative, '/'-separated
+              license: CC0-1.0         # optional declared license (or null)
+
+    `allowed_categories` (the categories.yaml category names, supplied by
+    run()) makes a pin category absent from the main config a loud error —
+    pins that could never be harvested must not validate silently.
+    """
+    errors: List[str] = []
+    if not isinstance(cfg, dict):
+        raise ConfigError(
+            "kaggle config root must be a mapping with a"
+            f" '{KAGGLE_CONFIG_TOP_KEY}' key"
+        )
+    extra_top = set(cfg) - {KAGGLE_CONFIG_TOP_KEY}
+    if extra_top:
+        errors.append(
+            _unknown_keys_message(
+                "kaggle-config top-level", extra_top, [KAGGLE_CONFIG_TOP_KEY]
+            )
+        )
+    raw_categories = cfg.get(KAGGLE_CONFIG_TOP_KEY)
+    if not isinstance(raw_categories, dict) or not raw_categories:
+        errors.append(
+            f"'{KAGGLE_CONFIG_TOP_KEY}' must be a non-empty mapping of"
+            " category name -> list of pinned entries"
+        )
+        raw_categories = {}
+    allowed = (
+        set(allowed_categories) if allowed_categories is not None else None
+    )
+    validated: Dict[str, List[Dict[str, Any]]] = {}
+    for cat, entries in raw_categories.items():
+        if not isinstance(cat, str) or not cat.strip():
+            errors.append(
+                f"'{KAGGLE_CONFIG_TOP_KEY}.{cat!r}' must be a non-empty"
+                f" string category name, got {_bounded_repr(cat)}"
+            )
+            continue
+        path = f"{KAGGLE_CONFIG_TOP_KEY}.{cat}"
+        if allowed is not None and cat not in allowed:
+            errors.append(
+                f"'{path}' names a category absent from categories.yaml"
+                f" (available: {', '.join(sorted(allowed))})"
+            )
+            continue
+        if not isinstance(entries, list) or not entries:
+            errors.append(
+                f"'{path}' must be a non-empty list of pinned entries, got "
+                + _bounded_repr(entries)
+            )
+            continue
+        pins: List[Dict[str, Any]] = []
+        seen: set = set()
+        for index, entry in enumerate(entries):
+            entry_path = f"{path}[{index}]"
+            defects = _kaggle_pin_errors(entry)
+            for defect in defects:
+                errors.append(f"'{entry_path}' {defect}")
+            if defects or not isinstance(entry, dict):
+                continue
+            key = (entry["dataset"], entry["version"], entry["file"])
+            if key in seen:
+                errors.append(
+                    f"'{entry_path}' duplicates an earlier pinned entry"
+                    f" (dataset/version/file)"
+                )
+            seen.add(key)
+            license_declared = entry.get("license")
+            pins.append(
+                {
+                    "dataset": entry["dataset"],
+                    "version": entry["version"],
+                    "file": entry["file"],
+                    "license": (
+                        license_declared.strip()
+                        if isinstance(license_declared, str)
+                        else None
+                    ),
+                }
+            )
+        if pins:
+            validated[cat] = pins
+    if errors:
+        shown = errors[:_CONFIG_ERROR_MAX_ITEMS]
+        message = "invalid kaggle config structure:\n  - " + "\n  - ".join(shown)
+        if len(errors) > len(shown):
+            message += (
+                f"\n  - (+{len(errors) - len(shown)} more violations suppressed;"
+                " fix the listed ones and re-run)"
+            )
+        raise ConfigError(message)
+    return validated
+
+
+def _load_kaggle_datasets_config(
+    path: str,
+    allowed_categories: Optional[Iterable[str]] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Read + validate the --kaggle-config file. Loud pre-work failures
+    (the R-9 contract): a missing file, invalid YAML, or a schema
+    violation fails BEFORE any lock, DB, or network work."""
+    if yaml is None:
+        raise RuntimeError(
+            "`PyYAML` package is required to read the kaggle config file; install"
+            " it with `pip install PyYAML` (see requirements.txt)."
+        )
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(
+            f"--kaggle-config file could not be read: {path} ({exc})"
+        ) from exc
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise RuntimeError(
+            f"--kaggle-config file is not valid YAML: {path} ({exc})"
+        ) from exc
+    return validate_kaggle_config(raw, allowed_categories=allowed_categories)
+
+
+def _category_dataset_source(
+    category: str,
+    kaggle_pins: Optional[Dict[str, List[Dict[str, Any]]]],
+) -> Optional[KaggleSource]:
+    """KAGGLE-2 provider selection at the run() layer: a category listed
+    in the --kaggle-config pin mapping is harvested through KaggleSource;
+    every other category returns None and harvest_category then builds
+    its HuggingFaceSource from its own api/dataset_loader arguments —
+    byte-identical to the pre-KAGGLE-2 default for every existing
+    category and config (B8: HF stays the default)."""
+    if not kaggle_pins:
+        return None
+    pins = kaggle_pins.get(category)
+    if not pins:
+        return None
+    return KaggleSource(pins)
 
 
 class _HarvestPlanItem:
@@ -7043,6 +7731,10 @@ def harvest_category(
         retained_staging = _corpus_staging_path(out_dir, ds_id, sha).exists()
         retained_sidecar = _provenance_path(out_dir, ds_id, sha).exists()
         if pending_records or not (retained_staging or retained_sidecar):
+            # KAGGLE-2: the additive provider fields ride the bulk open's
+            # pin_report (the bulk acquisition produced the staged rows).
+            # For the HF provider they are all absent/None and the
+            # sidecar payload stays byte-identical to pre-KAGGLE-2.
             _write_staging_provenance(
                 out_dir,
                 ds_id,
@@ -7056,6 +7748,12 @@ def harvest_category(
                 probe_error=probe_error,
                 revision_pinned_preview=item.preview_revision_pinned,
                 revision_pinned_bulk=bulk_revision_pinned,
+                provider=item.provider,
+                source_version=bulk_pin_report.get("source_version"),
+                source_file=bulk_pin_report.get("source_file"),
+                source_checksum=bulk_pin_report.get("source_checksum"),
+                source_url=bulk_pin_report.get("source_url"),
+                declared_license=license_value,
             )
         # ...then purge this dataset's superseded staging (corpus AND
         # quarantine classes) so compacted output cannot carry
@@ -10318,6 +11016,21 @@ def run(argv: Optional[List[str]] = None) -> int:
         help="DEFER-UNVERIFIED-1: non-blank operator identity recorded on the"
         " --defer-source ledger row.",
     )
+    parser.add_argument(
+        "--kaggle-config",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="KAGGLE-2: path to a pinned-Kaggle config file (YAML) mapping"
+        " category name -> list of pinned entries {dataset, version, file,"
+        " license?}; a category listed there is harvested through the pinned"
+        " Kaggle source (exact version+file reads, NO catalog search) while"
+        " every other category keeps the Hugging Face default. A separate"
+        " file by design: the R-11 shipped-yaml key surface is frozen (the"
+        " same zero-yaml-surface decision as --workers/--timeout). Requires"
+        " the optional kagglehub dependency at download time; harvest mode"
+        " only.",
+    )
     args = parser.parse_args(argv)
 
     # R-14: loud flag validation before any work — the same pre-work
@@ -10504,6 +11217,23 @@ def run(argv: Optional[List[str]] = None) -> int:
             ' license_missing_policy: "block" to gate them)'
         )
 
+    # KAGGLE-2: the optional pinned-Kaggle pin list (--kaggle-config) is
+    # loaded and schema-validated BEFORE any lock/DB/network work — the
+    # same pre-work contract as validate_config above (a bad pin file
+    # fails loudly and does no work). Harvest mode only: --revise is
+    # offline corpus maintenance and never harvests, so it accepts no pin
+    # list at all (loud, not silently ignored).
+    kaggle_pins: Optional[Dict[str, List[Dict[str, Any]]]] = None
+    if args.revise and args.kaggle_config:
+        raise ValueError(
+            "--kaggle-config is a harvest-mode flag; --revise performs no"
+            " harvesting and accepts no kaggle pin list"
+        )
+    if not args.revise and args.kaggle_config:
+        kaggle_pins = _load_kaggle_datasets_config(
+            args.kaggle_config, allowed_categories=categories.keys()
+        )
+
     # R-16 (L-8): acquire the run lock for BOTH modes — harvest and
     # --revise write the same staging tree and state DB (the carried
     # R-6 ruling). A held lock logs the refusal line and exits with
@@ -10606,7 +11336,25 @@ def run(argv: Optional[List[str]] = None) -> int:
         try:
             for cat in target_cats:
                 try:
-                    res = harvest_category(cat, categories[cat], global_cfg, api, state_db)
+                    # KAGGLE-2: a category with pinned entries in the
+                    # --kaggle-config file is harvested through
+                    # KaggleSource; every other category takes the EXACT
+                    # pre-KAGGLE-2 call — no source argument at all, so
+                    # harvest_category builds its HuggingFaceSource from
+                    # THIS call's api/dataset_loader arguments and every
+                    # existing category/config (and every injected
+                    # harvest_category double in the suite) behaves
+                    # byte-identically to before.
+                    kaggle_source = _category_dataset_source(cat, kaggle_pins)
+                    if kaggle_source is not None:
+                        res = harvest_category(
+                            cat, categories[cat], global_cfg, api, state_db,
+                            source=kaggle_source,
+                        )
+                    else:
+                        res = harvest_category(
+                            cat, categories[cat], global_cfg, api, state_db
+                        )
                     manifest["categories"].append(res)
                     # R-12 (M-3): partial discovery failure is loud on the
                     # console too: one or two rank sources failed while at

@@ -70,6 +70,18 @@ dev = [
     "pyflakes>=3.0.0",
     "coverage>=7.6.0",
 ]
+# KAGGLE-2: OPTIONAL pinned-Kaggle reads — never a runtime requirement.
+# The module imports and every non-Kaggle path works with this extra
+# uninstalled (guarded lazy import); a missing dependency degrades to a
+# per-dataset LOAD_ERROR, not a crash. kagglehub (tested 1.0.3) does the
+# pinned version+file downloads ("owner/dataset/versions/<n>" handles);
+# the kaggle client (tested 2.2.5) is reserved for the later
+# bounded-discovery/metadata task. Deliberately NOT in requirements.txt
+# (runtime-only file; same optional-extra pattern as dev).
+kaggle = [
+    "kagglehub>=1.0.3,<2.0.0",
+    "kaggle>=2.0.0,<3.0.0",
+]
 
 [project.scripts]
 # Optional console entry point (R-16 task row: "console entry point

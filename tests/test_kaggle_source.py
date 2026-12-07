@@ -12,6 +12,11 @@ A4  No Kaggle dependency: the module imports and the whole provider
     machinery (construction + a full default-source harvest) works with
     every ``kaggle*`` import hard-blocked by a sys.meta_path finder, plus
     a subprocess proof that the module imports with kaggle imports raising.
+    (KAGGLE-2 supersedes A4's absolute reading: the module now carries the
+    OPTIONAL, guarded, lazy kagglehub import — ``test_module_has_no_
+    kaggle_import_text`` below pins the superseding contract: every
+    kaggle* import is function-level inside the guarded helper, never at
+    module scope.)
 
 A2/A1 wiring: a HF fixture run through ``harvest_category`` with the
 default (built-from-arguments) source routes discovery, the preview open,
@@ -550,9 +555,71 @@ def test_custom_source_replaces_all_three_responsibilities(tmp_path, monkeypatch
 
 
 def test_module_has_no_kaggle_import_text():
+    """KAGGLE-2 contract (supersedes the KAGGLE-1 substring ban): the
+    module now CARRIES an optional, GUARDED, lazy kagglehub import
+    (handoff §1: `try: import kagglehub except ImportError`), so a raw
+    substring ban is impossible by construction. The superseding check is
+    AST-based and strictly stronger on the real risk — an import the
+    module cannot survive when kagglehub/kaggle are absent:
+
+    - NO kaggle* import statement at module top level (walked from the
+      AST, so a comment/docstring mention is irrelevant and a smuggled
+      top-level import fails loudly);
+    - EVERY kaggle* import anywhere in the module must sit INSIDE a
+      function def (the lazy guard), never at module/branch scope;
+    - the guarded helper `_kagglehub_module` must EXIST and must contain
+      the kagglehub import itself — the absent-dependency path may not
+      silently decay into "always None" (the guarded import is the only
+      thing that ever resolves the real client);
+    - no module-level name starts with "kaggle" (the HF/Kaggle provider
+      machinery stays uppercase-prefixed; KAGGLE-1 invariant retained).
+    """
+    import ast
+
     source = (REPO_ROOT / "gemma_dataset_harvester.py").read_text(encoding="utf-8")
-    for needle in ("import kaggle", "from kaggle", "import_kagglehub"):
-        assert needle not in source
+    tree = ast.parse(source, filename="gemma_dataset_harvester.py")
+
+    parents: dict = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+
+    def _enclosing_function(node):
+        while node is not None:
+            node = parents.get(node)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return node
+        return None
+
+    offenders = []
+    guarded_helper_imports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""]
+        else:
+            continue
+        for name in names:
+            top = name.split(".")[0]
+            if not top.startswith("kaggle"):
+                continue
+            owner = _enclosing_function(node)
+            if owner is None:
+                offenders.append(f"line {node.lineno}: kaggle import outside any function: {name}")
+            elif owner.name == "_kagglehub_module":
+                guarded_helper_imports.append((owner.name, name, node.lineno))
+            else:
+                offenders.append(
+                    f"line {node.lineno}: kaggle import inside unexpected function"
+                    f" {owner.name!r}: {name}"
+                )
+
+    assert not offenders, f"unguarded kaggle import(s): {offenders}"
+    # The guarded lazy import must exist exactly once, in the helper.
+    assert [n for _, n, _ in guarded_helper_imports] == ["kagglehub"], (
+        guarded_helper_imports
+    )
     assert not any(name.startswith("kaggle") for name in vars(gh))
 
 
