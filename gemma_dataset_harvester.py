@@ -6274,6 +6274,64 @@ def _category_dataset_source(
     return KaggleSource(pins)
 
 
+# ---------------------------------------------------------------------------
+# KAGGLE-3: cross-provider duplicate attribution.
+#
+# Pure attribution, ZERO dedup change: every row the pipeline resolves as
+# already-owned content keeps the exact pre-KAGGLE-3 behaviour (same skips,
+# same counters, same splits); the attribution counters only record WHO
+# already owned the content, so a pilot can measure a provider's unique
+# yield against another provider's mirror and prove a mirror cannot inflate
+# corpus yield (KAGGLE_IMPLEMENTATION_PLAN step 3/4).
+#
+# The parse below is DERIVED from the qualified-key scheme
+# (qualified_dataset_key) — never a second hard-coded prefix list: HF ids
+# are stored RAW (the qualified-key passthrough; Hub ids cannot contain
+# ':'), every other provider mints "<provider>:<id>". So the only ':' a
+# legitimately stored source_dataset can carry is a qualified-key prefix
+# from QUALIFIED_KEY_PROVIDERS; anything else — a colon string that names
+# no qualified provider ("weird:literal", "a:b:c") and colon-free ids
+# including the legacy "unknown" sentinel — resolves to the HF identity.
+# ---------------------------------------------------------------------------
+
+# The non-HF providers the qualified-key scheme mints ids for (HF is
+# deliberately absent: its ids stay raw). This frozenset is the SINGLE
+# provider-namespace table: qualified_dataset_key writes the
+# "<provider>:<id>" form for exactly these providers and
+# provider_of_dataset_id parses against it, so when a future provider
+# joins the qualified-key scheme, adding it HERE is the whole change —
+# the attribution parse, the summary seeding and the bounded tallies
+# all follow (no second prefix list exists anywhere).
+QUALIFIED_KEY_PROVIDERS = frozenset({KAGGLE_PROVIDER})
+
+
+def provider_of_dataset_id(dataset_id: str) -> str:
+    """Provider that owns a stored dataset id (KAGGLE-3 attribution).
+
+    Rule (derived from qualified_dataset_key, documented for D5):
+
+    - a string whose text before the FIRST ':' is exactly a provider in
+      QUALIFIED_KEY_PROVIDERS -> that provider (today: "kaggle:..." ->
+      "kaggle", the form KaggleDatasetInfo mints at gh:5868);
+    - EVERYTHING else -> HF_PROVIDER ("huggingface"): HF ids are stored
+      raw, so a colon-bearing string that does not name a QUALIFIED
+      provider ("weird:literal", "a:b:c") cannot be a foreign-provider
+      key and is attributed to the HF identity; colon-free ids — raw hub
+      ids and the legacy "unknown" sentinel written by the legacy
+      re-claim path — resolve the same way.
+
+    Pure, total and bounded: str.partition cannot raise on any str a
+    legitimately stored source_dataset could hold, and the return is
+    always HF_PROVIDER or a member of QUALIFIED_KEY_PROVIDERS — so the
+    attribution counters keyed by it are bounded by construction (no
+    arbitrary "<other>" provider names can appear).
+    """
+    prefix, sep, _rest = str(dataset_id).partition(":")
+    if sep and prefix in QUALIFIED_KEY_PROVIDERS:
+        return prefix
+    return HF_PROVIDER
+
+
 class _HarvestPlanItem:
     """
     R-14: coordinator-owned per-candidate record. One instance per
@@ -6856,6 +6914,23 @@ def harvest_category(
         "quarantined": 0,
         "duplicates_skipped": 0,
         "cross_category_duplicates": 0,
+        # KAGGLE-3: per-owning-provider attribution of duplicate rows.
+        # Seeded from the qualified-key namespace table so the keys are
+        # DETERMINISTIC and BOUNDED ("huggingface" first, then qualified
+        # providers sorted): provider_of_dataset_id can only return these
+        # names, so no arbitrary "<other>" key can ever appear. Counts
+        # rows that did NOT enter the corpus, attributed to the OWNER's
+        # provider — exactly the category-presence skips and same-scan
+        # repeats that make up duplicates_skipped, so
+        # sum(duplicate_sources) == duplicates_skipped holds. The
+        # global-claim branch (cross-category duplicates) is NOT counted:
+        # those rows ARE staged under the owner's split (saved_count,
+        # train_rows/eval_rows), i.e. they entered the corpus. All guarded
+        # counters keep their exact pre-KAGGLE-3 semantics and values.
+        "duplicate_sources": {
+            provider: 0
+            for provider in sorted(QUALIFIED_KEY_PROVIDERS | {HF_PROVIDER})
+        },
         # ---- R-9 additions (carried R-1/R-3/R-4/R-5/R-8 summaries) ----
         # Explicit position on HARVESTED_DUP_ONLY (carried R-5 audit, R-9
         # rules): it is deliberately NOT counted in datasets_harvested.
@@ -7502,6 +7577,18 @@ def harvest_category(
         # for the dup-aware status below. (summary["duplicates_skipped"]
         # stays the run-level counter; per-dataset visibility is R-9.)
         dup_skip_count = 0
+        # KAGGLE-3: per-dataset duplicate-of-provider tally for KAGGLE
+        # readers only (HF schema_json payloads gain nothing — the D1
+        # byte-identity). Maps each OWNER provider to the number of THIS
+        # dataset's rows SKIPPED as duplicates of content first owned by a
+        # DIFFERENT dataset of that provider (category-presence skips; the
+        # global-claim path stages the row under the owner's split, so it
+        # is neither a skip nor tallied here, and because the row ENTERS
+        # the corpus it is not counted in the summary's duplicate_sources
+        # either). Keys come from
+        # provider_of_dataset_id's bounded output set; written sorted.
+        reader_is_kaggle = provider_of_dataset_id(ds_id) == KAGGLE_PROVIDER
+        dup_of_provider: Dict[str, int] = {}
         # R-2 stage-then-claim buffer (binding handoff (a)): records are
         # buffered in memory and staged durably AFTER the row loop; presence
         # claims are only made once the physical staging file is on disk —
@@ -7568,6 +7655,12 @@ def harvest_category(
                     # Same content twice within this dataset's rows.
                     summary["duplicates_skipped"] += 1
                     dup_skip_count += 1
+                    # KAGGLE-3: the already-present content is THIS
+                    # dataset's own earlier row — the owner is the reader
+                    # itself, so the skip attributes to its own provider.
+                    summary["duplicate_sources"][
+                        provider_of_dataset_id(ds_id)
+                    ] += 1
                     continue
                 presence = state_db.lookup_category_occurrence(content_sha, category)
                 if presence is not None:
@@ -7576,6 +7669,20 @@ def harvest_category(
                     # global owner): skip the write entirely.
                     summary["duplicates_skipped"] += 1
                     dup_skip_count += 1
+                    # KAGGLE-3: attribute the skip to the OWNER's provider
+                    # (first_source_dataset) — never the reader's. A Kaggle
+                    # mirror of HF content therefore counts under
+                    # "huggingface" and vice versa; the self-presence
+                    # rewrite below (owner == reader) attributes to the
+                    # reader itself. Counter values are untouched.
+                    owner_provider = provider_of_dataset_id(
+                        presence["first_source_dataset"]
+                    )
+                    summary["duplicate_sources"][owner_provider] += 1
+                    if reader_is_kaggle and presence["first_source_dataset"] != ds_id:
+                        dup_of_provider[owner_provider] = (
+                            dup_of_provider.get(owner_provider, 0) + 1
+                        )
                     if presence["first_source_dataset"] == ds_id:
                         # R-2 self-presence rewrite (the C-2 purge trap):
                         # this dataset's superseded-version staging is
@@ -7615,6 +7722,17 @@ def harvest_category(
                     split = claim["split"]
                     if claim["first_category"] != category:
                         summary["cross_category_duplicates"] += 1
+                    # KAGGLE-3: the content is already owned globally, but
+                    # this branch is deliberately NOT attributed to
+                    # duplicate_sources: the row IS staged below
+                    # (pending_records.append, saved_count += 1,
+                    # train_rows/eval_rows) — it ENTERS the corpus under the
+                    # owner's split exactly as before. duplicate_sources
+                    # counts skipped rows only, so attributing here would
+                    # break the skip-only invariant
+                    # sum(duplicate_sources) == duplicates_skipped; only the
+                    # same-scan and category-presence branches (true skips,
+                    # above) attribute. Counter values are untouched.
                 else:
                     split = "eval" if is_eval_holdout(rec, holdout_ratio) else "train"
                     state_db.claim_content(content_sha, split, ds_id, category)
@@ -7828,6 +7946,16 @@ def harvest_category(
             # map's own keys can never shadow the recorded choice.
             "split": record_split,
             **({} if record_config is None else {"config": record_config}),
+            # KAGGLE-3: Kaggle readers ALWAYS record the foreign-owner
+            # duplicate tally ({} when every row was new or self-duplicate,
+            # so "0" is explicit); HF readers add nothing, keeping their
+            # schema_json payloads byte-identical (D1). Keys are
+            # provider_of_dataset_id's bounded output set, sorted.
+            **(
+                {"duplicate_of_provider": dict(sorted(dup_of_provider.items()))}
+                if reader_is_kaggle
+                else {}
+            ),
         }
         # P0-2/P1-5: sparse informational signals — the source split's
         # ROLE whenever it is not a train-role name (the review flag for
@@ -8326,7 +8454,10 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
     rank_source, sha, last_modified, status, records_saved, quarantined,
     duplicates_skipped, rows_scanned, license, updated_at — plus the sparse
     event flags version_bump_purged_to_zero / revised_records / truncated
-    when the recording's schema_json carries them.
+    when the recording's schema_json carries them, and the sparse KAGGLE-3
+    duplicate_of_provider tally ({owner provider: rows of THIS dataset
+    skipped as duplicates of that provider's content}; present only when
+    the payload carries a non-empty mapping — Kaggle readers only).
 
     license is listed for HARVESTED / HARVESTED_DUP_ONLY rows AND for
     LICENSE_BLOCKED rows (carried R-8 audit directive: policy decisions must
@@ -8391,6 +8522,20 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
         # in the stream.
         if payload.get("truncated") is True:
             entry["truncated"] = True
+        # KAGGLE-3: sparse per-dataset duplicate-of-provider tally (Kaggle
+        # readers only; present when the recording's schema_json carries a
+        # non-empty {provider: skipped-row-count} mapping). Same defensive
+        # coercion idiom as duplicates_skipped: a corrupt or foreign
+        # payload degrades to an absent flag, never a manifest failure.
+        raw_tally = payload.get("duplicate_of_provider")
+        if isinstance(raw_tally, dict) and raw_tally:
+            tally = {
+                str(provider): int(count)
+                for provider, count in sorted(raw_tally.items())
+                if isinstance(count, int) and not isinstance(count, bool) and count > 0
+            }
+            if tally:
+                entry["duplicate_of_provider"] = tally
         entries.append(entry)
     return entries
 

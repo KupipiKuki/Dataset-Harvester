@@ -1,0 +1,8 @@
+dump written: qa_qc\reports\logs\KAGGLE-3_iter1_qa_09_d1_base.json
+
+  python: {'duplicate_sources': None, 'duplicates_skipped': 1, 'sum_equals_skipped': 'duplicate_sources ABSENT', 'cross_category_duplicates': 0}
+
+  physics: {'duplicate_sources': None, 'duplicates_skipped': 0, 'sum_equals_skipped': 'duplicate_sources ABSENT', 'cross_category_duplicates': 1}
+
+EXIT=0
+

@@ -1,0 +1,268 @@
+..................FF..F....                                              [100%]
+
+================================== FAILURES ===================================
+
+______ test_cross_category_claim_hit_attributes_to_owner_kaggle_reads_hf ______
+
+
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-1387/test_cross_category_claim_hit_0')
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002EB8154C7C0>
+
+
+
+    def test_cross_category_claim_hit_attributes_to_owner_kaggle_reads_hf(tmp_path, monkeypatch):
+
+        """Cross-category global-claim hit (gh:7608 site): the Kaggle reader's
+
+        row is staged under the OWNER's split (unchanged). The claim branch is
+
+        NOT attributed to duplicate_sources ù the row enters the corpus, so
+
+        counting it would break the skip-only invariant; the staged row's
+
+        owner still shows in cross_category_duplicates."""
+
+        cfg_owner = _cfg(tmp_path, "xc", ratio=0.0)
+
+        cfg_reader = _cfg(tmp_path, "xc", ratio=1.0)  # fresh draw would be eval
+
+        # NOTE: one output_dir + one state DB for both runs ù the R-2 layout
+
+        # contract (the presence ledger is derived from the category's staging
+
+        # dir, so a second output dir would rebuild it empty).
+
+        db = _db(tmp_path, "xc")
+
+    
+
+        hf_summary = _run_hf(monkeypatch, cfg_owner, db, "python", {"org/first": _rows(CODE_A)})
+
+        assert hf_summary["duplicate_sources"] == _empty_sources()
+
+        claims = _content_claims(db, CODE_A)
+
+        assert claims[0]["split"] == "train"  # owner claimed it TRAIN (ratio 0.0)
+
+    
+
+        hub = _FakeHub(tmp_path / "hub", files={(HANDLE, 1, "data.csv"): _csv_bytes(CODE_A)})
+
+        k_summary = _run_kaggle(
+
+            monkeypatch, cfg_reader, db, tmp_path, "xc", "physics", hub, [_pin(version=1)]
+
+        )
+
+    
+
+        assert k_summary["cross_category_duplicates"] == 1  # semantics unchanged
+
+        assert k_summary["train_rows"] == 1 and k_summary["eval_rows"] == 0
+
+        # The claim branch stages the row (train_rows == 1 above), so it is a
+
+        # corpus row, not a skip: NOT in duplicate_sources.
+
+        assert k_summary["duplicates_skipped"] == 0
+
+>       assert k_summary["duplicate_sources"] == _empty_sources()
+
+E       AssertionError: assert {'huggingface..., 'kaggle': 0} == {'huggingface..., 'kaggle': 0}
+
+E         
+
+E         Omitting 1 identical items, use -vv to show
+
+E         Differing items:
+
+E         {'huggingface': 1} != {'huggingface': 0}
+
+E         Use -v to get more diff
+
+
+
+tests\test_cross_provider_dedup.py:406: AssertionError
+
+______ test_cross_category_claim_hit_attributes_to_owner_hf_reads_kaggle ______
+
+
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-1387/test_cross_category_claim_hit_1')
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002EB817391D0>
+
+
+
+    def test_cross_category_claim_hit_attributes_to_owner_hf_reads_kaggle(tmp_path, monkeypatch):
+
+        """Vice versa: HF reader duplicating Kaggle-owned content inherits the
+
+        Kaggle owner's TRAIN split. The claim branch stages the row, so it is
+
+        not counted in duplicate_sources (skip-only invariant)."""
+
+        cfg_owner = _cfg(tmp_path, "xk", ratio=0.0)
+
+        cfg_reader = _cfg(tmp_path, "xk", ratio=1.0)
+
+        # One output_dir + one state DB for both runs (R-2 layout contract).
+
+        db = _db(tmp_path, "xk")
+
+    
+
+        hub = _FakeHub(tmp_path / "hub", files={(HANDLE, 1, "data.csv"): _csv_bytes(CODE_A)})
+
+        k_summary = _run_kaggle(
+
+            monkeypatch, cfg_owner, db, tmp_path, "xk", "python", hub, [_pin(version=1)]
+
+        )
+
+        assert k_summary["duplicate_sources"] == _empty_sources()
+
+        assert _content_claims(db, CODE_A)[0]["first_source_dataset"] == KAGGLE_QUALIFIED
+
+    
+
+        hf_summary = _run_hf(
+
+            monkeypatch, cfg_reader, db, "physics", {"org/second": _rows(CODE_A)}
+
+        )
+
+        assert hf_summary["cross_category_duplicates"] == 1
+
+        # Staged row (train/eval below prove it entered the corpus), not a
+
+        # skip: NOT in duplicate_sources.
+
+        assert hf_summary["train_rows"] == 1 and hf_summary["eval_rows"] == 0
+
+        assert hf_summary["duplicates_skipped"] == 0
+
+>       assert hf_summary["duplicate_sources"] == _empty_sources()
+
+E       AssertionError: assert {'huggingface..., 'kaggle': 1} == {'huggingface..., 'kaggle': 0}
+
+E         
+
+E         Omitting 1 identical items, use -vv to show
+
+E         Differing items:
+
+E         {'kaggle': 1} != {'kaggle': 0}
+
+E         Use -v to get more diff
+
+
+
+tests\test_cross_provider_dedup.py:445: AssertionError
+
+__ test_duplicate_sources_equals_duplicates_skipped_with_claim_branch_firing __
+
+
+
+tmp_path = WindowsPath('C:/Users/jmc53/AppData/Local/Temp/pytest-of-jmc53/pytest-1387/test_duplicate_sources_equals_0')
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002EB81739780>
+
+
+
+    def test_duplicate_sources_equals_duplicates_skipped_with_claim_branch_firing(tmp_path, monkeypatch):
+
+        """The invariant the counter exists for: duplicate_sources counts only
+
+        rows that did NOT enter the corpus, so
+
+        sum(duplicate_sources) == duplicates_skipped holds even when the
+
+        global-claim branch fires. Fixture: a Kaggle reader in a fresh
+
+        category pulls two cross-category HF-owned rows (claim hits -> STAGED
+
+        into this category, never counted) plus a same-scan repeat of the
+
+        first row (a true skip, counted under the reader's own provider)."""
+
+        cfg_owner = _cfg(tmp_path, "inv", ratio=0.0)
+
+        cfg_reader = _cfg(tmp_path, "inv", ratio=1.0)  # a fresh claim would be eval
+
+        # One output_dir + one state DB for both runs (R-2 layout contract).
+
+        db = _db(tmp_path, "inv")
+
+    
+
+        hf_summary = _run_hf(
+
+            monkeypatch, cfg_owner, db, "python", {"org/first": _rows(CODE_A, CODE_B)}
+
+        )
+
+        assert hf_summary["train_rows"] + hf_summary["eval_rows"] == 2
+
+    
+
+        hub = _FakeHub(
+
+            tmp_path / "hub",
+
+            files={(HANDLE, 1, "data.csv"): _csv_bytes(CODE_A, CODE_A, CODE_B)},
+
+        )
+
+        summary = _run_kaggle(
+
+            monkeypatch, cfg_reader, db, tmp_path, "inv", "physics", hub, [_pin(version=1)]
+
+        )
+
+    
+
+        # Both claim hits staged (split ownership: the owner claimed TRAIN at
+
+        # ratio 0.0, which beats the reader's ratio 1.0); the repeat skipped.
+
+        assert summary["cross_category_duplicates"] == 2
+
+        assert summary["train_rows"] == 2 and summary["eval_rows"] == 0
+
+        assert summary["duplicates_skipped"] == 1
+
+        # The skip-only invariant: exactly the true skips are attributed.
+
+>       assert summary["duplicate_sources"] == {"huggingface": 0, "kaggle": 1}
+
+E       AssertionError: assert {'huggingface..., 'kaggle': 1} == {'huggingface..., 'kaggle': 1}
+
+E         
+
+E         Omitting 1 identical items, use -vv to show
+
+E         Differing items:
+
+E         {'huggingface': 2} != {'huggingface': 0}
+
+E         Use -v to get more diff
+
+
+
+tests\test_cross_provider_dedup.py:535: AssertionError
+
+=========================== short test summary info ===========================
+
+FAILED tests/test_cross_provider_dedup.py::test_cross_category_claim_hit_attributes_to_owner_kaggle_reads_hf
+
+FAILED tests/test_cross_provider_dedup.py::test_cross_category_claim_hit_attributes_to_owner_hf_reads_kaggle
+
+FAILED tests/test_cross_provider_dedup.py::test_duplicate_sources_equals_duplicates_skipped_with_claim_branch_firing
+
+3 failed, 24 passed in 3.00s
+
+EXIT=1
+

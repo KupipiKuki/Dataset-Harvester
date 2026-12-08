@@ -1,0 +1,8 @@
+dump written: qa_qc\reports\logs\KAGGLE-3_iter1_qa_10_d1_head.json
+
+  python: {'duplicate_sources': {'huggingface': 1, 'kaggle': 0}, 'duplicates_skipped': 1, 'sum_equals_skipped': True, 'cross_category_duplicates': 0}
+
+  physics: {'duplicate_sources': {'huggingface': 0, 'kaggle': 0}, 'duplicates_skipped': 0, 'sum_equals_skipped': True, 'cross_category_duplicates': 1}
+
+EXIT=0
+

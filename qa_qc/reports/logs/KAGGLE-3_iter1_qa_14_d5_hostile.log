@@ -1,0 +1,34 @@
+'unknown' -> 'huggingface'
+
+'weird:literal' -> 'huggingface'
+
+'a:b:c' -> 'huggingface'
+
+'kaggle:x' -> 'kaggle'
+
+'org/raw-hub-id' -> 'huggingface'
+
+'kaggle:acme/mirror' -> 'kaggle'
+
+'' -> 'huggingface'
+
+':' -> 'huggingface'
+
+'::' -> 'huggingface'
+
+'KAGGLE:x' -> 'huggingface'
+
+'kagglex:acme' -> 'huggingface'
+
+' ' -> 'huggingface'
+
+'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' -> 'huggingface'
+
+'\n:x' -> 'huggingface'
+
+'kaggle:' -> 'kaggle'
+
+QUALIFIED_KEY_PROVIDERS = frozenset({'kaggle'})
+
+EXIT=0
+

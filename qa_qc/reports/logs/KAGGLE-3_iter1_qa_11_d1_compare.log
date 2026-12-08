@@ -1,0 +1,22 @@
+base root: C:\Users\jmc53\AppData\Local\Temp\opencode\k3_qa_base_ef1dfbc  module: C:\Users\jmc53\AppData\Local\Temp\opencode\k3_qa_base_ef1dfbc\gemma_dataset_harvester.py
+
+head root: C:\Git\Dataset Harvester  module: C:\Git\Dataset Harvester\gemma_dataset_harvester.py
+
+duplicate_sources keys present at: ['$.summaries.physics.duplicate_sources', '$.summaries.python.duplicate_sources']
+
+  $.summaries.physics.duplicate_sources = {'huggingface': 0, 'kaggle': 0}
+
+  $.summaries.python.duplicate_sources = {'huggingface': 1, 'kaggle': 0}
+
+D1 COMPARISON: IDENTICAL beyond duplicate_sources (summaries minus that key, all staging file hashes, all DB table rows, manifests, gate report)
+
+HEAD invariant (skip-only):
+
+  physics: {'cross_category_duplicates': 1, 'duplicate_sources': {'huggingface': 0, 'kaggle': 0}, 'duplicates_skipped': 0, 'sum_equals_skipped': True}
+
+  python: {'cross_category_duplicates': 0, 'duplicate_sources': {'huggingface': 1, 'kaggle': 0}, 'duplicates_skipped': 1, 'sum_equals_skipped': True}
+
+compare exit: 0
+
+EXIT=0
+
