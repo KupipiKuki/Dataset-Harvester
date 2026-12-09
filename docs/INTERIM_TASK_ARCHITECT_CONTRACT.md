@@ -133,6 +133,12 @@ Repeat until met, **source-exhausted** (the harvester reports it plainly), or
 **attempt cap** reached. Each iteration's request, verdict and outcome is
 retained.
 
+**On exhaustion (recorded 2026-12-08):** a source-exhausted request does not by
+itself end the goal. The interim may escalate to the **Dataset Generator**
+(`docs/DATASET_GENERATOR_CONTRACT.md`) to propose a corpus for a domain that has
+none — but the interim owns the **admission decision** on generated data, exactly
+as it owns QAQC on harvested data. The generator proposes; the interim judges.
+
 ### 4.6 Route the outcomes
 - **good sets** → downstream (training);
 - **unused / processed sets** → a categorised **archive** for future use
@@ -264,3 +270,8 @@ harvester. They are independent: the harvester can gain sources without the
 interim, and the interim's requirements do not presuppose any particular source.
 Where they meet is §6's handoff contract — keep the two aligned when either
 changes.
+
+The **Dataset Generator** (`docs/DATASET_GENERATOR_CONTRACT.md`) is a sibling
+capability, not part of the harvester. This interim invokes it only when a
+requirement cannot be met from sources, and owns the admission decision on
+whatever it generates.
