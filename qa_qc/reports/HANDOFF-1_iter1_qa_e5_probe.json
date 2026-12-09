@@ -1,0 +1,126 @@
+[
+  {
+    "check": "root not a mapping",
+    "ok": false,
+    "error": "discovery config root must be a mapping with a 'discovery' key"
+  },
+  {
+    "check": "extra top-level key",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 111
+  },
+  {
+    "check": "discovery empty mapping",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 121
+  },
+  {
+    "check": "rule not a mapping",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 116
+  },
+  {
+    "check": "unknown rule key names path",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 136
+  },
+  {
+    "check": "modals not a list",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 114
+  },
+  {
+    "check": "modals empty list",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 110
+  },
+  {
+    "check": "modals item non-string names index path",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 104
+  },
+  {
+    "check": "min_size bad bucket",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 219
+  },
+  {
+    "check": "min_size bool rejected",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 225
+  },
+  {
+    "check": "exclude_variants non-bool",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 118
+  },
+  {
+    "check": "unknown category names available list",
+    "ok": true,
+    "error_head": "invalid discovery config structure:",
+    "has_path": true,
+    "msg_len": 136
+  },
+  {
+    "check": "suppression cap at 30 + count",
+    "ok": true,
+    "bullets_shown": 31,
+    "suppressed_note": true
+  },
+  {
+    "check": "valid config accepted + normalized",
+    "ok": true,
+    "normalized": {
+      "physics": {
+        "modals": [
+          "text"
+        ],
+        "tasks": [
+          "text-generation"
+        ],
+        "min_size": "1K<n<10K",
+        "exclude_variants": true
+      }
+    }
+  },
+  {
+    "check": "run() bad discovery config fails pre-work (no out/db/lock)",
+    "ok": true,
+    "raised": "ConfigError: invalid discovery config structure:",
+    "path_named": true,
+    "no_side_artifacts": [
+      "bad-discovery.yaml",
+      "categories.yaml"
+    ]
+  },
+  {
+    "check": "run() missing discovery file loud",
+    "ok": true,
+    "raised": "--discovery-config file could not be read: C:\\Users\\jmc53\\AppData\\Local\\Temp\\tmp6zzxb4lf\\nope.yaml ([Errno 2] No such fi"
+  },
+  {
+    "check": "run() --revise + --discovery-config rejected loudly",
+    "ok": true,
+    "raised": "--discovery-config is a harvest-mode flag; --revise performs no harvesting and accepts no discovery filter"
+  }
+]

@@ -679,7 +679,10 @@ def test_hub_double_honors_search_sort_limit_expand_contract():
     for call in api.calls:
         assert call["search"] == "python code"
         assert call["limit"] == 10  # top_k * 2, the examined-candidate budget
-        assert call["expand"] == ["cardData", "gated", "lastModified", "sha"]
+        # HANDOFF-1: "tags" appended to the expand contract (with cardData
+        # expanded the Hub answers tags: None; the discovery filter needs
+        # the metadata).
+        assert call["expand"] == ["cardData", "gated", "lastModified", "sha", "tags"]
     # dedup across rank sources held (org/a served by all three, kept once).
     assert [ds.id for _, ds in ordered].count("org/a") == 1
 

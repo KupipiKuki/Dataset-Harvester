@@ -1,0 +1,174 @@
+[
+  {
+    "step": "expand WITHOUT tags (pre-fix wire)",
+    "all_tags_none": true,
+    "sample": {
+      "scorpionjacketguy/physics-course-vids": "None",
+      "meta13sphere/meta13sphere_IRS_DCE_Topological_Dynamics__Boundary_Dissolution_Physics": "None",
+      "camel-ai/physics": "None"
+    }
+  },
+  {
+    "step": "module _list_datasets_enriched (expand + tags)",
+    "all_tags_populated": true,
+    "camel_tags": [
+      "task_categories:text-generation",
+      "language:en",
+      "license:cc-by-nc-4.0",
+      "arxiv:2303.17760",
+      "region:us",
+      "instruction-finetuning"
+    ]
+  },
+  {
+    "step": "candidate camel-ai/physics [no modality tag, task text-generation -> KEPT both rules]",
+    "tags": [
+      "task_categories:text-generation",
+      "language:en",
+      "license:cc-by-nc-4.0",
+      "arxiv:2303.17760",
+      "region:us",
+      "instruction-finetuning"
+    ],
+    "descriptor": {
+      "modality": [],
+      "task_categories": [
+        "text-generation"
+      ],
+      "size_categories": [],
+      "language": [
+        "en"
+      ],
+      "format": [],
+      "has_tags": true
+    },
+    "kept modals=[text]": true,
+    "kept modals=[text],tasks=[text-generation]": true
+  },
+  {
+    "step": "candidate panxy1019/Cylinder_ROM_PhysicsGeneralizable_Re20_200_100Re [only region:us tag -> KEPT modals-only]",
+    "tags": [
+      "region:us"
+    ],
+    "descriptor": {
+      "modality": [],
+      "task_categories": [],
+      "size_categories": [],
+      "language": [],
+      "format": [],
+      "has_tags": true
+    },
+    "kept modals=[text]": true,
+    "kept modals=[text],tasks=[text-generation]": true
+  },
+  {
+    "step": "candidate doanh25032004/video_gen_physics_real_video [modality:video -> DROPPED modals:[text]]",
+    "tags": [
+      "size_categories:100K<n<1M",
+      "modality:video",
+      "library:datasets",
+      "library:mlcroissant",
+      "region:us"
+    ],
+    "descriptor": {
+      "modality": [
+        "video"
+      ],
+      "task_categories": [],
+      "size_categories": [
+        "100K<n<1M"
+      ],
+      "language": [],
+      "format": [],
+      "has_tags": true
+    },
+    "kept modals=[text]": false,
+    "kept modals=[text],tasks=[text-generation]": false
+  },
+  {
+    "step": "candidate mteb/cqadupstack-physics [no modality, task text-retrieval -> DROPPED by modals+tasks, KEPT by modals alone]",
+    "tags": [
+      "task_categories:text-retrieval",
+      "task_ids:multiple-choice-qa",
+      "annotations_creators:derived",
+      "multilinguality:monolingual",
+      "language:eng",
+      "license:apache-2.0",
+      "size_categories:10K<n<100K",
+      "format:json",
+      "modality:text",
+      "library:datasets",
+      "library:pandas",
+      "library:mlcroissant",
+      "library:polars",
+      "arxiv:2502.13595",
+      "arxiv:2210.07316",
+      "region:us",
+      "mteb",
+      "text"
+    ],
+    "descriptor": {
+      "modality": [
+        "text"
+      ],
+      "task_categories": [
+        "text-retrieval"
+      ],
+      "size_categories": [
+        "10K<n<100K"
+      ],
+      "language": [
+        "eng"
+      ],
+      "format": [
+        "json"
+      ],
+      "has_tags": true
+    },
+    "kept modals=[text]": true,
+    "kept modals=[text],tasks=[text-generation]": false
+  },
+  {
+    "step": "tags=None object scorpionjacketguy/physics-course-vids",
+    "descriptor": {
+      "modality": [],
+      "task_categories": [],
+      "size_categories": [],
+      "language": [],
+      "format": [],
+      "has_tags": false
+    },
+    "kept modals=[text]": true,
+    "kept modals+tasks": true
+  },
+  {
+    "step": "live downloads top-10 under modals=[text]",
+    "candidates": [
+      "scorpionjacketguy/physics-course-vids",
+      "meta13sphere/meta13sphere_IRS_DCE_Topological_Dynamics__Boundary_Dissolution_Physics",
+      "camel-ai/physics",
+      "panxy1019/Cylinder_ROM_PhysicsGeneralizable_Re20_200_100Re",
+      "zero-trust-physics/zero-trust-physics-environments",
+      "Anates-Labs-Research/Physics-IQ-Verified",
+      "doanh25032004/video_gen_physics_real_video",
+      "suzakuteam/MegaScience-physics-longthinking-10000",
+      "mteb/cqadupstack-physics",
+      "iciclab/Robot_physics_interaction_with_Human_linguistic"
+    ],
+    "kept": [
+      "scorpionjacketguy/physics-course-vids",
+      "camel-ai/physics",
+      "panxy1019/Cylinder_ROM_PhysicsGeneralizable_Re20_200_100Re",
+      "zero-trust-physics/zero-trust-physics-environments",
+      "suzakuteam/MegaScience-physics-longthinking-10000",
+      "mteb/cqadupstack-physics"
+    ],
+    "dropped": [
+      "meta13sphere/meta13sphere_IRS_DCE_Topological_Dynamics__Boundary_Dissolution_Physics",
+      "Anates-Labs-Research/Physics-IQ-Verified",
+      "doanh25032004/video_gen_physics_real_video",
+      "iciclab/Robot_physics_interaction_with_Human_linguistic"
+    ],
+    "camel_ai_physics_kept": true
+  }
+]

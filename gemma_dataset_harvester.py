@@ -5091,8 +5091,14 @@ DEFAULT_LICENSE_ALLOWLIST = (
 )
 DEFAULT_LICENSE_MISSING_POLICY = "allow"
 # "cardData" carries the license (DatasetCardData.license on hub 1.x); the
-# other three keep the discovery contract intact under expand.
-_LICENSE_EXPAND_PROPERTIES = ("cardData", "gated", "lastModified", "sha")
+# other three keep the discovery contract intact under expand. "tags"
+# (HANDOFF-1, measured 2026-12-08) restores the metadata the Hub otherwise
+# blanks: when cardData is expanded the Hub answers tags: None, so every
+# discovered candidate arrived with no modality/task/size/language and
+# discovery could not see what a dataset is. A hub that rejects the option
+# degrades exactly as before — _is_expand_fallback_exception retries the
+# plain call on TypeError / HTTP-400 (semantics unchanged).
+_LICENSE_EXPAND_PROPERTIES = ("cardData", "gated", "lastModified", "sha", "tags")
 # Storage cap for one canonical license string (cards are untrusted YAML).
 _LICENSE_MAX_CHARS = 500
 
@@ -6275,6 +6281,443 @@ def _category_dataset_source(
 
 
 # ---------------------------------------------------------------------------
+# HANDOFF-1 (2026-12-08): HF discovery metadata + the OPT-IN discovery filter.
+#
+# Measured defect (handoff §2.1, live-verified): with cardData expanded the
+# Hub answers `tags: None`, so every discovered candidate carried no
+# modality/task/size/language and unusable candidates (modality:3d /
+# modality:video datasets, MMLU benchmark permutations) occupied real top-K
+# slots. Two additions, both DEFAULT-OFF at the behaviour level:
+#
+#   * `_discovery_metadata` — a PURE, TOTAL descriptor derived from a
+#     DatasetInfo-like object's `tags` attribute. It never raises and never
+#     touches the network/IO: tags=None, non-list tags, malformed entries and
+#     doubles without a `.tags` attribute all degrade to the empty descriptor.
+#   * `--discovery-config PATH` — an OPTIONAL config file (the same
+#     zero-yaml-surface decision as --kaggle-config: the R-11 shipped
+#     categories.yaml key surface is frozen, so NO key is added to any
+#     CONFIG_*_KEYS registry) mapping category name -> filter rule. A category
+#     absent from the file keeps the unfiltered default byte-identically.
+#
+# Filter semantics (handoff §2.2.4, exact):
+#   - MISSING METADATA IS KEPT (unknown != bad): a candidate with no tags at
+#     all survives every tag-based check. `camel-ai/physics` (no modality
+#     tag, task_categories:text-generation) survives modals: ["text"] because
+#     its task matches; when its task did NOT match the configured tasks it
+#     would be dropped — survival via the task fallback is conditional on the
+#     match, per the handoff wording. A candidate with unknown modality and a
+#     rule that carries NO `tasks` key is kept (no cross-check available).
+#   - `min_size` orders the HF size buckets; a candidate at or above the
+#     floor passes; unknown size is kept.
+#   - `exclude_variants` drops benchmark-permutation ids (rule documented on
+#     _is_benchmark_variant_id); opt-in per category.
+#   - filtered-out candidates are counted in summary["discovery_filtered"]
+#     (int) — the key is ADDED to the category summary only when a rule is
+#     active, so unconfigured runs keep the pre-existing summary key set.
+#
+# The filter runs in harvest_category AFTER discovery (and the all-sources-
+# failed loud abort) and BEFORE the plans loop: a dropped candidate spends no
+# state-DB write, no stream open and no LLM call.
+# ---------------------------------------------------------------------------
+
+DISCOVERY_CONFIG_TOP_KEY = "discovery"
+CONFIG_DISCOVERY_KEYS = frozenset(
+    {"modals", "tasks", "min_size", "exclude_variants"}
+)
+
+# The HF size-category ladder, ascending. The Hub's size_categories tag
+# values are exactly these spellings; ranks feed the min_size floor check.
+_HF_SIZE_BUCKETS: tuple = (
+    "n<1K",
+    "1K<n<10K",
+    "10K<n<100K",
+    "100K<n<1M",
+    "1M<n<10M",
+    "10M<n<100M",
+    "100M<n<1B",
+    "1B<n<10B",
+    "10B<n<100B",
+    "100B<n<1T",
+    "n>1T",
+)
+_HF_SIZE_BUCKET_RANK: Dict[str, int] = {
+    name.lower(): rank for rank, name in enumerate(_HF_SIZE_BUCKETS)
+}
+# Accepted shorthand spellings for min_size: the bucket whose LOWER bound is
+# the named value ("1K" == "1K<n<10K", "1T" == "n>1T"). The smallest bucket's
+# name (n<1K) has no shorthand — it is spelled out.
+_HF_SIZE_FLOOR_ALIASES: Dict[str, str] = {
+    "1k": "1K<n<10K",
+    "10k": "10K<n<100K",
+    "100k": "100K<n<1M",
+    "1m": "1M<n<10M",
+    "10m": "10M<n<100M",
+    "100m": "100M<n<1B",
+    "1b": "1B<n<10B",
+    "10b": "10B<n<100B",
+    "100b": "100B<n<1T",
+    "1t": "n>1T",
+}
+_MIN_SIZE_HINT = (
+    "n<1K | 1K | 10K | 100K | 1M | 10M | 100M | 1B | 10B | 100B | 1T |"
+    " a full HF bucket name like 1K<n<10K"
+)
+
+# tags' recognized "prefix:value" namespaces -> descriptor keys (the handoff
+# §2.2.2 shape). Any other prefix is not a discovery-relevant attribute and
+# is ignored.
+_DISCOVERY_TAG_PREFIXES: Dict[str, str] = {
+    "modality": "modality",
+    "task_categories": "task_categories",
+    "size_categories": "size_categories",
+    "language": "language",
+    "format": "format",
+}
+
+
+def _discovery_metadata(ds_info: Any) -> Dict[str, Any]:
+    """
+    HANDOFF-1: the pure, TOTAL discovery descriptor for ONE candidate —
+    {modality, task_categories, size_categories, language, format,
+    has_tags} — derived ONLY from the object's `tags` attribute (the Hub
+    carries task/size/language on tags; cardData is deliberately not
+    consulted here, it is the license carrier).
+
+    Total and side-effect free: never raises, never does IO/network.
+    Tolerated inputs:
+      - no `.tags` attribute (the suite's doubles) -> empty descriptor;
+      - tags=None (what the Hub answers when only cardData is expanded) or
+        tags=[] -> empty descriptor, has_tags False;
+      - non-list tags (int/float/dict/anything not list/tuple/set/frozenset)
+        -> empty descriptor, has_tags False;
+      - a bare string is accepted leniently as ONE tag entry;
+      - malformed ENTRIES (non-strings, no ':', an unrecognized prefix, an
+        empty value) are skipped individually; a tags collection that is
+        present but entirely malformed still reports has_tags=True — the
+        hub DID answer with tags, they are just unusable.
+    Duplicate values collapse (first occurrence wins, order preserved).
+    """
+    descriptor: Dict[str, Any] = {
+        "modality": [],
+        "task_categories": [],
+        "size_categories": [],
+        "language": [],
+        "format": [],
+        "has_tags": False,
+    }
+    tags = getattr(ds_info, "tags", None)
+    if tags is None:
+        return descriptor
+    if isinstance(tags, str):
+        entries: List[Any] = [tags] if tags.strip() else []
+    elif isinstance(tags, (list, tuple, set, frozenset)):
+        entries = list(tags)
+    else:
+        return descriptor
+    if not entries:
+        return descriptor
+    descriptor["has_tags"] = True
+    seen: set = set()
+    for entry in entries:
+        if not isinstance(entry, str):
+            continue
+        prefix, _, value = entry.partition(":")
+        key = _DISCOVERY_TAG_PREFIXES.get(prefix.strip().lower())
+        value = value.strip()
+        if key is None or not value:
+            continue
+        marker = (key, value)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        descriptor[key].append(value)
+    return descriptor
+
+
+# Benchmark-permutation id families (the `joey234/mmlu-*`,
+# `Lots-of-LoRAs/task695_*` family), matched OWNER-AGNOSTICALLY on the slug
+# (the id after the last '/'; a bare id is its own slug):
+#   1. MMLU family: the slug IS "mmlu" or starts "mmlu-"/"mmlu_" — every
+#      re-publication of the MMLU benchmark under prompt permutations
+#      (joey234/mmlu-*-chemistry-neg et al.), including the canonical
+#      cais/mmlu benchmark itself (a benchmark, not a harvestable corpus).
+#   2. Numbered-permutation family: the slug is "task" + digits + a "-" or
+#      "_" separator (Lots-of-LoRAs' task695_... prompt-permutation ids).
+# Documented false-positive risk (heuristic, opt-in per category): a
+# non-benchmark dataset whose slug happens to start with "mmlu-"
+# (e.g. "acme/mmlu-annotations") or "task<digits>_" (e.g.
+# "acme/task42_checklist") is dropped too. Both shapes are dominated by
+# benchmark permutations on the Hub in practice, and the check only runs
+# where an operator set exclude_variants: true.
+_MMLU_VARIANT_RE = re.compile(r"mmlu(?:[-_].*)?", re.IGNORECASE)
+_NUMBERED_TASK_VARIANT_RE = re.compile(r"task\d+(?:[-_].*)?", re.IGNORECASE)
+
+
+def _is_benchmark_variant_id(ds_id: Any) -> bool:
+    """
+    HANDOFF-1: True when `ds_id` matches a benchmark-permutation family
+    (see the regexes' comment for the exact rule and its false-positive
+    risk). Total: non-string / blank / separator-less ids are never
+    variants.
+    """
+    if not isinstance(ds_id, str) or not ds_id.strip():
+        return False
+    slug = ds_id.strip().rsplit("/", 1)[-1]
+    return bool(
+        _MMLU_VARIANT_RE.fullmatch(slug)
+        or _NUMBERED_TASK_VARIANT_RE.fullmatch(slug)
+    )
+
+
+def _candidate_passes_discovery_filter(
+    ds_id: Any,
+    meta: Dict[str, Any],
+    rule: Dict[str, Any],
+) -> bool:
+    """
+    HANDOFF-1: the keep/drop decision for ONE candidate under ONE
+    validated rule. Every configured key is an independent AND-ed check;
+    MISSING METADATA IS KEPT by every tag-based check (unknown != bad):
+
+      - modals: at least one modality tag must match. When the candidate
+        has NO modality tag it is kept UNLESS it carries task metadata that
+        the rule's own `tasks` list can cross-check and CONTRADICTS (the
+        camel-ai/physics case survives via its matching task; a candidate
+        with a non-matching task does not). No modality + no task tags, or
+        a rule without a `tasks` key, is kept.
+      - tasks: at least one task tag must match; no task tag is kept.
+      - min_size: the candidate's (known) size buckets must reach the
+        floor; no/unknown size bucket is kept.
+      - exclude_variants: the id must not match a benchmark-permutation
+        family (_is_benchmark_variant_id).
+    """
+    if "modals" in rule:
+        modalities = [str(v).lower() for v in meta.get("modality", [])]
+        if modalities:
+            if not any(v in rule["modals"] for v in modalities):
+                return False
+        else:
+            tasks = [str(t).lower() for t in meta.get("task_categories", [])]
+            wanted_tasks = rule.get("tasks")
+            if tasks and wanted_tasks is not None and not any(
+                t in wanted_tasks for t in tasks
+            ):
+                return False
+    if "tasks" in rule:
+        tasks = [str(t).lower() for t in meta.get("task_categories", [])]
+        if tasks and not any(t in rule["tasks"] for t in tasks):
+            return False
+    if "min_size" in rule:
+        floor = _HF_SIZE_BUCKET_RANK.get(str(rule["min_size"]).lower())
+        if floor is not None:
+            ranks = [
+                _HF_SIZE_BUCKET_RANK[v.lower()]
+                for v in meta.get("size_categories", [])
+                if isinstance(v, str) and v.lower() in _HF_SIZE_BUCKET_RANK
+            ]
+            if ranks and max(ranks) < floor:
+                return False
+    if rule.get("exclude_variants") and _is_benchmark_variant_id(ds_id):
+        return False
+    return True
+
+
+def _apply_discovery_filter(
+    candidates: List[Tuple[str, Any]],
+    rule: Dict[str, Any],
+) -> List[Tuple[str, Any]]:
+    """
+    HANDOFF-1: apply ONE validated rule to a discovery candidate list
+    (the [(rank_source, ds_info), ...] shape the source.discover seam
+    returns). ORDER- and tuple-identity-preserving: the kept list is the
+    original candidate objects in the original order, so every downstream
+    order-sensitive consumer (row loops, claims, manifests) sees exactly
+    the pre-filter sequence minus the dropped candidates. Dropped
+    candidates are the caller's arithmetic: len(before) - len(after).
+    """
+    kept: List[Tuple[str, Any]] = []
+    for candidate in candidates:
+        rank_source, ds_info = candidate
+        ds_id = getattr(ds_info, "id", None)
+        if _candidate_passes_discovery_filter(ds_id, _discovery_metadata(ds_info), rule):
+            kept.append(candidate)
+    return kept
+
+
+def _resolve_min_size_bucket(value: str) -> Optional[str]:
+    """The canonical HF bucket name for a min_size spelling (a full bucket
+    name or a lower-bound shorthand, case-insensitive), None when unknown."""
+    text = value.strip().lower()
+    if text in _HF_SIZE_BUCKET_RANK:
+        return _HF_SIZE_BUCKETS[_HF_SIZE_BUCKET_RANK[text]]
+    return _HF_SIZE_FLOOR_ALIASES.get(text)
+
+
+def validate_discovery_config(
+    cfg: Any,
+    allowed_categories: Optional[Iterable[str]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    HANDOFF-1: schema validation for the optional discovery-filter config
+    file (--discovery-config PATH). The SAME bounded-error discipline as
+    validate_kaggle_config / validate_config: exact key paths, every
+    embedded value repr bounded, first _CONFIG_ERROR_MAX_ITEMS violations
+    reported with a suppression count, one bulleted ConfigError. Returns
+    the validated {category: rule} mapping — only the configured keys,
+    normalized (modals/tasks lowercased for case-insensitive matching;
+    min_size resolved to its canonical HF bucket name).
+
+    Shape:
+        discovery:
+          physics:
+            modals: ["text"]            # >= 1 matching modality tag
+            tasks: ["text-generation"]  # optional: >= 1 matching task tag
+            min_size: "1K"              # optional: drop buckets below this
+            exclude_variants: true      # optional: drop benchmark variants
+
+    A category absent from the mapping keeps the unfiltered default; a
+    category PRESENT here but absent from categories.yaml (allowed_categories,
+    supplied by run()) is a loud error — a rule that could never apply must
+    not validate silently (the same contract as validate_kaggle_config).
+    """
+    errors: List[str] = []
+    if not isinstance(cfg, dict):
+        raise ConfigError(
+            "discovery config root must be a mapping with a"
+            f" '{DISCOVERY_CONFIG_TOP_KEY}' key"
+        )
+    extra_top = set(cfg) - {DISCOVERY_CONFIG_TOP_KEY}
+    if extra_top:
+        errors.append(
+            _unknown_keys_message(
+                "discovery-config top-level", extra_top, [DISCOVERY_CONFIG_TOP_KEY]
+            )
+        )
+    raw_categories = cfg.get(DISCOVERY_CONFIG_TOP_KEY)
+    if not isinstance(raw_categories, dict) or not raw_categories:
+        errors.append(
+            f"'{DISCOVERY_CONFIG_TOP_KEY}' must be a non-empty mapping of"
+            " category name -> discovery filter rule"
+        )
+        raw_categories = {}
+    allowed = (
+        set(allowed_categories) if allowed_categories is not None else None
+    )
+    validated: Dict[str, Dict[str, Any]] = {}
+    for cat, rule in raw_categories.items():
+        if not isinstance(cat, str) or not cat.strip():
+            errors.append(
+                f"'{DISCOVERY_CONFIG_TOP_KEY}.{cat!r}' must be a non-empty"
+                f" string category name, got {_bounded_repr(cat)}"
+            )
+            continue
+        path = f"{DISCOVERY_CONFIG_TOP_KEY}.{cat}"
+        if allowed is not None and cat not in allowed:
+            errors.append(
+                f"'{path}' names a category absent from categories.yaml"
+                f" (available: {', '.join(sorted(allowed))})"
+            )
+            continue
+        if not isinstance(rule, dict) or not rule:
+            errors.append(
+                f"'{path}' must be a non-empty mapping of filter keys, got "
+                + _bounded_repr(rule)
+            )
+            continue
+        extra = set(rule) - CONFIG_DISCOVERY_KEYS
+        if extra:
+            errors.append(_unknown_keys_message(f"'{path}'", extra, CONFIG_DISCOVERY_KEYS))
+        normalized: Dict[str, Any] = {}
+        for key in ("modals", "tasks"):
+            if key not in rule:
+                continue
+            item_path = f"{path}.{key}"
+            values = rule[key]
+            if not isinstance(values, list) or not values:
+                errors.append(
+                    f"'{item_path}' must be a non-empty list of strings, got "
+                    + _bounded_repr(values)
+                )
+                continue
+            cleaned: List[str] = []
+            for index, item in enumerate(values):
+                if not isinstance(item, str) or not item.strip():
+                    errors.append(
+                        f"'{item_path}[{index}]' must be a non-empty string, got "
+                        + _bounded_repr(item)
+                    )
+                    continue
+                cleaned.append(item.strip().lower())
+            if cleaned:
+                normalized[key] = cleaned
+        if "min_size" in rule:
+            raw = rule["min_size"]
+            item_path = f"{path}.min_size"
+            if isinstance(raw, bool) or not isinstance(raw, str):
+                errors.append(
+                    f"'{item_path}' must be an HF size bucket string"
+                    f" (accepted: {_MIN_SIZE_HINT}), got {_bounded_repr(raw)}"
+                )
+            else:
+                canonical = _resolve_min_size_bucket(raw)
+                if canonical is None:
+                    errors.append(
+                        f"'{item_path}' is not an HF size bucket"
+                        f" (accepted: {_MIN_SIZE_HINT}), got {_bounded_repr(raw)}"
+                    )
+                else:
+                    normalized["min_size"] = canonical
+        if "exclude_variants" in rule:
+            raw = rule["exclude_variants"]
+            if not isinstance(raw, bool):
+                errors.append(
+                    f"'{path}.exclude_variants' must be a boolean (true/false), got "
+                    + _bounded_repr(raw)
+                )
+            elif raw:
+                normalized["exclude_variants"] = True
+        if normalized:
+            validated[cat] = normalized
+    if errors:
+        shown = errors[:_CONFIG_ERROR_MAX_ITEMS]
+        message = "invalid discovery config structure:\n  - " + "\n  - ".join(shown)
+        if len(errors) > len(shown):
+            message += (
+                f"\n  - (+{len(errors) - len(shown)} more violations suppressed;"
+                " fix the listed ones and re-run)"
+            )
+        raise ConfigError(message)
+    return validated
+
+
+def _load_discovery_config(
+    path: str,
+    allowed_categories: Optional[Iterable[str]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Read + validate the --discovery-config file. Loud pre-work failures
+    (the R-9 contract): a missing file, invalid YAML, or a schema
+    violation fails BEFORE any lock, DB, or network work."""
+    if yaml is None:
+        raise RuntimeError(
+            "`PyYAML` package is required to read the discovery config file; install"
+            " it with `pip install PyYAML` (see requirements.txt)."
+        )
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(
+            f"--discovery-config file could not be read: {path} ({exc})"
+        ) from exc
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise RuntimeError(
+            f"--discovery-config file is not valid YAML: {path} ({exc})"
+        ) from exc
+    return validate_discovery_config(raw, allowed_categories=allowed_categories)
+
+
+# ---------------------------------------------------------------------------
 # KAGGLE-3: cross-provider duplicate attribution.
 #
 # Pure attribution, ZERO dedup change: every row the pipeline resolves as
@@ -6831,6 +7274,7 @@ def harvest_category(
     workers: Optional[int] = None,
     llm_timeout: Optional[float] = None,
     source: Optional[DatasetSource] = None,
+    discovery_filter: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     # R-14 (Opt-5): resolve this call's parallelism settings FIRST —
     # cheap argument validation precedes even the loader dependency
@@ -7084,6 +7528,29 @@ def harvest_category(
             + ")"
         )
 
+    # HANDOFF-1: the OPT-IN discovery filter (default OFF). With no rule
+    # for this category (the default — no --discovery-config, or the
+    # category absent from it) NOTHING here executes: candidate list,
+    # order, counters and outputs are byte-identical to the pre-HANDOFF-1
+    # behaviour, and the `discovery_filtered` summary key is never added
+    # (the same conditional-summary-key shape as `discovery_empty` below —
+    # normal runs keep the existing summary key set). With a rule, the
+    # filter runs AFTER discovery (and the all-sources-failed loud abort)
+    # and BEFORE the plans loop, so a dropped candidate spends no state-DB
+    # write, no stream open and no LLM call; the drop count is recorded in
+    # summary["discovery_filtered"] (int) so the reduction is visible,
+    # never silent. Missing metadata is KEPT (unknown != bad) — the exact
+    # per-check semantics live on _candidate_passes_discovery_filter.
+    if discovery_filter:
+        before_filter = len(candidates)
+        candidates = _apply_discovery_filter(candidates, discovery_filter)
+        summary["discovery_filtered"] = before_filter - len(candidates)
+        if summary["discovery_filtered"]:
+            LOG.info(
+                f"'{category}': discovery filter dropped "
+                f"{summary['discovery_filtered']} of {before_filter} candidate(s)"
+            )
+
     # LIVE-4 (live/LIVE_RUN_NOTES.md 2026-11-30 finding 3): a search_query
     # that matches NOTHING on the Hub used to be a silent no-op —
     # datasets_checked: 0, discovery_errors: [], exit 0 — which hid a
@@ -7112,6 +7579,15 @@ def harvest_category(
             f" search_query '{cat_cfg['search_query']}' — check search_query"
             " against the Hub; the category harvests nothing this run"
         )
+        # HANDOFF-1: when a discovery rule is active the zero can be the
+        # FILTER's doing, not the query's — name the drop count so the
+        # operator fixes the right thing. Only reachable with a rule, so
+        # the unconfigured message text is byte-identical to before.
+        if summary.get("discovery_filtered"):
+            zero_msg += (
+                f"; the discovery filter dropped {summary['discovery_filtered']}"
+                " candidate(s)"
+            )
         if discovery_errors:
             zero_msg += (
                 "; partial discovery failures: "
@@ -11176,6 +11652,22 @@ def run(argv: Optional[List[str]] = None) -> int:
         " the optional kagglehub dependency at download time; harvest mode"
         " only.",
     )
+    parser.add_argument(
+        "--discovery-config",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="HANDOFF-1: path to an optional discovery-filter config file"
+        " (YAML) mapping category name -> filter rule {modals, tasks,"
+        " min_size, exclude_variants}; a category listed there has its"
+        " discovery candidates filtered BEFORE the harvest pre-check"
+        " (dropped candidates are counted in the category summary's"
+        " discovery_filtered counter; missing metadata is kept — unknown"
+        " is not bad). Every category absent from the file keeps the"
+        " unfiltered default. A separate file by design: the R-11"
+        " shipped-yaml key surface is frozen (the same zero-yaml-surface"
+        " decision as --kaggle-config). Harvest mode only.",
+    )
     args = parser.parse_args(argv)
 
     # R-14: loud flag validation before any work — the same pre-work
@@ -11379,6 +11871,23 @@ def run(argv: Optional[List[str]] = None) -> int:
             args.kaggle_config, allowed_categories=categories.keys()
         )
 
+    # HANDOFF-1: the optional discovery-filter config (--discovery-config)
+    # is loaded and schema-validated BEFORE any lock/DB/network work — the
+    # same pre-work contract as --kaggle-config above (a bad filter file
+    # fails loudly and does no work). Harvest mode only: --revise is
+    # offline corpus maintenance and never discovers, so it accepts no
+    # filter file at all (loud, not silently ignored).
+    discovery_rules: Optional[Dict[str, Dict[str, Any]]] = None
+    if args.revise and args.discovery_config:
+        raise ValueError(
+            "--discovery-config is a harvest-mode flag; --revise performs no"
+            " harvesting and accepts no discovery filter"
+        )
+    if not args.revise and args.discovery_config:
+        discovery_rules = _load_discovery_config(
+            args.discovery_config, allowed_categories=categories.keys()
+        )
+
     # R-16 (L-8): acquire the run lock for BOTH modes — harvest and
     # --revise write the same staging tree and state DB (the carried
     # R-6 ruling). A held lock logs the refusal line and exits with
@@ -11491,10 +12000,29 @@ def run(argv: Optional[List[str]] = None) -> int:
                     # harvest_category double in the suite) behaves
                     # byte-identically to before.
                     kaggle_source = _category_dataset_source(cat, kaggle_pins)
-                    if kaggle_source is not None:
+                    # KAGGLE-2 + HANDOFF-1: the optional source= /
+                    # discovery_filter= arguments are passed ONLY when they
+                    # have an effect — a category with no pin list and no
+                    # discovery rule takes the EXACT pre-HANDOFF-1 call (no
+                    # extra kwargs at all), so every existing category/config
+                    # (and every injected harvest_category double in the
+                    # suite, which pin the 5-positional-argument signature)
+                    # behaves byte-identically to before.
+                    discovery_rule = (discovery_rules or {}).get(cat)
+                    if kaggle_source is not None and discovery_rule is not None:
+                        res = harvest_category(
+                            cat, categories[cat], global_cfg, api, state_db,
+                            source=kaggle_source, discovery_filter=discovery_rule,
+                        )
+                    elif kaggle_source is not None:
                         res = harvest_category(
                             cat, categories[cat], global_cfg, api, state_db,
                             source=kaggle_source,
+                        )
+                    elif discovery_rule is not None:
+                        res = harvest_category(
+                            cat, categories[cat], global_cfg, api, state_db,
+                            discovery_filter=discovery_rule,
                         )
                     else:
                         res = harvest_category(
