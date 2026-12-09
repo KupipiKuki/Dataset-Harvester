@@ -1,0 +1,67 @@
+# Kaggle live smoke — the Kaggle mirror of live/smoke_categories.yaml.
+#
+# Purpose: prove the real Kaggle path end to end (pinned read, real download,
+# provenance, licence gate, export gate) on ONE small code category, writing
+# under ./live_smoke_kaggle/ so the production corpus and the HF smoke are
+# untouched.
+#
+# This is the Kaggle equivalent of the HF smoke: same category (`python`),
+# same limits (top_k 3, max_samples_per_dataset 50), same licence posture.
+# The difference is that Kaggle reads are PINNED (dataset + version + file),
+# not discovered by search.
+#
+# Run (network + real Kaggle API; the local LLM does the schema mapping):
+#   python gemma_dataset_harvester.py \
+#       --config live/smoke_categories_kaggle.yaml \
+#       --kaggle-config live/smoke_kaggle_pins.yaml \
+#       --timeout 600
+#
+# IMPORTANT: pass --timeout 600. The config schema has no timeout key; the
+# budget is the CLI flag only, defaulting to 60 s. The 31B model emits
+# reasoning at ~11 tok/s, so a schema call takes ~35-60 s and the 60 s
+# default fails it (GEMMA_ERROR: timed out). This matches the HF smoke's
+# calibration in LIVE_RUN_NOTES.md ("use --timeout 600 for the retry").
+#
+# Kaggle API auth: KAGGLE_API_TOKEN must be in the environment
+# (~/.kaggle/access_token also works).
+#
+# Note: Kaggle has no streaming API — a pinned file is DOWNLOADED whole into
+# the kagglehub cache before rows are read. Keep pinned files small. The
+# dataset below is ~200 MB.
+
+harvester:
+  top_k: 3
+  max_samples_per_dataset: 50
+  eval_holdout_ratio: 0.10
+  output_dir: "./live_smoke_kaggle/harvested_datasets"
+  state_db: "./live_smoke_kaggle/harvester_state.db"
+
+  # Same owner-mandated posture as production: NC/ND excluded.
+  license_allowlist:
+    - "mit"
+    - "apache-2.0"
+    - "bsd-*"
+    - "cc-by"
+    - "cc-by-3.0"
+    - "cc-by-4.0"
+    - "cc-by-sa"
+    - "cc-by-sa-*"
+    - "cc0-*"
+    - "public-domain"
+    - "unlicense"
+    - "other"
+  license_missing_policy: "allow"
+
+  local_llm:
+    model: "unsloth/gemma-4-31B-it-GGUF:Q4_K_XL"
+    base_url: "http://192.168.1.138:9931/v1"
+    api_key: "local-no-key"
+
+categories:
+  # The category shape is identical to the HF smoke; the `--kaggle-config`
+  # pin file is what switches this category onto KaggleSource.
+  python:
+    search_query: "python code"
+    modality: "code"
+    seq_len: 300          # 1200 chars, matching the code-category budget
+    verifier: "python_ast_exec"
