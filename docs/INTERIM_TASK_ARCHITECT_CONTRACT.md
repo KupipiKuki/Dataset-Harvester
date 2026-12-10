@@ -1,5 +1,14 @@
 # The Interim (Task Architect) — anticipated contract and requirements
 
+> **Renamed and moved (2026-12-09).** This layer is now the **Corpus Architect**,
+> and its canonical contract lives in its own repository:
+> [`KupipiKuki/Corpus-Architect`](https://github.com/KupipiKuki/Corpus-Architect)
+> (`docs/CONTRACT.md` and `docs/HARVEST_HANDOFF.md`).
+>
+> This document is kept as **historical context** — it records how the layer was
+> reasoned about inside the harvester repo. **Do not treat it as current**: the
+> Corpus Architect repo supersedes it, and the term "interim" is retired.
+
 **Status: ANTICIPATED, NOT BUILT.** This document is a living expectation
 reference for the layer that will sit between the project architect and the
 harvester. Nothing here is implemented yet; it records what the harvester
