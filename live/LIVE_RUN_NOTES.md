@@ -374,3 +374,80 @@ Reading: LIVE-5 is closed and the re-qualification is recorded. The corpus is
 production-sized for the verified code path and the four QA categories. Remaining
 work is the scheduled architectural/quality tasks (`SPLIT-1`, `NEAR-3`) and the
 optional decoder deployment.
+
+## 2026-12-08 — Kaggle pinned-read smoke (mirror of the HF smoke)
+
+The Kaggle equivalent of the 2026-11-29 smoke: same category (`python`), same
+limits (`top_k` 3, `max_samples_per_dataset` 50), same licence posture — but
+**pinned** Kaggle reads instead of Hub search.
+
+| Field | Value |
+|---|---|
+| Config | `live/smoke_categories_kaggle.yaml` + `live/smoke_kaggle_pins.yaml` |
+| Endpoint / model | same as above |
+| Command | `python gemma_dataset_harvester.py --config live/smoke_categories_kaggle.yaml --kaggle-config live/smoke_kaggle_pins.yaml --timeout 600` |
+| Result | exit 0; **1 checked, 1 harvested, 50 records (45 train / 5 eval), 18 quarantined** |
+
+Provenance sidecar (the part unique to Kaggle) is correct and complete:
+`provider: kaggle`, `source_version: 2`, `source_file: train.csv`,
+`source_checksum` (sha256 of the downloaded file), `source_url`,
+`declared_license: other`, `revision_pinned_bulk: True` (so the export gate
+accepts it), `schema: provenance.v2` (unbumped).
+
+### Finding 3 — the timeout must be raised; the 60 s default fails the schema call
+
+The first attempt used the default 60 s and recorded `GEMMA_ERROR: timed out`.
+A single schema call measures **~35–60 s** (the 31B emits reasoning at ~11 tok/s),
+so the default is unusable. `--timeout 600` works. This matches the 2026-11-29
+recommendation ("use `--timeout 600` for the retry"). **There is no timeout key
+in the config schema** — the budget is the CLI flag only.
+
+### Finding 4 — Kaggle has no streaming API; a pinned file is downloaded whole
+
+`KaggleSource.open_stream` downloads the pinned version+file into the kagglehub
+cache before reading rows (there is no range/stream endpoint). Pinning a 1.9 GB
+dataset therefore costs 1.9 GB per attempt, regardless of
+`max_samples_per_dataset`. Choose small files for smokes.
+
+### Finding 5 — kagglehub leaves a `N.complete` marker with no data file after a
+### corrupted/duplicate download
+
+Two datasets in the cache with **identical bytes but different handles**
+(`thedevastator/glaive-python-code-qa-dataset` and
+`prabhdeep123/pythonqa`, both 207,627,114 bytes) produced a download that
+recorded `MD5 checksum mismatch` and left only a `1.complete` marker with no
+`train.csv`. The harvester handled it correctly — a statused `LOAD_ERROR`, not a
+crash — and clearing the cache entry lets a clean re-download succeed. Worth
+knowing as a kagglehub behaviour, not a harvester defect.
+
+### Finding 6 — schema-map verdicts are not reproducible on borderline data,
+### and the dataset *name* biases them
+
+The duplicate test pinned the same corpus twice under two handles. The same
+bytes were **accepted** as `thedevastator/glaive-python-code-qa-dataset` and
+**rejected** as `prabhdeep123/pythonqa` ("answers severely truncated; contains
+non-Python content"). A controlled re-run with byte-identical rows and three
+dataset names gave **accept / accept / reject** on the third
+(`kaggle:some-neutral-name/qa`); one of the three flipped relative to the run
+before it.
+
+Reading: on borderline content (this corpus is genuine Stack-Overflow Q&A mixing
+Python with Bash/AWS), the model's accept/reject is **unstable across calls** and
+is nudged by the dataset id in the prompt. Two consequences:
+
+- A harvested corpus depends on which handle the pin names, not only on the
+  bytes — so **re-run verdicts are not comparable** for borderline datasets.
+  Treat a single verdict as provisional; the quarantine/revise path and the
+  `schema_json.reason` are the audit trail.
+- The cross-provider duplicate path was **not exercised** by this pair, because
+  the second handle was rejected before its rows were compared. A clean
+  duplicate test needs an accepted second pin whose content overlaps an accepted
+  first pin (same-category, same-schema), which this corpus could not provide in
+  one pass.
+
+### Cross-provider overlap, measured
+
+The HF smoke corpus (288 distinct content hashes) and the Kaggle harvest (68)
+share **0** hashes — Kaggle contributed unique content, not a mirror. The two
+Kaggle handles, by contrast, are the same corpus (5,000/5,000 sampled rows
+identical).

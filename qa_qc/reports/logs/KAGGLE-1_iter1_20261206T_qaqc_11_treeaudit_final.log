@@ -1,0 +1,20 @@
+=== TREE AUDIT ===
+repo: O:\Data\Programming\Github\Dataset Harvester
+
+[1] SCOPE
+  tracked modified : 2 (expected 2)
+  scope: PASS
+  untracked        : 17 (all allowed)
+  untracked: PASS
+
+[2] BYTE-IDENTITY (content identity vs HEAD)
+  checked 598 tracked file(s); the only changes are the 2 declared file(s)
+  byte-identity: PASS
+
+[3] EOL (CR = 0 in every modified/untracked text file)
+    CR=19   qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_08_firsthand.log
+    CR=21   qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_09_mutate.log
+
+=== VERDICT ===
+  FAIL eol: CR present in qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_08_firsthand.log, qa_qc/reports/logs/KAGGLE-1_iter1_20261206T_qaqc_09_mutate.log
+TREE AUDIT: FAIL

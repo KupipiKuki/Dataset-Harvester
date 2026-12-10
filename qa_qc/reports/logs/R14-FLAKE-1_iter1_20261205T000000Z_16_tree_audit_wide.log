@@ -1,0 +1,22 @@
+# command: python qa_qc/tree_audit.py --expect tests/test_remediation_r14.py --allow-untracked handoffs/,qa_qc/reports/
+# exit: 0
+# --- raw output (CRLF normalized) ---
+=== TREE AUDIT ===
+repo: O:\Data\Programming\Github\Dataset Harvester
+
+[1] SCOPE
+  tracked modified : 1 (expected 1)
+  scope: PASS
+  untracked        : 25 (all allowed)
+  untracked: PASS
+
+[2] BYTE-IDENTITY (content identity vs HEAD)
+  checked 571 tracked file(s); the only changes are the 1 declared file(s)
+  byte-identity: PASS
+
+[3] EOL (CR = 0 in every modified/untracked text file)
+  checked 26 text file(s), 0 binary skipped
+  eol: PASS
+
+=== VERDICT ===
+TREE AUDIT: PASS

@@ -1,0 +1,438 @@
+{
+ "db_tables": {
+  "canonical_owner": [
+   {
+    "canonical_key": "15a1ceae7cdf05ce1be5821b4f63af2c1c8d2ce2cd225a377428370881099894",
+    "content_sha256": "5b97934cb534663421d6efc2d6fa5fcb6ffdbb17d49bef035d86b9fbde94f83e",
+    "first_seen_at": "2026-01-01T12:00:00+00:00"
+   },
+   {
+    "canonical_key": "39f62c477e6c8ab24e3dd3d6e47e2398b2af3e914457c13973c1b9eb8bd36e86",
+    "content_sha256": "89253330c23b63c31755a79a3c308dd381c3fecb4095e08ac426a10c37ebbc9a",
+    "first_seen_at": "2026-01-01T12:00:00+00:00"
+   },
+   {
+    "canonical_key": "fdaaee9d69f56fde10384588ea445fa0e2cc91842364fd86a2c9396d40dcb7c6",
+    "content_sha256": "c5ebd90d10f2a75948030f1cb213d0cd78c6e2d83bb55da0f50e42514f7267bf",
+    "first_seen_at": "2026-01-01T12:00:00+00:00"
+   }
+  ],
+  "content_category": [
+   {
+    "category": "physics",
+    "content_sha256": "5b97934cb534663421d6efc2d6fa5fcb6ffdbb17d49bef035d86b9fbde94f83e",
+    "first_seen_at": "2026-01-01T12:00:00+00:00",
+    "first_source_dataset": "org/three"
+   },
+   {
+    "category": "python",
+    "content_sha256": "5b97934cb534663421d6efc2d6fa5fcb6ffdbb17d49bef035d86b9fbde94f83e",
+    "first_seen_at": "2026-01-01T12:00:00+00:00",
+    "first_source_dataset": "org/one"
+   },
+   {
+    "category": "python",
+    "content_sha256": "89253330c23b63c31755a79a3c308dd381c3fecb4095e08ac426a10c37ebbc9a",
+    "first_seen_at": "2026-01-01T12:00:00+00:00",
+    "first_source_dataset": "org/second"
+   },
+   {
+    "category": "python",
+    "content_sha256": "c5ebd90d10f2a75948030f1cb213d0cd78c6e2d83bb55da0f50e42514f7267bf",
+    "first_seen_at": "2026-01-01T12:00:00+00:00",
+    "first_source_dataset": "org/one"
+   }
+  ],
+  "content_index": [
+   {
+    "content_sha256": "5b97934cb534663421d6efc2d6fa5fcb6ffdbb17d49bef035d86b9fbde94f83e",
+    "first_category": "python",
+    "first_seen_at": "2026-01-01T12:00:00+00:00",
+    "first_source_dataset": "org/one",
+    "split": "train"
+   },
+   {
+    "content_sha256": "89253330c23b63c31755a79a3c308dd381c3fecb4095e08ac426a10c37ebbc9a",
+    "first_category": "python",
+    "first_seen_at": "2026-01-01T12:00:00+00:00",
+    "first_source_dataset": "org/second",
+    "split": "train"
+   },
+   {
+    "content_sha256": "c5ebd90d10f2a75948030f1cb213d0cd78c6e2d83bb55da0f50e42514f7267bf",
+    "first_category": "python",
+    "first_seen_at": "2026-01-01T12:00:00+00:00",
+    "first_source_dataset": "org/one",
+    "split": "train"
+   }
+  ],
+  "deferred_sources": [],
+  "harvest_meta": [
+   {
+    "key": "legacy_tree_ingested:physics",
+    "value": "2026-01-01T12:00:00+00:00"
+   },
+   {
+    "key": "legacy_tree_ingested:python",
+    "value": "2026-01-01T12:00:00+00:00"
+   }
+  ],
+  "harvested_datasets": [
+   {
+    "attempts": 0,
+    "category": "physics",
+    "dataset_id": "org/three",
+    "last_modified": "2026-01-01",
+    "license": null,
+    "next_eligible_at": null,
+    "quarantined": 0,
+    "rank_source": "downloads",
+    "records_saved": 1,
+    "schema_json": "{\"license_warning\": \"license information unavailable; proceeded under license_missing_policy=allow\", \"accept\": true, \"reason\": \"instruction/code pairs\", \"header_col\": \"prompt\", \"target_col\": \"solution\", \"test_col\": null, \"is_raw_code_file\": false, \"duplicates_skipped\": 0, \"rows_scanned\": 1, \"split\": \"train\"}",
+    "sha": "sha1",
+    "status": "HARVESTED",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   },
+   {
+    "attempts": 0,
+    "category": "python",
+    "dataset_id": "org/one",
+    "last_modified": "2026-01-01",
+    "license": null,
+    "next_eligible_at": null,
+    "quarantined": 0,
+    "rank_source": "downloads",
+    "records_saved": 2,
+    "schema_json": "{\"license_warning\": \"license information unavailable; proceeded under license_missing_policy=allow\", \"accept\": true, \"reason\": \"instruction/code pairs\", \"header_col\": \"prompt\", \"target_col\": \"solution\", \"test_col\": null, \"is_raw_code_file\": false, \"duplicates_skipped\": 0, \"rows_scanned\": 2, \"split\": \"train\"}",
+    "sha": "sha1",
+    "status": "HARVESTED",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   },
+   {
+    "attempts": 0,
+    "category": "python",
+    "dataset_id": "org/second",
+    "last_modified": "2026-01-01",
+    "license": null,
+    "next_eligible_at": null,
+    "quarantined": 0,
+    "rank_source": "downloads",
+    "records_saved": 1,
+    "schema_json": "{\"license_warning\": \"license information unavailable; proceeded under license_missing_policy=allow\", \"accept\": true, \"reason\": \"instruction/code pairs\", \"header_col\": \"prompt\", \"target_col\": \"solution\", \"test_col\": null, \"is_raw_code_file\": false, \"duplicates_skipped\": 1, \"rows_scanned\": 2, \"split\": \"train\"}",
+    "sha": "sha1",
+    "status": "HARVESTED",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   }
+  ],
+  "license_decisions": [],
+  "retired_sources": [],
+  "schema_map_cache": [
+   {
+    "category": "physics",
+    "col_fingerprint": "v2:81f4df5b143609511495f1f09b9de3a3f8b34b5b894f7d03ce29eaa5b08b8ec3",
+    "created_at": "2026-01-01T12:00:00+00:00",
+    "dataset_id": "org/three",
+    "schema_json": "{\"accept\": true, \"reason\": \"instruction/code pairs\", \"header_col\": \"prompt\", \"target_col\": \"solution\", \"test_col\": null, \"is_raw_code_file\": false}",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   },
+   {
+    "category": "python",
+    "col_fingerprint": "v2:81f4df5b143609511495f1f09b9de3a3f8b34b5b894f7d03ce29eaa5b08b8ec3",
+    "created_at": "2026-01-01T12:00:00+00:00",
+    "dataset_id": "org/one",
+    "schema_json": "{\"accept\": true, \"reason\": \"instruction/code pairs\", \"header_col\": \"prompt\", \"target_col\": \"solution\", \"test_col\": null, \"is_raw_code_file\": false}",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   },
+   {
+    "category": "python",
+    "col_fingerprint": "v2:81f4df5b143609511495f1f09b9de3a3f8b34b5b894f7d03ce29eaa5b08b8ec3",
+    "created_at": "2026-01-01T12:00:00+00:00",
+    "dataset_id": "org/second",
+    "schema_json": "{\"accept\": true, \"reason\": \"instruction/code pairs\", \"header_col\": \"prompt\", \"target_col\": \"solution\", \"test_col\": null, \"is_raw_code_file\": false}",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   }
+  ],
+  "split_role_decisions": []
+ },
+ "files": {
+  "physics\\eval.jsonl": {
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "physics\\quarantine.jsonl": {
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "physics\\revised.jsonl": {
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "physics\\staging\\org_three__38ce1e6a37@sha1.jsonl": {
+   "sha256": "f733fdd685980ed200cc61e23a0482fd6630de1d4155e3764197e5f47f7fe053",
+   "size": 245
+  },
+  "physics\\staging\\org_three__38ce1e6a37@sha1.provenance.json": {
+   "sha256": "14354712a0079618d2aa18f231bd175fa39cf0cebe1ab1d551dcf3b38643d3ff",
+   "size": 549
+  },
+  "physics\\train.jsonl": {
+   "sha256": "f733fdd685980ed200cc61e23a0482fd6630de1d4155e3764197e5f47f7fe053",
+   "size": 245
+  },
+  "python\\eval.jsonl": {
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "python\\quarantine.jsonl": {
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "python\\revised.jsonl": {
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "python\\staging\\org_one__800a87dae3@sha1.jsonl": {
+   "sha256": "95d8ff5d5d2ff4021c725f53bd718186900684ef8f033dd071d95fb7ea18c797",
+   "size": 484
+  },
+  "python\\staging\\org_one__800a87dae3@sha1.provenance.json": {
+   "sha256": "272c8442ffc89e2c702aa2094a7fbe8839f5306669620781e2e26fde2dc31d66",
+   "size": 547
+  },
+  "python\\staging\\org_second__7812ebd1ba@sha1.jsonl": {
+   "sha256": "a0a63a06e8590e2e7de37690a1284b5dbfeec84d0f5ffb5a01bc7528931e3b80",
+   "size": 245
+  },
+  "python\\staging\\org_second__7812ebd1ba@sha1.provenance.json": {
+   "sha256": "87a5d0d1a04f56a3f6a8ad1c0943cbe4698b0bff0697bf25b0519c8761dad95f",
+   "size": 550
+  },
+  "python\\train.jsonl": {
+   "sha256": "7182714be930bacdbdd2e08fcbfc8a63b6057f49c6e9a7159a386e6d46bbe66b",
+   "size": 729
+  }
+ },
+ "gate_ok": false,
+ "gate_report": {
+  "categories": {
+   "physics": {
+    "blocked": 1,
+    "contributors": [
+     {
+      "category": "physics",
+      "dataset_id": "org/three",
+      "reason": "REVISION_UNPINNED",
+      "revision": "sha1",
+      "rows": 1,
+      "state_license": null,
+      "state_status": "HARVESTED",
+      "verdict": "BLOCKED",
+      "views": [
+       "train.jsonl"
+      ]
+     }
+    ],
+    "view_failures": [],
+    "views": {
+     "eval.jsonl": {
+      "exists": true,
+      "rows": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "train.jsonl": {
+      "exists": true,
+      "rows": 1,
+      "sha256": "f733fdd685980ed200cc61e23a0482fd6630de1d4155e3764197e5f47f7fe053"
+     }
+    }
+   },
+   "python": {
+    "blocked": 2,
+    "contributors": [
+     {
+      "category": "python",
+      "dataset_id": "org/one",
+      "reason": "REVISION_UNPINNED",
+      "revision": "sha1",
+      "rows": 2,
+      "state_license": null,
+      "state_status": "HARVESTED",
+      "verdict": "BLOCKED",
+      "views": [
+       "train.jsonl"
+      ]
+     },
+     {
+      "category": "python",
+      "dataset_id": "org/second",
+      "reason": "REVISION_UNPINNED",
+      "revision": "sha1",
+      "rows": 1,
+      "state_license": null,
+      "state_status": "HARVESTED",
+      "verdict": "BLOCKED",
+      "views": [
+       "train.jsonl"
+      ]
+     }
+    ],
+    "view_failures": [],
+    "views": {
+     "eval.jsonl": {
+      "exists": true,
+      "rows": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "train.jsonl": {
+      "exists": true,
+      "rows": 3,
+      "sha256": "7182714be930bacdbdd2e08fcbfc8a63b6057f49c6e9a7159a386e6d46bbe66b"
+     }
+    }
+   }
+  },
+  "contributors_blocked": 3,
+  "contributors_total": 3,
+  "deferred_sources": [],
+  "generated_at": "2026-01-01T12:00:00+00:00",
+  "harvester_version": "0.9.0-live14",
+  "license_allowlist": [
+   "cc0-*",
+   "mit"
+  ],
+  "mode": "export-check",
+  "retired_sources": [],
+  "rows_considered": 4,
+  "schema": 1,
+  "state_schema_version": 10,
+  "view_failures_total": 0
+ },
+ "invariant": {
+  "physics": {
+   "cross_category_duplicates": 1,
+   "duplicate_sources": {
+    "huggingface": 0,
+    "kaggle": 0
+   },
+   "duplicates_skipped": 0,
+   "sum_equals_skipped": true
+  },
+  "python": {
+   "cross_category_duplicates": 0,
+   "duplicate_sources": {
+    "huggingface": 1,
+    "kaggle": 0
+   },
+   "duplicates_skipped": 1,
+   "sum_equals_skipped": true
+  }
+ },
+ "manifests": {
+  "physics": [
+   {
+    "category": "physics",
+    "dataset_id": "org/three",
+    "duplicates_skipped": 0,
+    "last_modified": "2026-01-01",
+    "license": null,
+    "quarantined": 0,
+    "rank_source": "downloads",
+    "records_saved": 1,
+    "rows_scanned": 1,
+    "sha": "sha1",
+    "status": "HARVESTED",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   }
+  ],
+  "python": [
+   {
+    "category": "python",
+    "dataset_id": "org/one",
+    "duplicates_skipped": 0,
+    "last_modified": "2026-01-01",
+    "license": null,
+    "quarantined": 0,
+    "rank_source": "downloads",
+    "records_saved": 2,
+    "rows_scanned": 2,
+    "sha": "sha1",
+    "status": "HARVESTED",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   },
+   {
+    "category": "python",
+    "dataset_id": "org/second",
+    "duplicates_skipped": 1,
+    "last_modified": "2026-01-01",
+    "license": null,
+    "quarantined": 0,
+    "rank_source": "downloads",
+    "records_saved": 1,
+    "rows_scanned": 2,
+    "sha": "sha1",
+    "status": "HARVESTED",
+    "updated_at": "2026-01-01T12:00:00+00:00"
+   }
+  ]
+ },
+ "module_file": "C:\\Git\\Dataset Harvester\\gemma_dataset_harvester.py",
+ "root": "C:\\Git\\Dataset Harvester",
+ "summaries": {
+  "physics": {
+   "category": "physics",
+   "cross_category_duplicates": 1,
+   "datasets_checked": 1,
+   "datasets_dup_only": 0,
+   "datasets_harvested": 1,
+   "datasets_rejected": 0,
+   "datasets_skipped": 0,
+   "discovery_errors": [],
+   "duplicate_sources": {
+    "huggingface": 0,
+    "kaggle": 0
+   },
+   "duplicates_skipped": 0,
+   "error_exhausted": 0,
+   "eval_rows": 0,
+   "freshness_strategy": "passthrough",
+   "harvested_empty": 0,
+   "license_blocked": 0,
+   "max_chars": 1200,
+   "quarantined": 0,
+   "schema_cache_hits": 0,
+   "schema_cache_misses": 1,
+   "schema_invalid": 0,
+   "staging_warnings": [],
+   "train_rows": 1,
+   "yield_exhausted": 0
+  },
+  "python": {
+   "category": "python",
+   "cross_category_duplicates": 0,
+   "datasets_checked": 2,
+   "datasets_dup_only": 0,
+   "datasets_harvested": 2,
+   "datasets_rejected": 0,
+   "datasets_skipped": 0,
+   "discovery_errors": [],
+   "duplicate_sources": {
+    "huggingface": 1,
+    "kaggle": 0
+   },
+   "duplicates_skipped": 1,
+   "error_exhausted": 0,
+   "eval_rows": 0,
+   "freshness_strategy": "python_ast",
+   "harvested_empty": 0,
+   "license_blocked": 0,
+   "max_chars": 1200,
+   "quarantined": 0,
+   "schema_cache_hits": 0,
+   "schema_cache_misses": 2,
+   "schema_invalid": 0,
+   "staging_warnings": [],
+   "train_rows": 3,
+   "yield_exhausted": 0
+  }
+ }
+}

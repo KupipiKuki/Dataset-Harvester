@@ -507,10 +507,14 @@ def test_enriched_call_requests_carddata_plus_contract_properties():
     """expand must request cardData (the ONLY license carrier on hub 1.x,
     live-verified: expand=["license"] is a server-side 400) PLUS the
     discovery contract fields (dropping them would break gated filtering
-    and version tracking: the Hub returns only the listed properties)."""
+    and version tracking: the Hub returns only the listed properties) PLUS
+    "tags" (HANDOFF-1: with cardData expanded the Hub answers tags: None,
+    so the descriptor/filter would be blind without it)."""
     api = _EnrichedAPI([])
     list(gh._list_datasets_enriched(api, "physics", "downloads", 10))
-    assert api.expand_calls == [("downloads", ("cardData", "gated", "lastModified", "sha"))]
+    assert api.expand_calls == [
+        ("downloads", ("cardData", "gated", "lastModified", "sha", "tags"))
+    ]
 
 
 def test_list_datasets_enriched_falls_back_on_binding_type_error():

@@ -23,13 +23,22 @@ The agent frontmatter is the source of truth; this table is the current record.
 | Role | Agent ID | Model | Independence |
 |---|---|---|---|
 | Architect / orchestrator | `architect` (or the session agent) | inherits session model | keeps a further family out of the implementation loop |
-| Coder | `coder` | `alibaba-token-plan/qwen3.8-flash` | Qwen family |
-| QAQC | `qaqc` | `mistral/zai-glm-5-3-flash` | GLM family — different from coder |
-| Auditor | `auditor` | `mistral/mistral-large-latest` (Mistral Large 4) | Mistral family — different from both |
+| Coder | `coder` | `mistral/zai-glm-5-3-flash` (GLM-5.3-Flash) | GLM family |
+| QAQC | `qaqc` | `mistral/mistral-large-4` (Mistral Large 4) | Mistral family — different from coder |
+| Auditor | `auditor` | `mistral/deepseek-v4-1-flash-1017` (DeepSeek V4.1 Flash 1017) | DeepSeek family — different from both |
+| Third-family checker | (spawned ad hoc) | `alibaba-token-plan/qwen3.8-flash` (Qwen3.8 Flash) | Qwen family — independent of all three |
 
 Cross-family independence coder != QAQC != auditor is the invariant worth preserving
 when swapping models. Variant/tier is a cost-depth dial. QAQC and auditor may share a
 provider as long as they are different model families.
+
+**Cause for care (2026-12-06).** Coder, QAQC, and auditor are all served through the
+`mistral` provider, so provider isolation is gone even though the model *families*
+differ. Where genuine cross-family scepticism matters (adversarial falsification on a
+high-blast-radius task such as the KAGGLE-* line), spawn `alibaba-token-plan/qwen3.8-flash`
+ad hoc for the independent spot check and record it in the task report. The provider
+sharing itself is disclosed here rather than treated as a defect, because the three
+families are still distinct.
 
 If the same model must act as both coder and QAQC, the four compensations in
 `handoffs/README.md` section 2.1 are mandatory and must be recorded.

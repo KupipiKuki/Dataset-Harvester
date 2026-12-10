@@ -1,0 +1,42 @@
+# Kaggle pinned-read smoke: explicit datasets only, no catalog search.
+#
+# Each entry pins ONE dataset version and ONE file, so the harvested bytes
+# are fully determined and recorded in provenance:
+#   provider, source_version, source_file, source_checksum, source_url,
+#   declared_license.
+#
+# Format (validated by validate_kaggle_config):
+#   kaggle_datasets:
+#     <category-name-from-categories.yaml>:
+#       - dataset: owner/dataset     # exactly one '/', no whitespace
+#         version: <positive int>    # the Kaggle version number
+#         file:    <dataset-relative path>
+#         license: <declared licence or null>
+#
+# The `python` category below is the same category the HF smoke harvests, so
+# running BOTH smokes against the same state DB exercises the cross-provider
+# duplicate attribution (KAGGLE-3): rows Kaggle shares with HF are attributed
+# to the OWNER, and sum(duplicate_sources) == duplicates_skipped.
+#
+# `license` is operator-declared here (Kaggle metadata is not read at pin
+# time). "other" is on the smoke allowlist and resolves through the export
+# gate's custom-licence review. Set it to null to exercise
+# license_missing_policy instead.
+
+kaggle_datasets:
+  python:
+    # Primary pinned source.
+    - dataset: "thedevastator/glaive-python-code-qa-dataset"
+      version: 2
+      file: "train.csv"
+      license: "other"
+    # DUPLICATE-TEST PIN. This is the SAME corpus republished under a different
+    # handle (identical 207,627,114-byte train.csv; verified 5,000/5,000 sampled
+    # row overlap). Because the first pin harvests it, this one's rows should be
+    # skipped as duplicates and attributed to the FIRST pin's provider
+    # (duplicate_sources["kaggle"]), exercising the KAGGLE-3 cross-provider
+    # attribution end to end. Remove it for a single-source smoke.
+    - dataset: "prabhdeep123/pythonqa"
+      version: 1
+      file: "train.csv"
+      license: "other"

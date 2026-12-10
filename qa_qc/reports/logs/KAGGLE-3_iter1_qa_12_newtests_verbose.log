@@ -1,0 +1,76 @@
+============================= test session starts =============================
+
+platform win32 -- Python 3.14.6, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\jmc53\AppData\Local\Python\pythoncore-3.14-64\python.exe
+
+cachedir: .pytest_cache
+
+rootdir: C:\Git\Dataset Harvester
+
+configfile: pyproject.toml
+
+plugins: anyio-4.15.1, Faker-40.43.0
+
+collecting ... collected 27 items
+
+
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[kaggle:acme/mirror-kaggle] PASSED [  3%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[kaggle:owner/ds/versions/3-kaggle] PASSED [  7%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[kaggle:-kaggle] PASSED [ 11%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[org/hub-ds-huggingface] PASSED [ 14%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[unknown-huggingface] PASSED [ 18%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[weird:literal-huggingface] PASSED [ 22%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[a:b:c-huggingface] PASSED [ 25%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[huggingface:x-huggingface] PASSED [ 29%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[KAGGLE:acme/mirror-huggingface] PASSED [ 33%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[kagglex:acme-huggingface] PASSED [ 37%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[-huggingface] PASSED [ 40%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[:-huggingface] PASSED [ 44%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_rules[:org/ds-huggingface] PASSED [ 48%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_round_trips_through_qualified_dataset_key PASSED [ 51%]
+
+tests/test_cross_provider_dedup.py::test_provider_parse_follows_the_qualified_key_table PASSED [ 55%]
+
+tests/test_cross_provider_dedup.py::test_provider_of_dataset_id_stays_bounded_for_hostile_ids PASSED [ 59%]
+
+tests/test_cross_provider_dedup.py::test_kaggle_mirror_of_hf_content_attributes_to_huggingface_owner PASSED [ 62%]
+
+tests/test_cross_provider_dedup.py::test_hf_reader_of_kaggle_owned_content_attributes_to_kaggle_owner PASSED [ 66%]
+
+tests/test_cross_provider_dedup.py::test_cross_category_claim_hit_attributes_to_owner_kaggle_reads_hf PASSED [ 70%]
+
+tests/test_cross_provider_dedup.py::test_cross_category_claim_hit_attributes_to_owner_hf_reads_kaggle PASSED [ 74%]
+
+tests/test_cross_provider_dedup.py::test_same_scan_repeat_attributes_to_the_reader_itself PASSED [ 77%]
+
+tests/test_cross_provider_dedup.py::test_self_presence_rewrite_attributes_to_itself_and_keeps_the_rewrite PASSED [ 81%]
+
+tests/test_cross_provider_dedup.py::test_duplicate_sources_equals_duplicates_skipped_with_claim_branch_firing PASSED [ 85%]
+
+tests/test_cross_provider_dedup.py::test_kaggle_zero_yield_mirror_records_tally_and_unique_records_zero PASSED [ 88%]
+
+tests/test_cross_provider_dedup.py::test_kaggle_mirror_inherits_nothing_unique_rows_flow_normally PASSED [ 92%]
+
+tests/test_cross_provider_dedup.py::test_duplicate_sources_seed_is_deterministic_on_a_clean_run PASSED [ 96%]
+
+tests/test_cross_provider_dedup.py::test_kaggle_mirror_of_hf_eval_row_never_creates_a_train_double PASSED [100%]
+
+
+
+============================= 27 passed in 3.11s ==============================
+
+EXIT=0
+
