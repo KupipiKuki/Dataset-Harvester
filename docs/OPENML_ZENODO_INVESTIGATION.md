@@ -65,9 +65,24 @@ setting up actually matters.
 | `metadata.version` | present on versioned records | Pinned version |
 | `metadata.license.id` | `cc-by-4.0` | **Controlled vocabulary** — directly usable by the allowlist |
 | `metadata.access_right` | `open` / `restricted` / `embargoed` | Rights qualification |
+| `metadata.resource_type` / `upload_type` | `dataset`, `software`, `publication`, `image`, `video`, `lesson`, `other` | **Controlled type vocabulary — a first-class discovery filter** |
 | `files[].key` / `.size` | `train.jsonl`, `68552319` | Selected file + size |
 | `files[].checksum` | `md5:3a16772b…` | Integrity |
 | `files[].links.self` | download URL | Bounded download |
+
+**Structural discovery filter (verified 2026-12-09).** Zenodo's search accepts
+`type:<vocab>` in the query string, which is better than filtering on file
+extension:
+
+| Query | Total |
+|---|---|
+| `type:dataset` | **815,102** — far too broad alone |
+| `type:dataset AND jsonl` | **568** — the narrow, harvestable slice |
+| `type:software` | 361,668 — code, but mostly zipped packages |
+| `type:dataset AND language:eng` | 136,396 |
+
+So a Zenodo source should filter by `type:dataset` **plus** an extension/size
+ceiling, not by extension alone.
 
 **Content — classified across five real searches (25 records each, no sort):**
 
@@ -111,13 +126,21 @@ magnitude.
 
 ### 3.3 Credentials — where they actually matter
 
-Unauthenticated: **`size` capped at 25**. The API returns a 400 with:
+The Zenodo docs state "All API access requires an access token", but **observed
+behaviour is more permissive**: unauthenticated public reads returned 200
+throughout this investigation. The real constraint is the page size —
+unauthenticated `size` is capped at **25**:
+
 > "Page size cannot be greater than 25. Please use authenticated requests to
 > increase the limit to 100."
 
-So unlike Hugging Face (where the token changed nothing observable), **a Zenodo
-token meaningfully raises the discovery page size** (25 → 100). That is a real
-capability difference for pagination through a large result set.
+Authenticated requests raise it to **100** (the documented maximum). So unlike
+Hugging Face — where the token changed nothing observable — **a Zenodo token
+triples the discovery page size** (25 → 100) and is therefore worth having for
+pagination through a large result set. Personal access tokens are scoped
+(`deposit:write`, `deposit:actions`); **read-only use needs neither scope**, so
+a token created for harvesting should be treated as read-only and must never be
+given deposit scopes.
 
 ---
 
@@ -126,7 +149,7 @@ capability difference for pagination through a large result set.
 | Source | Fit | Recommendation |
 |---|---|---|
 | **OpenML** | Shape ✓, content ✗ (tabular only) | Defer. Revisit only for a tabular specialist. |
-| **Zenodo** | Shape ✓, content ✓ **if format-restricted** | **Build, scoped to row-shaped formats** (`.jsonl`, `.csv`, optionally `.parquet`), with a **size ceiling**, using `license.id` and `access_right` for rights, and `resource_type` + extension filtering at discovery. |
+| **Zenodo** | Shape ✓, content ✓ **if type+format restricted** | **Build, scoped to `type:dataset` records carrying row-shaped formats** (`.jsonl`, `.csv`, optionally `.parquet`), with a **size ceiling**, using `license.id` and `access_right` for rights, and the **structural `type:` filter** at discovery. |
 
 **Suggested task shape for Zenodo (when you're ready):** a `ZenodoSource`
 behind the existing `DatasetSource` seam, pinned by `record-id` + `file`, which
