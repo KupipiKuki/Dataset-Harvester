@@ -22,23 +22,27 @@ The agent frontmatter is the source of truth; this table is the current record.
 
 | Role | Agent ID | Model | Independence |
 |---|---|---|---|
-| Architect / orchestrator | `architect` (or the session agent) | inherits session model | keeps a further family out of the implementation loop |
-| Coder | `coder` | `mistral/zai-glm-5-3-flash` (GLM-5.3-Flash) | GLM family |
-| QAQC | `qaqc` | `mistral/mistral-large-4` (Mistral Large 4) | Mistral family — different from coder |
+| Architect / orchestrator | `architect` (or the session agent) | inherits session model (currently `alibaba-token-plan/qwen4-max`, Qwen family) | orchestrates; shares the Qwen family with the coder — see cause for care |
+| Coder | `coder` | `opencode-go/qwen3.8-flash` (Qwen3.8 Flash) | Qwen family |
+| QAQC | `qaqc` | `opencode-go/minimax-m3.1-flash` (MiniMax M3.1 Flash) | MiniMax family — different from coder |
 | Auditor | `auditor` | `mistral/deepseek-v4-1-flash-1017` (DeepSeek V4.1 Flash 1017) | DeepSeek family — different from both |
-| Third-family checker | (spawned ad hoc) | `alibaba-token-plan/qwen3.8-flash` (Qwen3.8 Flash) | Qwen family — independent of all three |
+| Independent checker | (spawned ad hoc) | a family outside the cycle, e.g. `mistral/zai-glm-5-3-flash` (GLM) or `mistral/mistral-large-4` (Mistral) | independent of coder/QAQC/auditor |
 
 Cross-family independence coder != QAQC != auditor is the invariant worth preserving
 when swapping models. Variant/tier is a cost-depth dial. QAQC and auditor may share a
 provider as long as they are different model families.
 
-**Cause for care (2026-12-06).** Coder, QAQC, and auditor are all served through the
-`mistral` provider, so provider isolation is gone even though the model *families*
-differ. Where genuine cross-family scepticism matters (adversarial falsification on a
-high-blast-radius task such as the KAGGLE-* line), spawn `alibaba-token-plan/qwen3.8-flash`
-ad hoc for the independent spot check and record it in the task report. The provider
-sharing itself is disclosed here rather than treated as a defect, because the three
-families are still distinct.
+**Cause for care (2026-12-11, owner roster direction).** The architect (session model,
+Qwen4 Max) and the coder (Qwen3.8 Flash) now share the Qwen family. The
+coder != QAQC != auditor invariant still holds (Qwen / MiniMax / DeepSeek), but the
+architect must NOT absorb the auditor gate — implementation and final judgment would
+then share a family. The auditor gate stays with the DeepSeek agent. Provider
+isolation is partial: coder and QAQC ride `opencode-go`, the auditor rides `mistral`.
+Where genuine cross-family scepticism matters (adversarial falsification on a
+high-blast-radius task), spawn an independent checker from a family outside the cycle
+(e.g. GLM or Mistral Large) ad hoc and record it in the task report. Lower-tier
+fetch/gather work may be pushed to a simple Qwen model (owner direction 2026-12-11);
+the architect audits the returned digest against the repo before issuing handoffs.
 
 If the same model must act as both coder and QAQC, the four compensations in
 `handoffs/README.md` section 2.1 are mandatory and must be recorded.

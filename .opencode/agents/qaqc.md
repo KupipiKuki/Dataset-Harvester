@@ -1,7 +1,7 @@
 ---
 description: Independent verifier for one engineering task. Runs the battery, audits every acceptance criterion firsthand, and returns PASS/FAIL with evidence. Different model family from the coder.
 mode: subagent
-model: mistral/mistral-large-4
+model: opencode-go/minimax-m3.1-flash
 color: "#3b7dd8"
 permissions:
   - action: edit
