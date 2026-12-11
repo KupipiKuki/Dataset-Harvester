@@ -7,6 +7,8 @@
 re-do the engineering cycle, but to judge whether the work and the way it was
 done can be trusted.
 
+> **Errata (2026-12-11):** findings F-1–F-4 of the independent architect review are applied inline and enumerated in §12; the original text is recoverable at commit `1ba06fe`.
+
 ---
 
 ## 0. How to use this document
@@ -170,9 +172,14 @@ commit; cycle-log entry; queue advances
 
 The auditor should know these happened and were disclosed:
 
-1. **R14-FLAKE-1** — one test (`test_module_has_no_kaggle_import_text`) was
-   rewritten to an AST-based check. Justified: the original substring ban became
-   impossible when a guarded import was mandated. Recorded, ratified.
+1. **KAGGLE-2 (deviation D2, commit `ef1dfbc`)** — one test
+   (`test_module_has_no_kaggle_import_text`) was rewritten to an AST-based check.
+   Justified: the original KAGGLE-1 substring ban became impossible when a
+   guarded import was mandated. Recorded in the cycle log ("D2 —
+   `test_module_has_no_kaggle_import_text` rewritten (same id)") and ratified.
+   An earlier version of this item attributed the rewrite to R14-FLAKE-1; that
+   was a misattribution — R14-FLAKE-1 (`41043e0`) touched only
+   `tests/test_remediation_r14.py` (see §12 E-1).
 2. **HANDOFF-1** — two exact-value pins (`tests/test_remediation_r8.py`,
    `r15.py`) were updated because the task changed the tuple they pin. The
    handoff's "all existing tests byte-identical" fence was **over-broad — a
@@ -180,9 +187,17 @@ The auditor should know these happened and were disclosed:
    `qa_qc/reports/HANDOFF-1_iter1_auditor_ruling.md`.
 3. **KAGGLE-1** — a coder attempt failed by context exhaustion and was reverted;
    a second attempt completed. Both recorded.
-4. **KAGGLE-3** — auditor used "officer audit" once; corrected to "auditor
-   pass"; the audit was performed inline and recorded in the cycle log rather
-   than as a separate file.
+4. **KAGGLE-3** — the auditor pass was performed inline and recorded in the
+   cycle-log entry rather than as a separate file
+   (`qa_qc/cycle_log.md`, KAGGLE-3 entry, final Evidence parenthetical: "The
+   auditor pass for KAGGLE-3 was performed inline — battery re-run, D1 fixture
+   diff, increment falsification, and the two adjusted-test reviews — and is
+   recorded in this entry; no separate `KAGGLE-3_iter1_audit.md` was written.")
+   An earlier version of this item asserted a wording
+   typo/correction event ("officer audit"); no artifact of that event exists
+   anywhere in the repo — outside the documents that state or refute it, the
+   string appears in no KAGGLE-3 report, log, or cycle-log line — so the claim
+   is withdrawn (see §12 E-2).
 
 ---
 
@@ -243,6 +258,16 @@ archive; integrity was re-verified and recorded in
   is carried but never run. Decision needed: is test execution a harvester
   verifier (mechanical) or a Corpus Architect QAQC check (judgement)? This
   decides whether code specialists can be graded at all.
+  - *Architect note (added 2026-12-11; the reviewing architect's position — an
+    assessment, **not** an owner decision):* executing `unit_tests` is a
+    deterministic check and therefore belongs in the harvester as a verifier
+    under the division-of-judgement table (Corpus-Architect `docs/CONTRACT.md`
+    §3); criteria selection and pass-rate interpretation stay with the Corpus
+    Architect (`docs/CONTRACT.md` §9c, option 2, already recommends this).
+    Consequence the original bullet omitted: executing untrusted harvested code
+    introduces a **sandboxing requirement** that must be in the design of that
+    task, not discovered during it. Authority:
+    `qa_qc/reports/HANDOFF-2026-12-10_architect_review.md` F-4.4 (see §12 E-5).
 
 ### 8.2 Non-blocking open questions
 
@@ -258,9 +283,10 @@ archive; integrity was re-verified and recorded in
 | **Same-provider coder/QAQC/auditor** | Family-independent, infrastructure-shared. Cross-family scepticism is weaker than the protocol assumes. |
 | **Verdict irreproducibility** | Measured 2026-12-08: schema verdicts are unstable on borderline content and biased by the dataset name. A single accept/reject is provisional there. |
 | **`unit_tests` unexecuted** | Correlation risk: corpus passes gates without the tests that define quality. |
-| **Single-copy ops tooling** | `tools/` and ~0.8 GB evidence are not under git outside the ops repo; now pushed, but the ops repo is the only copy. |
+| **Single-copy ops tooling** | `tools/` and ~0.8 GB evidence are not under git outside the ops repo. The ops repo now exists locally **and** on GitHub: local `master` `e4395d9` in sync with `origin/master` (verified 2026-12-10 in the architect review; re-checked 2026-12-11: 0 ahead / 0 behind). Residual risk, precisely: **one git lineage, no independent backup beyond GitHub**; the private/internal publication class governs where further copies may go. Earlier wording ("the ops repo is the only copy") was stale — see §12 E-4. |
 | **Corpus Architect is design-only** | No implementation. The 75% gate cannot be built until the measure is chosen. |
-| **Kaggle value uncertain** | Built and tested, but content is narrow (code-QA only). Owner judgement: low value, keep for option. |
+| **Kaggle value uncertain** | Built and tested; content is narrow (code-QA only) — the 2026-12-07 live survey found Kaggle carries no prose/SE/PM/documentation corpora (`qa_qc/cycle_log.md`, DESIGN RECORD 2026-12-07). The 2026-12-08 pinned-read smoke produced 50 records with **zero content-hash overlap** with the HF smoke — a real unique yield (`live/LIVE_RUN_NOTES.md`, 2026-12-08 section; commit `53ca89b`). **"Low value, keep for option" is the issuing agent's assessment; no owner ruling on Kaggle's value is recorded** anywhere in the cycle log, live notes, plans, or ops records — treat it as an [O]-class claim with no [O] evidence until the owner rules (see §12 E-3). |
+| **Biology eval-coverage constraint** | 508 rows (500 biology, 8 python) in the shipped views share an empty canonical key (the canonicalizer assigns comment-prefixed QA prose an empty token key) and all materialize in `train`; evaluation coverage must be checked when building the next generation. `qa_qc/reports/OUTSTANDING_ITEMS_2026-12-05.md` §3 (see §12 E-6). |
 
 ---
 
@@ -305,3 +331,29 @@ the corpus is correct, that the design is complete, or that the process was
 flawless — it asserts what was done, what was measured, and what remains
 undecided. Where the issuing agent was also a participant in the process (as
 auditor), that is disclosed in §5.1 and §5.4.
+
+---
+
+## 12. Errata (2026-12-11)
+
+Applied under handoff `ERRATUM-1` (coder iteration 1; evidence
+`qa_qc/reports/ERRATUM-1_iter1_coder.md`). **Authority for every correction:**
+the independent architect review of this document,
+`qa_qc/reports/HANDOFF-2026-12-10_architect_review.md` (fourth-family review,
+2026-12-10) — findings F-1 … F-4. Per the repo convention "corrections are
+added, not edited," the corrected passages are marked in place and the
+original text remains recoverable at commit `1ba06fe` (no history was
+rewritten). The quantitative sections (§1, §2, §7) reproduced exactly in the
+review and stand as issued.
+
+| # | Finding | Section | Correction applied |
+|---|---|---|---|
+| E-1 | F-1 | §5.4 item 1 | The AST rewrite of `test_module_has_no_kaggle_import_text` is re-attributed from R14-FLAKE-1 to **KAGGLE-2 deviation D2 (commit `ef1dfbc`)**. Verified: `git show --numstat 41043e0` shows exactly one changed test file, `tests/test_remediation_r14.py` (+78/−31; all other paths in the commit are new handoff/evidence artifacts), matching the cycle-log R14-FLAKE-1 entry ("Files: `tests/test_remediation_r14.py` only (+78/-31)"); the rewrite itself is in `ef1dfbc` ("(AST import-contract rewrite, D2)", cycle-log KAGGLE-2 D2). The original justification is preserved. |
+| E-2 | F-2 | §5.4 item 4 | The "officer audit" typo/correction assertion is **withdrawn**: it has no artifact anywhere in the repo (`git grep -i officer` at base `4917f48` matched only this document's own line, the review, and the review's cycle-log record; post-correction the surviving matches are only documents quoting or refuting the claim — no KAGGLE-3 evidence file, log, or cycle-log line contains it). The documented fact stays: the KAGGLE-3 auditor pass was performed inline and recorded in the cycle-log entry rather than as a separate file (cycle log, KAGGLE-3 entry, final Evidence parenthetical). |
+| E-3 | F-3 | §8.3 "Kaggle value uncertain" | "Owner judgement: low value, keep for option" is **reclassified as the issuing agent's assessment**; **no owner ruling is recorded**. The row now cites the recorded facts: the 2026-12-07 live survey (Kaggle carries no prose/SE/PM/documentation corpora — `qa_qc/cycle_log.md`, DESIGN RECORD 2026-12-07) and the 2026-12-08 pinned-read smoke (50 records, zero content-hash overlap with the HF smoke — `live/LIVE_RUN_NOTES.md`, commit `53ca89b`). |
+| E-4 | F-4.2 | §8.3 "Single-copy ops tooling" | "the ops repo is the only copy" corrected: the ops repo exists locally **and** on GitHub, `origin/master` in sync (verified 2026-12-10, re-checked 2026-12-11). Residual risk restated precisely: one git lineage, no independent backup beyond GitHub; the private/internal publication class governs further copies. |
+| E-5 | F-4.4 | §8.1 "Test execution placement" | Attributed architect note added (2026-12-11, an assessment — not an owner decision): test execution is a deterministic check and belongs in the harvester as a verifier per Corpus-Architect `docs/CONTRACT.md` §3; criteria selection and pass-rate interpretation stay with the Corpus Architect; executing untrusted harvested code adds a **sandboxing requirement** to that task's design. |
+| E-6 | F-4.3(a) | §8.3 (new row) | The known biology eval-coverage constraint is now surfaced: 508 rows (500 biology, 8 python) share an empty canonical key and all materialize in `train`; coverage must be checked when building the next generation (`qa_qc/reports/OUTSTANDING_ITEMS_2026-12-05.md` §3). |
+| E-7 | F-4.3(b) | root `PROJECT_STATE_HANDOFF.md` | The stale root state handoff is now marked superseded by a dated banner pointing to this document; no other line of that file changed. |
+
+No other statement in this document was altered by the erratum.
