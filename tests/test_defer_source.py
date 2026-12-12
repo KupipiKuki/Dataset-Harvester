@@ -27,8 +27,8 @@ Acceptance coverage (handoff §2):
    bare-flag audit still works (nargs regression guard).
 8. ``--help`` documents the four flags (pre-fix regression proof: this
    whole file fails against 941b520, where --defer-source does not exist).
-9. SCHEMA_VERSION 10 / HARVESTER_VERSION live14 pins here (the version
-   literal moves with every bump; schema stays 10 through HARDEN-1/2).
+9. SCHEMA_VERSION 11 / HARVESTER_VERSION tomb1 pins here (the version
+   literal moves with every bump; the schema moved 10 to 11 at TOMB-1).
 10. HARDEN-2 crash windows: archive + provenance are written BEFORE any
     view rewrite and the ledger row lands last; a window-A crash (at the
     view rewrite) completes by plain re-run (duplicate archive allowed),
@@ -317,7 +317,7 @@ def test_defer_archive_integrity_matches_ledger_and_sidecar(tmp_path):
     assert sidecar["status"] == "pending-verification"
     assert sidecar["verification_attempts"] == []
     assert sidecar["schema"] == gh.DEFER_PROVENANCE_SCHEMA == "deferred-source.v1"
-    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-live14"
+    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-tomb1"
 
 
 def test_defer_provenance_line_map_points_at_the_original_lines(tmp_path):
@@ -475,12 +475,12 @@ def test_defer_ledger_fields_are_complete(tmp_path):
 def test_fresh_db_carries_the_deferred_sources_ledger(tmp_path):
     """Criterion 9 (schema v10): a database created by this code has the
     ledger at the current schema version from the start, empty."""
-    assert gh.SCHEMA_VERSION == 10
+    assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "state-fresh.db"))
     try:
         tables = {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "deferred_sources" in tables
-        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == gh.SCHEMA_VERSION == 10
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == gh.SCHEMA_VERSION == 11
         assert db.list_deferred_sources() == []
     finally:
         db.close()
@@ -507,7 +507,7 @@ def test_existing_v9_db_migrates_in_place(tmp_path):
     try:
         tables = {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "deferred_sources" in tables
-        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == gh.SCHEMA_VERSION == 10
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == gh.SCHEMA_VERSION == 11
         assert db.dataset_row("org/defer", "physics")["status"] == "HARVESTED"
         assert db.get_retired_source("org/gone", "physics")["rows_removed_train"] == 5
         assert db.list_deferred_sources() == []

@@ -491,7 +491,7 @@ def test_fresh_db_carries_the_retired_sources_ledger(tmp_path):
     """A database created by this code has the ledger at the current
     schema version from the start (v9 -> v10 came with DEFER-UNVERIFIED-1;
     the retired_sources table itself is unchanged by it)."""
-    assert gh.SCHEMA_VERSION == 10
+    assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "state-fresh.db"))
     try:
         tables = {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}

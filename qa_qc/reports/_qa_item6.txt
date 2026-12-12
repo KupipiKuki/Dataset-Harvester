@@ -1,0 +1,40 @@
+
+
+### ITEM 6 ΓÇö CONCURRENT-WRITER PROBE
+
+
+
+--- PRE-V11 DB (user_version=10) ---
+
+  writer holds an OPEN WRITE transaction (BEGIN IMMEDIATE + INSERT)
+
+  --list-requests rc=1 elapsed=8.5s
+
+  stdout: <empty>
+
+  stderr tail:     ) |     ^ | sqlite3.OperationalError: database is locked
+
+  after: user_version=10 (was 10) tombstone_cols=0 integrity_check=ok writer_row_present=0
+
+  torn migration (version bumped but table missing): no
+
+  corruption: no
+
+
+
+--- ALREADY-V11 DB (user_version=11) ---
+
+  writer holds an OPEN WRITE transaction (BEGIN IMMEDIATE + INSERT)
+
+  --list-requests rc=0 elapsed=2.1s
+
+  stdout: No open request tombstones - the harvester holds no open requests.
+
+  stderr tail: 
+
+  after: user_version=11 (was 11) tombstone_cols=2 integrity_check=ok writer_row_present=0
+
+  torn migration (version bumped but table missing): no
+
+  corruption: no
+

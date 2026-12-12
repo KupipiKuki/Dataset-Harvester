@@ -560,14 +560,14 @@ def test_empty_ledgers_keep_existing_semantics(tmp_path):
 
 
 def test_hardening_version_and_schema_pins(tmp_path):
-    """Criterion 7: HARVESTER_VERSION is the live14 marker; SCHEMA_VERSION
-    stays 10 (HARDEN-1/2 add no table — HARDEN-1 reads the two v9/v10
-    ledgers, HARDEN-2 reorders the deferral writes and recovers the
-    deferred_sources row from orphan provenance)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-live14"
-    assert gh.SCHEMA_VERSION == 10
+    """Criterion 7: HARVESTER_VERSION is the tomb1 marker; SCHEMA_VERSION is
+    11 (TOMB-1 adds the request_tombstones table; HARDEN-1/2 add no table —
+    HARDEN-1 reads the two v9/v10 ledgers, HARDEN-2 reorders the deferral
+    writes and recovers the deferred_sources row from orphan provenance)."""
+    assert gh.HARVESTER_VERSION == "0.9.0-tomb1"
+    assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
-    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 10
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 11
     tables = {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"retired_sources", "deferred_sources"} <= tables
     db.close()

@@ -89,6 +89,23 @@ License backfill for pre-R-8 NULL rows needs live Hub round-trips, so it is
 deliberately not a CLI action: the `license` column populates naturally on
 each row's next re-recording.
 
+**Request tombstones (CA CONTRACT §9a).** All request state — the ask, the
+protocol, the verdict, the outcome — lives in the Corpus Architect. The
+harvester knows only that a request was received and is open: one
+`request_tombstones` row (schema v11, exactly two columns: the CA request id
+`REQ-YYYY-MM-DD-NNN` and its `opened_at` UTC stamp), forgotten once the CA
+clears the work. Three levers: `--open-request` / `--clear-request` write the
+tombstone (idempotent, malformed ids rejected before any DB work,
+lock-guarded like `--recover`, and they never touch dataset state, staging,
+the ledgers or the views); `--list-requests` is the read-only inventory and
+works under a held lock:
+
+```bash
+python gemma_dataset_harvester.py --open-request REQ-2026-12-11-001
+python gemma_dataset_harvester.py --list-requests
+python gemma_dataset_harvester.py --clear-request REQ-2026-12-11-001
+```
+
 **Verifier spellings.** `verifier` accepts exactly the four science-flavored
 spellings `python_ast_exec`, `java_static`, `sympy_symbolic`, `factual_qa`
 (plus keyless configs defaulting per category). `sympy_symbolic` /

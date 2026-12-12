@@ -1,0 +1,58 @@
+=== HANDOFF RETURN ===
+
+```
+=== HANDOFF RETURN ===
+TASK: TOMB-1 — request tombstone (open-request ids; CA CONTRACT §9a)
+ROLE: QAQC
+ITERATION: 1
+MODE: A (repo access)
+BASE_COMMIT: 1433e05
+HEAD_AT_RETURN: 5e005ae
+TREE_AT_RETURN: 11 modified, 2 task-untracked (+ QAQC evidence under qa_qc/reports/)
+REPORT_PATH: qa_qc/reports/TOMB-1_iter1_qa.md
+BATTERY:
+  pytest:           PASS 1023 passed, 1 skipped
+  pyflakes:         PASS exit 0
+  probes-default:   0/13 confirmed, exit 1
+  probes-sentinel:  PASS exit 0
+  help:             PASS exit 0, lists the 3 levers
+  scope:            CLEAN
+  byte-identity:    CLEAN
+  eol:              CLEAN
+CRITERIA:
+  T1  MET — two-column request_tombstones + SCHEMA_VERSION 11; genuine v10 fixture (built by the base module) migrates with every table/row byte-preserved; re-open idempotent (§4.1)
+  T2  MET — three levers in run()'s argparse + --help; real-CLI open→list→clear→list all rc 0 (§4.2)
+  T3  MET — CA pattern byte-identical; validation in the pre-work window (before config read/lock/DB); 10 malformed shapes rc 1 with NO db/lock file (§4.2)
+  T4  MET — opened_at preserved byte-exact; clear-absent rc 0 no-op; all other tables + on-disk views/staging byte-identical (§4.3)
+  T5  MET — real lock holder: open/clear rc 2 with nothing written, list rc 0 under the lock, both proceed after release (§4.4)
+  T6  MET — request_tombstones only in comments/CREATE/3 levers; 11-status taxonomy unchanged; harvest path untouched (§4.5)
+  T7  MET — 0.9.0-tomb1; all 15 forced pins literal-only, no other existing-test edit (§4.8)
+  T8  MET — one README block (17 lines), every claim verified against observed behaviour (§4.9)
+  T9  MET — 33 tests; falsification 32 failed / 1 passed (pass = test_frozen_status_taxonomy_gains_nothing), right reasons; 5/5 mutations caught (§4.7, §4.10)
+  T10 MET — 990 prior unweakened + 33 new; pyflakes 0; sentinel 0/13 exit 0; tree_audit PASS; CR=0 (§2)
+FIRSTHAND:
+  1 T1 storage surface   PASS — PRAGMA exactly 2 cols; base-module v10 fixture migrates byte-preserved; re-open idempotent
+  2 T2/T3 CLI            PASS — 3 levers e2e on tmp DB; 10 malformed shapes rc 1, no DB/lock file created
+  3 T4 idempotency      PASS — opened_at byte-exact; clear-absent rc 0; all other tables + views/staging byte-identical
+  4 T5 lock matrix       PASS — real lock holder: open/clear rc 2 (nothing written), list rc 0, post-release proceeds
+  5 T6 no coupling      PASS — 11 module hits, none in the harvest path; taxonomy 6+2+2, len(_KNOWN_STATUS_CODES)=11
+  6 concurrent-writer   PASS — PRE-v11: bounded busy-timeout error (rc 1, "database is locked", ~9 s), no corruption/hang/torn migration; ALREADY-v11: clean read rc 0; identical to the pre-existing --list-deadletters lever
+  7 T9 falsification     PASS — worktree 1433e05: 32 failed / 1 passed; pass = test_frozen_status_taxonomy_gains_nothing; worktree removed, no stash
+  8 forced pins         PASS — 15/15 literal-only (r15 = set element + comment); no other existing-test edit
+  9 README truthful     PASS — single 17-line block; every claim matches observed behaviour
+  10 truthfulness sweep PASS — no print(), no swallowed exceptions, no probe special-casing; torn-window converges; 5/5 mutations caught
+DISPOSITIONS:
+  - r15 set-pin deviation   ACCEPT — forced by T1 (exact == set of migrated tables); diff shows only the set element + 2 comment tokens; architect already adjudicated ACCEPT
+  - concurrent-writer probe ACCEPT — observed = busy-timeout error on a PRE-v11 DB (rc 1, "database is locked", bounded ~9 s, integrity ok, user_version unchanged, no torn migration) and a CLEAN read (rc 0) on an ALREADY-v11 DB; the module's pre-existing --list-deadletters lever behaves identically under the same held transaction, so this is established state-DB-open semantics, not a TOMB-1 regression
+FAILURES:
+  1. F1 — tests/test_exclusion_durability.py:563-566 and tests/test_defer_source.py:30-31 carry present-tense version/schema sentences that this bump made false ("HARVESTER_VERSION is the live14 marker; SCHEMA_VERSION stays 10" above assertions now pinning "0.9.0-tomb1"/11; "SCHEMA_VERSION 10 / HARVESTER_VERSION live14 pins here" while that file now pins 11/tomb1) — evidence: git show 7820d11/12b5e5d/3bec7b6 shows BOTH lines were moved at every prior bump (HARDEN-2 moved them to live14; its auditor's "git grep live13 -> history prose only" covered module:848/:8346 + r16:1079, NOT these two), so the coder's "same precedent as HARDEN-2 ('historical prose')" classification (report §4.4/§8-flag-4) is true only for r16:1082 and overclaims for the other two — required change: reword exactly those two sentences to the current constants (tomb1 / schema 11) under an explicit §4 carve-out extension; acceptance test: `git grep -n "live14" tests/` returns only the r16 version-map sentence, no present-tense sentence in tests/ names a stale version/schema, `python -m pytest tests -q` stays 1023 passed / 1 skipped, tree_audit stays PASS, CR=0
+FLAGS_FOR_AUDITOR:
+  - Trailing-newline id ("REQ-2026-12-11-001\n") is accepted (Python `$` semantics); the CA's own jsonschema validator accepts it identically, so the harvester mirrors CA semantics — owner decision, not a defect
+  - "--list-requests" is called read-only although on a pre-v11 DB it performs the additive migration; disclosed in the module comment and identical to the pre-existing --list-deadletters lever
+  - tests/test_remediation_r16.py:1072-1086 version map omits tomb1 (history prose; HARDEN-2 precedent leaves it) — completeness suggestion only
+  - Malformed-id failure surfaces as a traceback (exit 1) — the module's established pre-work ValueError window
+  - Coder report says "20 functions"; the file has 21 functions (20 single + 1x13 = 33 tests) — the totals are right
+UNVERIFIED:
+  - Behaviour under a genuine live harvest mid-transaction (the probe holds a SQLite write transaction, which is the worst case the harness can stage) — ASSERTED equivalent by the --list-deadletters precedent, not executed against a live harvest
+VERDICT: FAIL
+=== END RETURN ===

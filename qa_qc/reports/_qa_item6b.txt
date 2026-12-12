@@ -1,0 +1,32 @@
+
+--- PRE-V11 --list-requests | lever --list-requests | db user_version=10
+  rc=1 elapsed=9.2s
+  stderr last 3 lines:
+          )
+          ^
+      sqlite3.OperationalError: database is locked
+  after: user_version=10 tombstone_cols=0 integrity=ok
+  corruption: no | torn migration: no
+
+--- PRE-V11 --list-deadletters (precedent lever) | lever --list-deadletters | db user_version=10
+  rc=1 elapsed=9.2s
+  stderr last 3 lines:
+          )
+          ^
+      sqlite3.OperationalError: database is locked
+  after: user_version=10 tombstone_cols=0 integrity=ok
+  corruption: no | torn migration: no
+
+--- ALREADY-V11 --list-requests | lever --list-requests | db user_version=11
+  rc=0 elapsed=2.8s
+  stdout: No open request tombstones - the harvester holds no open requests.
+  stderr: <empty>
+  after: user_version=11 tombstone_cols=2 integrity=ok
+  corruption: no | torn migration: no
+
+--- ALREADY-V11 --list-deadletters (precedent lever) | lever --list-deadletters | db user_version=11
+  rc=0 elapsed=2.7s
+  stdout: No dead-letter/blocked rows in the state DB.
+  stderr: <empty>
+  after: user_version=11 tombstone_cols=2 integrity=ok
+  corruption: no | torn migration: no

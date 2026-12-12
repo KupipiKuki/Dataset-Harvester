@@ -1,0 +1,307 @@
+﻿diff --git a/gemma_dataset_harvester.py b/gemma_dataset_harvester.py
+index f7554c1..4ea1dc0 100644
+--- a/gemma_dataset_harvester.py
++++ b/gemma_dataset_harvester.py
+@@ -802,7 +802,17 @@ _KNOWN_STATUS_CODES = frozenset(
+ #     machinery carries the v9 -> v10 migration: CREATE TABLE IF NOT
+ #     EXISTS in HarvesterStateDB.__init__, user_version bumps under the
+ #     existing version gate ΓÇö safe on existing and fresh databases).
+-SCHEMA_VERSION = 10
++# 11 = TOMB-1 (CA CONTRACT ┬º9a, owner decision 2026-12-10) request
++#     tombstones (`request_tombstones` table; the same additive-table
++#     machinery carries the v10 -> v11 migration: CREATE TABLE IF NOT
++#     EXISTS in HarvesterStateDB.__init__, user_version bumps under the
++#     existing version gate ΓÇö safe on existing and fresh databases). The
++#     table is deliberately EXACTLY two columns (request_id, opened_at):
++#     the harvester keeps open request ids and nothing else about the
++#     request ΓÇö the ask, protocol, verdict and outcome all live in the
++#     Corpus Architect, so the schema is structurally incapable of
++#     storing them (storage-layer enforcement of the ownership rule).
++SCHEMA_VERSION = 11
+ 
+ # R-9: coarse code-state marker for the run manifest. Bumped per
+ # remediation task that changes observable behavior. R-16 -> "0.9.0-r16"
+@@ -887,10 +897,19 @@ SCHEMA_VERSION = 10
+ # provenance after a strip-before-ledger crash ΓÇö the deferral event can
+ # no longer be lost by a crash in the old views-first window; no schema
+ # change).
++# TOMB-1 -> "0.9.0-tomb1" (CA CONTRACT ┬º9a, owner decision 2026-12-10):
++# the request tombstone ΓÇö `request_tombstones` (schema v11, exactly two
++# columns: request_id + opened_at) and the three operator levers
++# --open-request / --clear-request / --list-requests. All request state
++# lives in the Corpus Architect; the harvester knows only that a request
++# was received and is open, and forgets it once the CA clears the work.
++# No harvest-path change: the levers are standalone recovery-family
++# actions (like --recover) and the harvest loop never reads or writes
++# the tombstone table.
+ # Still
+ # deliberately NOT a package version: pyproject owns packaging
+ # metadata; this marker names the code state that produced a corpus.
+-HARVESTER_VERSION = "0.9.0-live14"
++HARVESTER_VERSION = "0.9.0-tomb1"
+ 
+ # ---------------------------------------------------------------------------
+ # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
+@@ -1310,6 +1329,37 @@ class HarvesterStateDB:
+             )
+             """
+         )
++        # TOMB-1 (CA CONTRACT ┬º9a, owner decision 2026-12-10): the REQUEST
++        # TOMBSTONE ΓÇö the harvester-side record of a harvest request, and
++        # the ONLY one. Exactly two columns: the request id (the stable
++        # identity minted by the Corpus Architect, pattern
++        # ^REQ-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{3}$ ΓÇö validated by the CLI
++        # before any write) and the UTC ISO-8601 stamp of when the
++        # tombstone was opened. There is deliberately NO column for the
++        # ask, the protocol, the verdict or the outcome: all request state
++        # lives in the Corpus Architect, and this table is structurally
++        # incapable of storing any of it (the ownership rule enforced at
++        # the storage layer). The harvester knows only that a request was
++        # received and is open, and forgets it once the CA clears the
++        # work. CREATE TABLE IF NOT EXISTS doubles as the v10 -> v11
++        # migration (the established additive-table pattern: an existing
++        # database gains the empty table on open, a fresh one is created
++        # with it; user_version bumps under the existing version gate).
++        # Rows are written ONLY by --open-request and deleted ONLY by
++        # --clear-request (see the TOMB-1 block below _recovery_clear_
++        # schema_cache); re-opening an id PRESERVES the original
++        # opened_at (idempotent). The harvest path (harvest_category,
++        # discovery, statuses, compaction, the export gate) never reads
++        # or writes this table ΓÇö per-dataset harvest state is not
++        # request state.
++        self.conn.execute(
++            """
++            CREATE TABLE IF NOT EXISTS request_tombstones (
++                request_id TEXT PRIMARY KEY,
++                opened_at TEXT NOT NULL
++            )
++            """
++        )
+         # Backfill for DBs upgraded mid-flight from the iteration-1 schema:
+         # a content_index row means its owning category was written, so
+         # mirror it into the presence ledger. INSERT OR IGNORE keeps
+@@ -9190,6 +9240,105 @@ def _recovery_clear_schema_cache(
+     return deleted
+ 
+ 
++# ---------------------------------------------------------------------------
++# TOMB-1 (CA CONTRACT ┬º9a, owner decision 2026-12-10) ΓÇö THE REQUEST
++# TOMBSTONE. "The harvester knows only that it received a request, and
++# forgets it once the Corpus Architect clears the work." The
++# request_tombstones table (schema v11, exactly two columns) is the whole
++# harvester-side state; every other facet of a request (ask, handoff,
++# protocol, verdict, outcome) lives in the Corpus Architect. Three
++# operator levers, in the recovery family (offline, state-DB only):
++#   --open-request REQUEST_ID   record the tombstone (idempotent: a
++#     re-open preserves the original opened_at);
++#   --clear-request REQUEST_ID  delete it (absent id = 0-row no-op);
++#   --list-requests             read-only inventory (open ids sorted,
++#     with opened_at).
++# Both write levers are lock-guarded under the shared "recovery" mode
++# (held run lock -> RUN_EXIT_LOCKED, nothing written) exactly like
++# --recover; the list lever is read-only and deliberately works while a
++# run holds the lock. Request ids are validated against the CA schema
++# pattern BEFORE any lock/DB work (a malformed id creates no DB file).
++# The levers never touch dataset state rows, staging, the ledgers or the
++# materialized views ΓÇö per-dataset harvest state is not request state.
++# ---------------------------------------------------------------------------
++_REQUEST_ID_PATTERN = r"^REQ-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{3}$"
++_REQUEST_ID_RE = re.compile(_REQUEST_ID_PATTERN)
++
++
++def _validate_request_id(flag: str, value: str) -> str:
++    """T3: reject a request id that does not match the CA schema pattern
++    exactly (bounded single-line message, raised before any lock/DB
++    work). Returns the id unchanged when valid."""
++    if not _REQUEST_ID_RE.match(value):
++        raise ValueError(
++            f'{flag}: "{value}" is not a valid request id - expected the '
++            f"Corpus Architect pattern {_REQUEST_ID_PATTERN} "
++            "(REQ-YYYY-MM-DD-NNN)"
++        )
++    return value
++
++
++def _record_request_tombstone(state_db: HarvesterStateDB, request_id: str) -> None:
++    """--open-request: record the open-request tombstone (idempotent -
++    a re-open preserves the original opened_at)."""
++    existing = state_db.conn.execute(
++        "SELECT opened_at FROM request_tombstones WHERE request_id=?",
++        (request_id,),
++    ).fetchone()
++    if existing is not None:
++        LOG.info(
++            f"OPEN-REQUEST {request_id}: already open (opened_at="
++            f"{existing[0]}) - tombstone unchanged (opening is idempotent)."
++        )
++        return
++    opened_at = datetime.now(timezone.utc).isoformat()
++    state_db.conn.execute(
++        "INSERT INTO request_tombstones (request_id, opened_at) VALUES (?, ?)",
++        (request_id, opened_at),
++    )
++    state_db.conn.commit()
++    LOG.info(
++        f"OPEN-REQUEST {request_id}: recorded open-request tombstone"
++        f" (opened_at={opened_at}). All other request state lives in the"
++        " Corpus Architect (CA CONTRACT ┬º9a) - the harvester keeps this"
++        " id and nothing else."
++    )
++
++
++def _delete_request_tombstone(state_db: HarvesterStateDB, request_id: str) -> None:
++    """--clear-request: delete the tombstone once the Corpus Architect
++    has cleared the work (idempotent - an absent id is a 0-row no-op)."""
++    cur = state_db.conn.execute(
++        "DELETE FROM request_tombstones WHERE request_id=?", (request_id,)
++    )
++    state_db.conn.commit()
++    if cur.rowcount:
++        LOG.info(
++            f"CLEAR-REQUEST {request_id}: tombstone removed - the harvester"
++            " no longer holds this request open (all remaining state lives"
++            " in the Corpus Architect)."
++        )
++    else:
++        LOG.info(
++            f"CLEAR-REQUEST {request_id}: no open tombstone found (nothing"
++            " to do - clearing is idempotent)."
++        )
++
++
++def _log_request_tombstones(state_db: HarvesterStateDB) -> None:
++    """--list-requests: read-only inventory of the open request ids
++    (sorted, with opened_at) or the clear empty message."""
++    rows = state_db.conn.execute(
++        "SELECT request_id, opened_at FROM request_tombstones ORDER BY request_id"
++    ).fetchall()
++    if not rows:
++        LOG.info("No open request tombstones - the harvester holds no open requests.")
++        return
++    LOG.info(f"OPEN REQUESTS ({len(rows)}):")
++    for request_id, opened_at in rows:
++        LOG.info(f"REQUEST {request_id} opened_at={opened_at}")
++
++
+ # ---------------------------------------------------------------------------
+ # P0-3 (remediation report 2026-12-02, "Enforce license policy at
+ # promotion"): the STRICT EXPORT GATE. Harvest-time license handling stays
+@@ -11387,7 +11536,13 @@ def run(argv: Optional[List[str]] = None) -> int:
+     --deferred-by IDENTITY [--duplicate-report PATH] moves the view rows
+     into a preserved deferred/ archive with a provenance sidecar, records
+     the pending-verification deferred_sources ledger row (schema v10) and
+-    exits (see _run_defer_source).
++    exits (see _run_defer_source). TOMB-1 adds the request tombstone
++    levers (CA CONTRACT ┬º9a): --open-request REQUEST_ID records the
++    tombstone (idempotent, re-open preserves opened_at), --clear-request
++    REQUEST_ID deletes it (absent id = no-op), --list-requests is the
++    read-only inventory ΓÇö ids validated against the CA request-id pattern
++    before any DB work; the write levers are lock-guarded like --recover,
++    the list works under a held lock.
+     """
+     parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
+     parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
+@@ -11458,6 +11613,41 @@ def run(argv: Optional[List[str]] = None) -> int:
+         metavar="DATASET_ID",
+         help="Optional dataset scope for --clear-schema-cache.",
+     )
++    parser.add_argument(
++        "--open-request",
++        type=str,
++        default=None,
++        metavar="REQUEST_ID",
++        help="TOMB-1 request tombstone (CA CONTRACT ┬º9a): record REQUEST_ID"
++        " as received-and-open. The tombstone is two columns (id + opened_at"
++        " UTC) and NOTHING else - the ask, protocol, verdict and outcome"
++        " live in the Corpus Architect. Idempotent: re-opening an already"
++        " open id preserves the original opened_at. REQUEST_ID must match"
++        " ^REQ-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{3}$ (malformed ids are"
++        " rejected before any DB work). Lock-guarded (mode recovery), like"
++        " --recover. Exits after the record; combine with nothing else.",
++    )
++    parser.add_argument(
++        "--clear-request",
++        type=str,
++        default=None,
++        metavar="REQUEST_ID",
++        help="TOMB-1 request tombstone: delete the tombstone for REQUEST_ID"
++        " once the Corpus Architect has cleared the work (the harvester"
++        " then forgets the request entirely). Absent id = 0-row no-op, exit"
++        " 0 (idempotent). Never touches dataset state rows, staging, the"
++        " ledgers or the views. Same id pattern and lock discipline as"
++        " --open-request. Exits after the deletion; combine with nothing"
++        " else.",
++    )
++    parser.add_argument(
++        "--list-requests",
++        action="store_true",
++        help="TOMB-1 read-only inventory: list the open request tombstones"
++        " (ids sorted, with opened_at) or the clear empty message. Read-"
++        " only: works while another run holds the lock. Exits without"
++        " harvesting.",
++    )
+     parser.add_argument(
+         "--unlock",
+         action="store_true",
+@@ -11689,6 +11879,15 @@ def run(argv: Optional[List[str]] = None) -> int:
+             "--duplicate-report PATH is the DUP-CHECK-1 input for --defer-source;"
+             " the standalone audit takes the bare flag (no path)."
+         )
++    # TOMB-1 (T3): a malformed request id fails loudly in the SAME pre-work
++    # window as the guards above ΓÇö before the config read, before any lock
++    # is taken, before any DB file exists (nothing to roll back because
++    # nothing happened). Validated only when the lever is actually used,
++    # so the harvest path is untouched.
++    if args.open_request is not None:
++        _validate_request_id("--open-request", str(args.open_request))
++    if args.clear_request is not None:
++        _validate_request_id("--clear-request", str(args.clear_request))
+ 
+     # R-9 (H-5): friendly dependency guards BEFORE any work. A missing
+     # PyYAML previously died as AttributeError on the None sentinel.
+@@ -11735,8 +11934,29 @@ def run(argv: Optional[List[str]] = None) -> int:
+     # two configs can never inherit the previous run's policy.
+     _apply_split_role_policy(global_cfg)
+ 
++    # TOMB-1: --list-requests is the read-only tombstone inventory -
++    # deliberately OUTSIDE the lock-guarded recovery block below: it
++    # mutates no request state, so it works while a live run holds the
++    # lock (the operator can ask what is open at any time). Opening the
++    # state DB runs the additive v11 table migration on pre-TOMB-1
++    # databases exactly like every other state-DB entry point; the lever
++    # itself writes no tombstone row.
++    if args.list_requests:
++        state_db = HarvesterStateDB(global_cfg["state_db"])
++        try:
++            _log_request_tombstones(state_db)
++        finally:
++            state_db.close()
++        return 0
++
+     # ------------------------- R-16 recovery actions (offline, lock-guarded)
+-    if args.list_deadletters or args.recover is not None or args.clear_schema_cache:
++    if (
++        args.list_deadletters
++        or args.recover is not None
++        or args.clear_schema_cache
++        or args.open_request is not None
++        or args.clear_request is not None
++    ):
+         mode = "recovery"
+         if not _acquire_run_lock(lock_path, mode):
+             return RUN_EXIT_LOCKED
+@@ -11786,6 +12006,14 @@ def run(argv: Optional[List[str]] = None) -> int:
+                         )
+                     else:
+                         LOG.info("No schema-map cache rows matched the requested scope.")
++                # TOMB-1: the request tombstone write levers (ids already
++                # pattern-validated before any work). Lock-guarded with
++                # this block, offline, idempotent; they never touch
++                # dataset state, staging, the ledgers or the views.
++                if args.open_request is not None:
++                    _record_request_tombstone(state_db, str(args.open_request))
++                if args.clear_request is not None:
++                    _delete_request_tombstone(state_db, str(args.clear_request))
+             finally:
+                 state_db.close()
+         finally:
