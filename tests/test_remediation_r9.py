@@ -502,10 +502,14 @@ def test_run_manifest_per_dataset_entries_with_licenses_and_counters(tmp_path, m
     # R-12 mandated adaptation (documented deviation, R-5 precedent): the
     # binding R-12 brief requires rows_scanned on the manifest entry; the
     # key list gains it at its fixed position (after duplicates_skipped).
+    # EXEC-1A mandated adaptation (same precedent): the sparse
+    # test_payload_census signal (informational payload-class tally, the
+    # duplicate_of_provider surfacing idiom) rides the entry at its fixed
+    # end position — this scan normalized one record.
     assert list(harvested) == [
         "dataset_id", "category", "rank_source", "sha", "last_modified",
         "status", "records_saved", "quarantined", "duplicates_skipped",
-        "rows_scanned", "license", "updated_at",
+        "rows_scanned", "license", "updated_at", "test_payload_census",
     ]
 
     # Manifest README fields (retention + records_saved semantics).

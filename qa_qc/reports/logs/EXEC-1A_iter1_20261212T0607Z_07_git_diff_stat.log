@@ -1,0 +1,18 @@
+# command: git diff --stat d39612a
+# exit: 0
+# cwd: C:\Git\Dataset Harvester
+# utc: 2026-12-12T06:10:48.057511Z
+# elapsed_s: 0.1
+# note: diff vs the base commit
+# --- raw output below, unedited ---
+ gemma_dataset_harvester.py         | 257 ++++++++++++++++++-
+ handoffs/EXEC-1A_coder_handoff.md  | 250 +++++++++++++++++++
+ handoffs/EXEC-1A_qaqc_handoff.md   | 493 +++++++++++++++++++++++++++++++++++++
+ tests/test_defer_source.py         |   4 +-
+ tests/test_duplicate_report.py     |   2 +-
+ tests/test_exclusion_durability.py |   4 +-
+ tests/test_remediation_r16.py      |   2 +-
+ tests/test_remediation_r6.py       |   2 +-
+ tests/test_remediation_r9.py       |   6 +-
+ tests/test_request_tombstone.py    |   6 +-
+ 10 files changed, 1013 insertions(+), 13 deletions(-)

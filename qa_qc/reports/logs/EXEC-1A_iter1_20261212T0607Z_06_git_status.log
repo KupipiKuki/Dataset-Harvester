@@ -1,0 +1,41 @@
+# command: git status --porcelain
+# exit: 0
+# cwd: C:\Git\Dataset Harvester
+# utc: 2026-12-12T06:10:47.915453Z
+# elapsed_s: 0.1
+# note: scope: changed paths
+# --- raw output below, unedited ---
+ M gemma_dataset_harvester.py
+ M tests/test_defer_source.py
+ M tests/test_duplicate_report.py
+ M tests/test_exclusion_durability.py
+ M tests/test_remediation_r16.py
+ M tests/test_remediation_r6.py
+ M tests/test_remediation_r9.py
+ M tests/test_request_tombstone.py
+?? qa_qc/reports/EXEC-1A_iter1_coder.md
+?? qa_qc/reports/EXEC-1A_iter1_qa_capture_logs.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_eol_crscan.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item10_truthfulness.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item1_classifier.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item2_zero_exec.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item3_census_e2e.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item4_invariance.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item4b_compare.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item4c_surface_sha.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item6_corpus.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item6b_physics.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item6c_physics_basis.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item7_revise.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item9_mutations.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_item9b_m1_equivalence.py
+?? qa_qc/reports/EXEC-1A_iter1_qa_mutants/
+?? qa_qc/reports/logs/EXEC-1A_iter1_20261212T0607Z_01_pytests_full.log
+?? qa_qc/reports/logs/EXEC-1A_iter1_20261212T0607Z_02_pyflakes.log
+?? qa_qc/reports/logs/EXEC-1A_iter1_20261212T0607Z_03_probes_sentinel.log
+?? qa_qc/reports/logs/EXEC-1A_iter1_20261212T0607Z_04_probes_default.log
+?? qa_qc/reports/logs/EXEC-1A_iter1_20261212T0607Z_05_help.log
+?? tests/test_exec1a_payload_census.py
+
+--- stderr ---
+warning: untracked cache is disabled on this system or location

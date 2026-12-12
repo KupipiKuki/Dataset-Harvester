@@ -1,0 +1,7 @@
+# command: python -m pyflakes gemma_dataset_harvester.py tests qa_qc/probe_findings.py
+# exit: 0
+# cwd: C:\Git\Dataset Harvester
+# utc: 2026-12-12T06:10:37.441411Z
+# elapsed_s: 2.1
+# note: pyflakes must report zero findings
+# --- raw output below, unedited ---

@@ -906,10 +906,18 @@ SCHEMA_VERSION = 11
 # No harvest-path change: the levers are standalone recovery-family
 # actions (like --recover) and the harvest loop never reads or writes
 # the tombstone table.
+# EXEC-1A -> "0.9.0-exec1a" (owner decision 2026-12-12, EXEC-1 stage D):
+# the test-payload classifier (classify_test_payload) and the per-dataset
+# INFORMATIONAL census (sparse schema_json/manifest key
+# test_payload_census). ZERO execution surface: static ast.literal_eval /
+# ast.parse only, no record fields, no status, no re-eligibility change,
+# no schema-version bump (SCHEMA_VERSION stays 11) — the census gives the
+# Corpus Architect honest min_test_pass_rate evidence (CA HARVEST_HANDOFF
+# §4.1 rule (c)) BEFORE stage B builds an executor.
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-tomb1"
+HARVESTER_VERSION = "0.9.0-exec1a"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -2756,6 +2764,175 @@ def normalize_row(
             "source_dataset": dataset_id,
         }
     ]
+
+
+# ---------------------------------------------------------------------------
+# EXEC-1A (stage D, owner decision 2026-12-12): TEST-PAYLOAD CLASSIFICATION.
+#
+# Measured corpus basis (architect census, full train views, 2026-12-11):
+# 98.3% of records carry unit_tests == []; 395 carry stringified I/O-pair
+# dicts; 78 carry JSON specs; ZERO carry executable pytest-style code. The
+# Corpus Architect's min_test_pass_rate criterion stays unsatisfied-with-
+# evidence until an executed-test verifier exists (CA HARVEST_HANDOFF §4.1
+# rule (c)); this classifier plus the per-dataset census (see the row loop
+# and _category_manifest_entries below) ship the MEASUREMENT surface before
+# any executor (stage B) is built.
+#
+# THE DEFINING SAFETY FENCE — ZERO EXECUTION: nothing harvested is ever run,
+# imported, or compiled here. classify_test_payload is a pure total function
+# over the record's unit_tests strings whose only analysis primitives are
+# ast.literal_eval and ast.parse, both STATIC (literal_eval evaluates
+# literal expressions only; parse builds a syntax tree — neither compiles or
+# executes). No compile/exec/eval/subprocess exists on this path; pinned by
+# tests/test_exec1a_payload_census.py (a payload string that would write a
+# file if executed leaves no such file behind, and the module AST shows the
+# only .compile calls remain re.compile).
+# ---------------------------------------------------------------------------
+
+# The five census classes in classification precedence order (E1). The tuple
+# is also the recorded census key set: every test_payload_census carries ALL
+# FIVE counts including explicit zeros (the duplicate_of_provider
+# explicit-zero idiom, KAGGLE-3), so consumers read a measured 0 and never a
+# missing signal.
+TEST_PAYLOAD_CLASSES: Tuple[str, ...] = (
+    "absent",
+    "io_pairs",
+    "executable_code",
+    "spec",
+    "other",
+)
+
+# Import/ImportFrom roots that count as a test marker (E1 rule 3).
+_TEST_PAYLOAD_MODULE_ROOTS = frozenset({"unittest", "pytest"})
+
+# Exception family one payload element raises on the static parse probes.
+# The ordinary cases are ValueError/SyntaxError (E1 — malformed literals,
+# bad syntax, null bytes); RecursionError/MemoryError cover the pathological
+# nesting the parser reports past its depth budget on some inputs and
+# TypeError guards a non-text value reaching the parser despite the str
+# coercion below. Caught PER ELEMENT only — a failed element simply fails
+# that element's membership test; the classifier never propagates.
+_PAYLOAD_PARSE_ERRORS = (ValueError, SyntaxError, RecursionError, MemoryError, TypeError)
+
+
+def _test_payload_marker_in_tree(tree: ast.AST) -> bool:
+    """
+    One parsed payload element contains an E1-rule-3 test marker: a
+    FunctionDef whose name starts with "test_", any Assert node, or an
+    absolute Import/ImportFrom whose root module is unittest/pytest
+    (submodules included: "unittest.mock" matches "unittest").
+
+    HEURISTIC, not a verifier: markers are STRUCTURAL AST facts, so test-
+    looking TEXT inside a string constant (a dict value like
+    "{'input': 'import pytest', ...}") never matches — which is exactly why
+    the all-io_pairs payload wins the io-vs-code precedence even when its
+    values carry code-shaped text (E8 conflict pin).
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assert):
+            return True
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+            return True
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.partition(".")[0] in _TEST_PAYLOAD_MODULE_ROOTS:
+                    return True
+        elif isinstance(node, ast.ImportFrom):
+            if (
+                not node.level
+                and node.module
+                and node.module.partition(".")[0] in _TEST_PAYLOAD_MODULE_ROOTS
+            ):
+                return True
+    return False
+
+
+def classify_test_payload(unit_tests: List[str]) -> str:
+    """
+    Classify one record's unit_tests payload into a TEST_PAYLOAD_CLASSES
+    member (EXEC-1A). PURE, TOTAL (never raises), DETERMINISTIC, and ZERO-
+    EXECUTION — the payload is only ever statically analyzed.
+
+    Precedence (first match wins, exactly):
+      1. "absent"          — the list is empty (None coerces to empty).
+      2. "io_pairs"        — EVERY element, stripped, ast.literal_evals to a
+                             dict containing BOTH the "input" and "output"
+                             keys.
+      3. "executable_code" — ANY element ast.parses as Python AND contains a
+                             test marker (see _test_payload_marker_in_tree:
+                             a FunctionDef named test_*, an Assert node, or
+                             an Import/ImportFrom of unittest/pytest).
+      4. "spec"            — EVERY element ast.literal_evals to a dict or a
+                             list (an all-io_pairs payload already returned).
+      5. "other"           — everything else.
+
+    Heuristic nature, stated honestly: "executable_code" only means some
+    element LOOKS like runnable Python carrying a test marker — whether it
+    imports, runs, or passes is UNKNOWN until an executed-test verifier
+    exists (EXEC-1 stage B). Likewise an io_pairs dict says nothing about
+    whether the pair is executable. Non-str elements are str-coerced per
+    the List[str] normalize_row contract (blank elements included, unlike
+    normalize_row which filters them — an empty element fails every
+    membership test here and lands in "other"). Every per-element parse
+    failure is caught (_PAYLOAD_PARSE_ERRORS) and only fails that element's
+    membership test; the function never propagates an exception.
+    """
+    if unit_tests is None:
+        elements: List[Any] = []
+    elif isinstance(unit_tests, str):
+        # Bare-string payload (a single test): one element, not characters.
+        # normalize_row applies the same coercion upstream; keeping it here
+        # makes the classifier total for direct callers too.
+        elements = [unit_tests]
+    elif isinstance(unit_tests, (list, tuple)):
+        elements = list(unit_tests)
+    else:
+        elements = [unit_tests]
+    if not elements:
+        return "absent"
+
+    all_io_pairs = True
+    all_literal_containers = True
+    any_executable = False
+    for element in elements:
+        try:
+            text = element if isinstance(element, str) else str(element)
+        except Exception:
+            # Uncoercible element: fails every membership test (totality).
+            all_io_pairs = False
+            all_literal_containers = False
+            continue
+        text = text.strip()
+        try:
+            literal = ast.literal_eval(text)
+        except _PAYLOAD_PARSE_ERRORS:
+            literal = None
+            literal_ok = False
+        else:
+            literal_ok = True
+        if not (
+            literal_ok
+            and isinstance(literal, dict)
+            and "input" in literal
+            and "output" in literal
+        ):
+            all_io_pairs = False
+        if not (literal_ok and isinstance(literal, (dict, list))):
+            all_literal_containers = False
+        if not any_executable:
+            try:
+                tree = ast.parse(text)
+            except _PAYLOAD_PARSE_ERRORS:
+                tree = None
+            if tree is not None and _test_payload_marker_in_tree(tree):
+                any_executable = True
+    if all_io_pairs:
+        return "io_pairs"
+    if any_executable:
+        return "executable_code"
+    if all_literal_containers:
+        return "spec"
+    return "other"
 
 
 # ---------------------------------------------------------------------------
@@ -8155,6 +8332,15 @@ def harvest_category(
         # EXPECTED_STREAM_ERROR_TYPES are not classified here and stay
         # loud at category level.
         scan_error: Optional[str] = None
+        # EXEC-1A (stage D): per-dataset test-payload census, accumulated
+        # across THIS scan and REWRITTEN every scan (the R-12
+        # rows_scanned/truncated semantics — it describes the LAST scan,
+        # not the ledger). Five explicit-zero counters (the
+        # duplicate_of_provider idiom, KAGGLE-3); the RECORDED key is
+        # sparse (E3), the local counters always exist. INFORMATIONAL
+        # ONLY: no admission, dedup, freshness, status, or re-eligibility
+        # decision ever consults it (E6).
+        payload_census: Dict[str, int] = {name: 0 for name in TEST_PAYLOAD_CLASSES}
         for _ in range(scan_cap):
             if saved_count >= max_rows:
                 break
@@ -8168,6 +8354,17 @@ def harvest_category(
             rows_scanned += 1
             # R-11: max_chars is this category's seq_len-derived budget.
             norm_records = normalize_row(raw_row, category, ds_id, schema_map, max_chars=max_chars)
+            # EXEC-1A (E2): classify every record normalize_row produced
+            # for this source row ONCE, at normalization time — BEFORE the
+            # dedup/freshness/claim decisions below — so the census counts
+            # the SCANNED SOURCE PAYLOAD (like rows_scanned), regardless of
+            # admission outcome: duplicate-skipped and quarantined records
+            # are counted exactly like staged ones, and records past the
+            # saved-target break are still normalized output. The
+            # classifier never executes the payload (see the EXEC-1A block
+            # above normalize_row).
+            for census_record in norm_records:
+                payload_census[classify_test_payload(census_record.get("unit_tests"))] += 1
             for rec in norm_records:
                 if saved_count >= max_rows:
                     break
@@ -8526,6 +8723,36 @@ def harvest_category(
             # DELETE-row procedure (R-5/R-8/R-16 recovery pattern) makes
             # needs_harvest True again immediately.
             final_payload["truncated"] = True
+        # EXEC-1A (stage D): the test-payload census rides this same
+        # schema_json extension surface (no column and NO schema-version
+        # bump — SCHEMA_VERSION stays 11; schema_json is the established
+        # per-dataset extension surface, the R-12 rows_scanned precedent).
+        # Provenance independence (R-12 audit finding 12 idiom): never
+        # carry a map-supplied or legacy key into a fresh recording — the
+        # census is set only from THIS scan's counts below.
+        final_payload.pop("test_payload_census", None)
+        if sum(payload_census.values()) > 0:
+            # SPARSE like truncated (the version_bump_purged_to_zero
+            # idiom): present only when this scan normalized at least one
+            # record; when present the dict carries ALL FIVE class counts
+            # including the explicit zeros (the duplicate_of_provider
+            # explicit-zero idiom), written in TEST_PAYLOAD_CLASSES
+            # precedence order.
+            #
+            # INFORMATIONAL ONLY — deliberately NOT a 12th status (the
+            # taxonomy is FROZEN at 11 post-R-9; binding auditor
+            # directive), and it never changes re-eligibility: it is a
+            # measurement of the payload classes among THIS scan's
+            # normalized records (absent / io_pairs / executable_code /
+            # spec / other), nothing more. No admission, dedup, freshness,
+            # status, or needs_harvest decision consults it — the status
+            # family and the R-5 matrix above are byte-identical in
+            # behavior (E6). Alternative considered and REJECTED: routing
+            # records on their payload class (e.g. quarantining
+            # executable_code payloads) — that would smuggle behavior
+            # through an informational signal and pre-judge the stage-B
+            # executor, which does not exist yet.
+            final_payload["test_payload_census"] = dict(payload_census)
         if (
             saved_count == 0
             and prev_row is not None
@@ -8983,7 +9210,13 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
     when the recording's schema_json carries them, and the sparse KAGGLE-3
     duplicate_of_provider tally ({owner provider: rows of THIS dataset
     skipped as duplicates of that provider's content}; present only when
-    the payload carries a non-empty mapping — Kaggle readers only).
+    the payload carries a non-empty mapping — Kaggle readers only), and
+    the sparse EXEC-1A test_payload_census ({payload class: records of
+    THIS dataset's latest bulk scan classified absent / io_pairs /
+    executable_code / spec / other}, explicit zeros included; present
+    only when the payload carries the key — a scan that normalized at
+    least one record — and INFORMATIONAL ONLY like truncated, never a
+    status and never a routing signal).
 
     license is listed for HARVESTED / HARVESTED_DUP_ONLY rows AND for
     LICENSE_BLOCKED rows (carried R-8 audit directive: policy decisions must
@@ -9062,6 +9295,26 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
             }
             if tally:
                 entry["duplicate_of_provider"] = tally
+        # EXEC-1A (stage D): sparse per-dataset test-payload census
+        # surfacing — present exactly when the recording's schema_json
+        # carries the key (the duplicate_of_provider surfacing precedent).
+        # Same defensive-coercion idiom as duplicates_skipped: a corrupt
+        # or foreign payload degrades to an absent flag, never a manifest
+        # failure (bool is not a count; a negative count is not a
+        # measurement). Unlike the positive-count-only tally filter, the
+        # census's EXPLICIT ZEROS are meaningful measurements and always
+        # survive — the five-key dict rides through whole.
+        raw_census = payload.get("test_payload_census")
+        if isinstance(raw_census, dict) and raw_census:
+            census_counts = {
+                str(key): int(count)
+                for key, count in raw_census.items()
+                if isinstance(count, int)
+                and not isinstance(count, bool)
+                and count >= 0
+            }
+            if census_counts:
+                entry["test_payload_census"] = census_counts
         entries.append(entry)
     return entries
 

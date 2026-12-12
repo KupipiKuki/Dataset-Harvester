@@ -28,7 +28,7 @@ T5. open/clear are lock-aware (held run lock -> RUN_EXIT_LOCKED, nothing
     release the write levers proceed.
 T6. The frozen 11-status taxonomy gains nothing request-shaped; the
     tombstone rows never appear in harvested_datasets (no coupling).
-T7. HARVESTER_VERSION == "0.9.0-tomb1", SCHEMA_VERSION == 11.
+T7. HARVESTER_VERSION == "0.9.0-exec1a", SCHEMA_VERSION == 11.
 
 Every lever case runs through the CLI boundary (``gh.run([...])`` or a
 real subprocess against a tmp config/DB), so the whole file fails against
@@ -173,9 +173,9 @@ def test_request_flags_are_documented_in_help(capsys):
 
 
 def test_version_constants_follow_the_bump(tmp_path):
-    """T7/T1 pins: the code-state marker is the tombstone build and the
+    """T7/T1 pins: the code-state marker is the EXEC-1A build and the
     schema is v11; a fresh DB stamps user_version 11."""
-    assert gh.HARVESTER_VERSION == "0.9.0-tomb1"
+    assert gh.HARVESTER_VERSION == "0.9.0-exec1a"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:
