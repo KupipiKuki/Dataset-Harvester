@@ -1,0 +1,52 @@
+[
+  {
+    "name": "RC1 honest tree: the amended exec1a pin is GREEN",
+    "pass": true,
+    "detail": "PASSED"
+  },
+  {
+    "name": "RC1 M-PIN: a second subprocess.run site makes the pin FAIL",
+    "pass": true,
+    "detail": "AssertionError: expected exactly one subprocess.run call site, found lines [13200, 3537]"
+  },
+  {
+    "name": "RC1 alias shape (from subprocess import run) fails an arm of the pin",
+    "pass": true,
+    "detail": "AssertionError: expected exactly one subprocess import, found lines [289, 13198]"
+  },
+  {
+    "name": "RC1 alias shape (import subprocess as sp) fails an arm of the pin",
+    "pass": true,
+    "detail": "AssertionError: expected exactly one subprocess import, found lines [289, 13198]"
+  },
+  {
+    "name": "RC1 alias shape (nested import inside a function) fails an arm of the pin",
+    "pass": true,
+    "detail": "AssertionError: expected exactly one subprocess import, found lines [289, 13199]"
+  },
+  {
+    "name": "RC4 M-GATE: removing the .modules arm makes the sys.modules test FAIL (and it fails on the ASSERTION, not on a setup error)",
+    "pass": true,
+    "detail": "AssertionError: "
+  },
+  {
+    "name": "RC4 M-GATE: the attribute-form test stays GREEN (arm (b) intact)",
+    "pass": true,
+    "detail": "PASSED"
+  },
+  {
+    "name": "RC4 M-GATE: the legitimate-program control stays GREEN",
+    "pass": true,
+    "detail": "PASSED"
+  },
+  {
+    "name": "RC4 M-GATE: the mangled gate no longer rejects the .modules payload",
+    "pass": true,
+    "detail": "None"
+  },
+  {
+    "name": "RC4 M-GATE: the mangled gate still rejects the attribute-form payload",
+    "pass": true,
+    "detail": "'pre-gate: attribute-form call to .eval() is forbidden'"
+  }
+]

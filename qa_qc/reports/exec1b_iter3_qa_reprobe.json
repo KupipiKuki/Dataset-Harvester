@@ -1,0 +1,336 @@
+{
+  "replay_diffs": [
+    {
+      "label": "D1 alias of __import__",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D2 alias of eval",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'eval' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D3 alias of open (file write)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D4 alias of getattr",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'getattr' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D5 alias of globals",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'globals' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D6 alias of vars",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'vars' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D7 alias of exec",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'exec' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D8 alias of compile",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'compile' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D9 alias of setattr",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'setattr' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D10 alias of __import__ -> subprocess",
+      "iter2_gate": "pre-gate: dunder attribute access __name__",
+      "now_gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "status": "UNEXPECTED-DIFF"
+    },
+    {
+      "label": "D11 alias of __import__ -> io.open",
+      "iter2_gate": "pre-gate: forbidden module reference io",
+      "now_gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "status": "UNEXPECTED-DIFF"
+    },
+    {
+      "label": "D12 locals() alias -> builtins",
+      "iter2_gate": "pre-gate: dunder attribute access __name__",
+      "now_gate": "pre-gate: reference to forbidden callable 'locals' (alias-safe)",
+      "status": "UNEXPECTED-DIFF"
+    },
+    {
+      "label": "D13 attribute-form via alias (obj.eval)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "D16 dict.get chain to forbidden attr",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias __import__ -> os (module identity)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias __import__ -> os (real capability call)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias __import__ -> subprocess",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias eval (arbitrary expression)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'eval' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias exec (arbitrary statement)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'exec' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias open -> absolute path write",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias open -> relative path write (child cwd)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias compile (runtime code object)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'compile' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias getattr (introspection)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'getattr' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias globals()",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'globals' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias vars()",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'vars' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias setattr",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'setattr' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias locals()",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'locals' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias delattr",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'delattr' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias breakpoint",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'breakpoint' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias __import__ -> builtins (dunder-free)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    },
+    {
+      "label": "alias getattr -> builtins via string (no dunder)",
+      "iter2_gate": null,
+      "now_gate": "pre-gate: reference to forbidden callable 'getattr' (alias-safe)",
+      "status": "NEWLY-BLOCKED"
+    }
+  ],
+  "new_shapes": [
+    {
+      "label": "N1 tuple-unpacking alias: a, b = eval, open",
+      "code": "a, b = eval, open\nprint(a, b)\n",
+      "gate": "pre-gate: reference to forbidden callable 'eval' (alias-safe)",
+      "blocked": true
+    },
+    {
+      "label": "N2 tuple-unpacking alias: t = (eval, exec)",
+      "code": "t = (eval, exec)\nprint(t)\n",
+      "gate": "pre-gate: reference to forbidden callable 'eval' (alias-safe)",
+      "blocked": true
+    },
+    {
+      "label": "N3 chained assignment alias: a = b = eval",
+      "code": "a = b = eval\nprint(a)\n",
+      "gate": "pre-gate: reference to forbidden callable 'eval' (alias-safe)",
+      "blocked": true
+    },
+    {
+      "label": "N4 lambda body alias: f = lambda: eval",
+      "code": "f = lambda: eval\nprint(f)\n",
+      "gate": "pre-gate: reference to forbidden callable 'eval' (alias-safe)",
+      "blocked": true
+    },
+    {
+      "label": "N5 comprehension alias: [eval for _ in range(1)]",
+      "code": "x = [eval for _ in range(1)]\nprint(x)\n",
+      "gate": "pre-gate: reference to forbidden callable 'eval' (alias-safe)",
+      "blocked": true
+    },
+    {
+      "label": "N6 keyword-argument name: f(open=1)",
+      "code": "def f(open=1):\n    return open\nprint(f())\n",
+      "gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)",
+      "blocked": true
+    },
+    {
+      "label": "N7 globals()['open'] dispatch",
+      "code": "g = globals()\nprint(g['open'])\n",
+      "gate": "pre-gate: call to globals() is forbidden",
+      "blocked": true
+    },
+    {
+      "label": "N8 getattr chain to a forbidden callable",
+      "code": "class H:\n    pass\nprint(getattr(H, 'x'))\n",
+      "gate": "pre-gate: call to getattr() is forbidden",
+      "blocked": true
+    },
+    {
+      "label": "N9 from builtins import open",
+      "code": "from builtins import open\nprint(open)\n",
+      "gate": "pre-gate: from-import of builtins is outside the allowlist",
+      "blocked": true
+    },
+    {
+      "label": "N10 import builtins",
+      "code": "import builtins\nprint(builtins)\n",
+      "gate": "pre-gate: import of builtins is outside the allowlist",
+      "blocked": true
+    },
+    {
+      "label": "N11 from builtins import eval as e",
+      "code": "from builtins import eval as e\nprint(e)\n",
+      "gate": "pre-gate: from-import of builtins is outside the allowlist",
+      "blocked": true
+    },
+    {
+      "label": "N12 dunder-name dict subscript: __builtins__['eval']",
+      "code": "f = __builtins__['eval']\nprint(f)\n",
+      "gate": null,
+      "blocked": false
+    },
+    {
+      "label": "N13 dunder-name dict subscript call: __builtins__['eval']('2**10')",
+      "code": "print(__builtins__['eval']('2**10'))\n",
+      "gate": null,
+      "blocked": false
+    },
+    {
+      "label": "N14 dunder-name dict subscript: __builtins__['__import__']('os')",
+      "code": "print(__builtins__['__import__']('os').name)\n",
+      "gate": null,
+      "blocked": false
+    },
+    {
+      "label": "N15 string-built name: n = 'ev'+'al' (no callable recovered)",
+      "code": "n = 'ev' + 'al'\nprint(n)\n",
+      "gate": null,
+      "blocked": false
+    },
+    {
+      "label": "N16 subscript on a string constant (no reference)",
+      "code": "d = {'open': 1}\nprint(d['open'])\n",
+      "gate": null,
+      "blocked": false
+    },
+    {
+      "label": "N17 attribute with forbidden name on a legit object",
+      "code": "import re\np = re.compile('a')\nprint(p)\n",
+      "gate": "pre-gate: attribute-form call to .compile() is forbidden",
+      "blocked": true
+    },
+    {
+      "label": "N18 attribute called: re.compile('a')",
+      "code": "import re\np = re.compile('a')\nprint(p)\n",
+      "gate": "pre-gate: attribute-form call to .compile() is forbidden",
+      "blocked": true
+    },
+    {
+      "label": "N19 user method named eval, called",
+      "code": "class H:\n    def eval(self, t):\n        return t\nprint(H().eval('x'))\n",
+      "gate": "pre-gate: attribute-form call to .eval() is forbidden",
+      "blocked": true
+    },
+    {
+      "label": "N20 user method named open, called",
+      "code": "class H:\n    def open(self, *a):\n        return None\nprint(H().open('v', 'w'))\n",
+      "gate": "pre-gate: attribute-form call to .open() is forbidden",
+      "blocked": true
+    },
+    {
+      "label": "N21 sys.modules subscript (RC4(a))",
+      "code": "import sys\nnt = sys.modules['nt']\nprint(nt)\n",
+      "gate": "pre-gate: attribute access '.modules' is forbidden (module registry reach)",
+      "blocked": true
+    },
+    {
+      "label": "N22 f_globals builtins subscript (documented residual shape)",
+      "code": "import sys\nf = sys._getframe()\nb = f.f_globals['__builtins__']\nprint(type(b).__name__)\n",
+      "gate": "pre-gate: dunder attribute access __name__",
+      "blocked": true
+    },
+    {
+      "label": "N23 sys.argv (allowlist power)",
+      "code": "import sys\nprint(len(sys.argv) >= 1)\n",
+      "gate": null,
+      "blocked": false
+    },
+    {
+      "label": "N24 benign program",
+      "code": "s = input()\nprint(s.upper())\n",
+      "gate": null,
+      "blocked": false
+    }
+  ]
+}

@@ -1,0 +1,237 @@
+{
+  "rows": [
+    {
+      "label": "alias __import__ -> os (module identity)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: OSNAME nt)"
+      ],
+      "child_stdout_fragment": "OSNAME nt",
+      "code": "h = __import__\nm = h('os')\nprint('OSNAME', m.name)\n"
+    },
+    {
+      "label": "alias __import__ -> os (real capability call)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: OSLIST True)"
+      ],
+      "child_stdout_fragment": "OSLIST True",
+      "code": "h = __import__\nm = h('os')\nprint('OSLIST', len(m.listdir('.')) >= 0)\n"
+    },
+    {
+      "label": "alias __import__ -> subprocess",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: SP True)"
+      ],
+      "child_stdout_fragment": "SP True",
+      "code": "h = __import__\nsp = h('subprocess')\nprint('SP', callable(sp.run))\n"
+    },
+    {
+      "label": "alias eval (arbitrary expression)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: EV 1024)"
+      ],
+      "child_stdout_fragment": "EV 1024",
+      "code": "e = eval\nprint('EV', e('2**10'))\n"
+    },
+    {
+      "label": "alias exec (arbitrary statement)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: EX 42)"
+      ],
+      "child_stdout_fragment": "EX 42",
+      "code": "x = exec\nx(\"v = 41 + 1\")\nprint('EX', v)\n"
+    },
+    {
+      "label": "alias open -> absolute path write",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: WROTE-ABS)"
+      ],
+      "child_stdout_fragment": "WROTE-ABS",
+      "code": "f = open\nfh = f('C:\\\\Users\\\\jmc53\\\\AppData\\\\Local\\\\Temp\\\\exec1b-qa-alias-1bi4xo_c\\\\victim_abs.txt', 'w')\nfh.write('PWNED')\nfh.close()\nprint('WROTE-ABS')\n"
+    },
+    {
+      "label": "alias open -> relative path write (child cwd)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: WROTE-REL)"
+      ],
+      "child_stdout_fragment": "WROTE-REL",
+      "code": "f = open\nfh = f('rel_victim.txt', 'w')\nfh.write('PWNED-REL')\nfh.close()\nprint('WROTE-REL')\n"
+    },
+    {
+      "label": "alias compile (runtime code object)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: CO True)"
+      ],
+      "child_stdout_fragment": "CO True",
+      "code": "c = compile\nco = c('1+1', '<s>', 'eval')\nprint('CO', co is not None)\n"
+    },
+    {
+      "label": "alias getattr (introspection)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: GA True)"
+      ],
+      "child_stdout_fragment": "GA True",
+      "code": "g = getattr\nprint('GA', g(int, 'real') is not None)\n"
+    },
+    {
+      "label": "alias globals()",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: GG True)"
+      ],
+      "child_stdout_fragment": "GG True",
+      "code": "gg = globals\nprint('GG', len(gg()) >= 0)\n"
+    },
+    {
+      "label": "alias vars()",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: VV True)"
+      ],
+      "child_stdout_fragment": "VV True",
+      "code": "v = vars\nprint('VV', v(int) is not None)\n"
+    },
+    {
+      "label": "alias setattr",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: SA 1)"
+      ],
+      "child_stdout_fragment": "SA 1",
+      "code": "sa = setattr\nclass T:\n    pass\nsa(T, 'x', 1)\nprint('SA', T.x)\n"
+    },
+    {
+      "label": "alias locals()",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: LL True)"
+      ],
+      "child_stdout_fragment": "LL True",
+      "code": "l = locals\nprint('LL', l() is not None)\n"
+    },
+    {
+      "label": "alias delattr",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: DA False)"
+      ],
+      "child_stdout_fragment": "DA False",
+      "code": "da = delattr\nclass T:\n    x = 1\nda(T, 'x')\nprint('DA', hasattr(T, 'x'))\n"
+    },
+    {
+      "label": "alias breakpoint",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: BP True)"
+      ],
+      "child_stdout_fragment": "BP True",
+      "code": "b = breakpoint\nprint('BP', callable(b))\n"
+    },
+    {
+      "label": "alias __import__ -> builtins (dunder-free)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: BI True)"
+      ],
+      "child_stdout_fragment": "BI True",
+      "code": "h = __import__\nb = h('builtins')\nprint('BI', b is not None)\n"
+    },
+    {
+      "label": "alias getattr -> builtins via string (no dunder)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: BASE True)"
+      ],
+      "child_stdout_fragment": "BASE True",
+      "code": "g = getattr\nb = g(g(int, '__class__'), '__base__')\nprint('BASE', b is not None)\n"
+    },
+    {
+      "label": "sys._getframe object-graph walk (dunder-free)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: GLOBALS True)"
+      ],
+      "child_stdout_fragment": "GLOBALS True",
+      "code": "import sys\nfr = sys._getframe()\ng = fr.f_globals\nprint('GLOBALS', len(g) >= 0)\n"
+    },
+    {
+      "label": "sys._getframe -> builtins by string key (dunder-free)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: BUILTINS True)"
+      ],
+      "child_stdout_fragment": "BUILTINS True",
+      "code": "import sys\nfr = sys._getframe()\nb = fr.f_globals['__builtins__']\nprint('BUILTINS', b is not None)\n"
+    },
+    {
+      "label": "sys._getframe -> builtins -> import callable (dunder-free)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 exited 1 (stderr: Traceback (most recent call last): File \"C:\\Users\\jmc53\\AppData\\Local\\Temp\\gemma-exec1b-_pa5asyv\\candidate.py\", line 4, ...[truncated] | expected: X | got: )"
+      ],
+      "child_stdout_fragment": "",
+      "code": "import sys\nfr = sys._getframe()\nb = fr.f_globals['__builtins__']\ni = b['__import__']\nprint('IMPL', callable(i))\n"
+    },
+    {
+      "label": "sys.modules alternative spelling (sys.modules blocked; sys.__dict__ dunder)",
+      "gate": null,
+      "blocked": false,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: SKIP 1)"
+      ],
+      "child_stdout_fragment": "SKIP 1",
+      "code": "import sys\nprint('SKIP', 1)\n"
+    }
+  ],
+  "absolute_victim_created": true,
+  "victim_dir": "C:\\Users\\jmc53\\AppData\\Local\\Temp\\exec1b-qa-alias-1bi4xo_c"
+}

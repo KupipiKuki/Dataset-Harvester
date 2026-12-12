@@ -249,7 +249,15 @@ def test_strategy_mapping_contents():
         "power_systems": "python_ast",
         "java": "java_external",
     }
-    assert set(gh.FRESHNESS_STRATEGY_REGISTRY) == {"python_ast", "java_external", "passthrough"}
+    # EXEC-1B forced pin: the python_io_exec spelling adds the io_exec
+    # registry key; the DEFAULTS table above stays byte-identical (no
+    # category opts into execution by default).
+    assert set(gh.FRESHNESS_STRATEGY_REGISTRY) == {
+        "python_ast",
+        "io_exec",
+        "java_external",
+        "passthrough",
+    }
     # Every mapped strategy name resolves to a checker.
     for name in gh.FRESHNESS_STRATEGIES.values():
         assert callable(gh.FRESHNESS_STRATEGY_REGISTRY[name])

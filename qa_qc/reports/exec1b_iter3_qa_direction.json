@@ -1,0 +1,143 @@
+{
+  "regressions": [],
+  "reason_shifts": [
+    [
+      "D10 alias of __import__ -> subprocess",
+      "pre-gate: dunder attribute access __name__",
+      "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+    ],
+    [
+      "D11 alias of __import__ -> io.open",
+      "pre-gate: forbidden module reference io",
+      "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+    ],
+    [
+      "D12 locals() alias -> builtins",
+      "pre-gate: dunder attribute access __name__",
+      "pre-gate: reference to forbidden callable 'locals' (alias-safe)"
+    ]
+  ],
+  "newly_blocked": [
+    [
+      "D1 alias of __import__",
+      "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+    ],
+    [
+      "D2 alias of eval",
+      "pre-gate: reference to forbidden callable 'eval' (alias-safe)"
+    ],
+    [
+      "D3 alias of open (file write)",
+      "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+    ],
+    [
+      "D4 alias of getattr",
+      "pre-gate: reference to forbidden callable 'getattr' (alias-safe)"
+    ],
+    [
+      "D5 alias of globals",
+      "pre-gate: reference to forbidden callable 'globals' (alias-safe)"
+    ],
+    [
+      "D6 alias of vars",
+      "pre-gate: reference to forbidden callable 'vars' (alias-safe)"
+    ],
+    [
+      "D7 alias of exec",
+      "pre-gate: reference to forbidden callable 'exec' (alias-safe)"
+    ],
+    [
+      "D8 alias of compile",
+      "pre-gate: reference to forbidden callable 'compile' (alias-safe)"
+    ],
+    [
+      "D9 alias of setattr",
+      "pre-gate: reference to forbidden callable 'setattr' (alias-safe)"
+    ],
+    [
+      "D13 attribute-form via alias (obj.eval)",
+      "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)"
+    ],
+    [
+      "D16 dict.get chain to forbidden attr",
+      "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)"
+    ],
+    [
+      "alias __import__ -> os (module identity)",
+      "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+    ],
+    [
+      "alias __import__ -> os (real capability call)",
+      "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+    ],
+    [
+      "alias __import__ -> subprocess",
+      "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+    ],
+    [
+      "alias eval (arbitrary expression)",
+      "pre-gate: reference to forbidden callable 'eval' (alias-safe)"
+    ],
+    [
+      "alias exec (arbitrary statement)",
+      "pre-gate: reference to forbidden callable 'exec' (alias-safe)"
+    ],
+    [
+      "alias open -> absolute path write",
+      "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+    ],
+    [
+      "alias open -> relative path write (child cwd)",
+      "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+    ],
+    [
+      "alias compile (runtime code object)",
+      "pre-gate: reference to forbidden callable 'compile' (alias-safe)"
+    ],
+    [
+      "alias getattr (introspection)",
+      "pre-gate: reference to forbidden callable 'getattr' (alias-safe)"
+    ],
+    [
+      "alias globals()",
+      "pre-gate: reference to forbidden callable 'globals' (alias-safe)"
+    ],
+    [
+      "alias vars()",
+      "pre-gate: reference to forbidden callable 'vars' (alias-safe)"
+    ],
+    [
+      "alias setattr",
+      "pre-gate: reference to forbidden callable 'setattr' (alias-safe)"
+    ],
+    [
+      "alias locals()",
+      "pre-gate: reference to forbidden callable 'locals' (alias-safe)"
+    ],
+    [
+      "alias delattr",
+      "pre-gate: reference to forbidden callable 'delattr' (alias-safe)"
+    ],
+    [
+      "alias breakpoint",
+      "pre-gate: reference to forbidden callable 'breakpoint' (alias-safe)"
+    ],
+    [
+      "alias __import__ -> builtins (dunder-free)",
+      "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+    ],
+    [
+      "alias getattr -> builtins via string (no dunder)",
+      "pre-gate: reference to forbidden callable 'getattr' (alias-safe)"
+    ]
+  ],
+  "residual_payload": "print('EV', __builtins__['eval']('2**10'))\n",
+  "iter3_gate": null,
+  "iter3_verdict": [
+    false,
+    [
+      "io-exec: pair 0 exited 1 (stderr: Traceback (most recent call last): File \"C:\\Users\\jmc53\\AppData\\Local\\Temp\\gemma-exec1b-0y6m2mvo\\candidate.py\", line 1, ...[truncated] | expected: EV 1024 | got: )"
+    ]
+  ],
+  "iter2_gate": null
+}

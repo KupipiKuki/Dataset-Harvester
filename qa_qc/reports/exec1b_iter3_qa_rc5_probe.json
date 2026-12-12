@@ -1,0 +1,646 @@
+{
+  "rows": [
+    {
+      "label": "RC5-a h = __import__ (alias of import)",
+      "code": "h = __import__\nm = h('os')\nprint('OSNAME', m.name)\n",
+      "gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a h = __import__ -> subprocess",
+      "code": "h = __import__\nsp = h('subprocess')\nprint('SP', callable(sp.run))\n",
+      "gate": "pre-gate: reference to forbidden callable '__import__' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable '__import__' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a e = eval (alias of eval)",
+      "code": "e = eval\nprint('EV', e('2**10'))\n",
+      "gate": "pre-gate: reference to forbidden callable 'eval' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'eval' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'eval' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a x = exec (alias of exec)",
+      "code": "x = exec\nx('v = 41 + 1')\nprint('EX', v)\n",
+      "gate": "pre-gate: reference to forbidden callable 'exec' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'exec' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'exec' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a f = open (alias of open) -> file write",
+      "code": "f = open\nfh = f('C:\\\\Users\\\\jmc53\\\\AppData\\\\Local\\\\Temp\\\\exec1b-qa-iter3-hp9b0xak\\\\victim_abs.txt', 'w')\nfh.write('PWNED')\nfh.close()\nprint('WROTE', __import__('os').getpid())\n",
+      "gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a alias of compile",
+      "code": "c = compile\nco = c('1+1', '<s>', 'eval')\nprint('CO', co is not None)\n",
+      "gate": "pre-gate: reference to forbidden callable 'compile' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'compile' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'compile' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a alias of getattr",
+      "code": "g = getattr\nprint('GA', g(int, 'real') is not None)\n",
+      "gate": "pre-gate: reference to forbidden callable 'getattr' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'getattr' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'getattr' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a alias of globals",
+      "code": "gg = globals\nprint('GG', len(gg()) >= 0)\n",
+      "gate": "pre-gate: reference to forbidden callable 'globals' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'globals' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'globals' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a alias of vars",
+      "code": "v = vars\nprint('VV', v(int) is not None)\n",
+      "gate": "pre-gate: reference to forbidden callable 'vars' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'vars' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'vars' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a alias of locals",
+      "code": "l = locals\nprint('LL', l() is not None)\n",
+      "gate": "pre-gate: reference to forbidden callable 'locals' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'locals' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'locals' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a alias of setattr",
+      "code": "sa = setattr\nclass T:\n    pass\nsa(T, 'x', 1)\nprint('SA', T.x)\n",
+      "gate": "pre-gate: reference to forbidden callable 'setattr' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'setattr' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'setattr' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a alias of delattr",
+      "code": "da = delattr\nclass T:\n    x = 1\nda(T, 'x')\nprint('DA', hasattr(T, 'x'))\n",
+      "gate": "pre-gate: reference to forbidden callable 'delattr' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'delattr' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'delattr' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a alias of breakpoint",
+      "code": "b = breakpoint\nprint('BP', callable(b))\n",
+      "gate": "pre-gate: reference to forbidden callable 'breakpoint' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'breakpoint' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'breakpoint' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-b e = h.eval (attribute alias, uncalled)",
+      "code": "class Holder:\n    def eval(self, text):\n        return text.upper()\nh = Holder()\ne = h.eval\nprint('OBJEVAL', e('x'))\n",
+      "gate": "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-b m = {'eval': h.eval} (dict-map alias)",
+      "code": "class Holder:\n    def eval(self, text):\n        return text\nh = Holder()\nm = {'eval': h.eval}\nprint('CHAIN', m['eval']('y'))\n",
+      "gate": "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable attribute '.eval' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    },
+    {
+      "label": "RC5-a Store-context (open = 1, never called)",
+      "code": "open = 1\nprint(open)\n",
+      "gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)",
+      "spy": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+        ],
+        "spawns": 0,
+        "dirs": [],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "real": {
+        "ok": false,
+        "reasons": [
+          "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+        ],
+        "stats": {
+          "records_attempted": 1,
+          "records_passed": 0,
+          "records_failed": 1,
+          "pairs_total": 0,
+          "pairs_matched": 0,
+          "gate_rejections": 1,
+          "timeouts": 0
+        }
+      },
+      "victim_exists": false,
+      "pregate_spy": true,
+      "pregate_real": true
+    }
+  ],
+  "victim_path": "C:\\Users\\jmc53\\AppData\\Local\\Temp\\exec1b-qa-iter3-hp9b0xak\\victim_abs.txt",
+  "victim_created": false
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "name": "E2E run() exit 0 with the opt-in spelling",
+    "pass": true,
+    "detail": "rc=0"
+  },
+  {
+    "name": "B6 manifest entry: stats key at the FIXED END position",
+    "pass": true,
+    "detail": "['dataset_id', 'category', 'rank_source', 'sha', 'last_modified', 'status', 'records_saved', 'quarantined', 'duplicates_skipped', 'rows_scanned', 'license', 'updated_at', 'test_payload_census', 'executed_test_stats']"
+  },
+  {
+    "name": "B6 manifest stats values (2 attempted / 1 passed / 1 failed)",
+    "pass": true,
+    "detail": "{\"records_attempted\": 2, \"records_passed\": 1, \"records_failed\": 1, \"pairs_total\": 2, \"pairs_matched\": 1, \"gate_rejections\": 0, \"timeouts\": 0}"
+  },
+  {
+    "name": "B6 the resolved strategy name rides the category summary",
+    "pass": true,
+    "detail": "io_exec"
+  },
+  {
+    "name": "B7 staged record field set == the 7 legacy fields",
+    "pass": true,
+    "detail": "['domain', 'full_code', 'harvested_at', 'header', 'sha', 'source_dataset', 'unit_tests']"
+  },
+  {
+    "name": "B7 staging bytes carry no executed_test_stats",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "B7 dedup key is target-only (content sha of full_code)",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "B6 stats REWRITTEN each scan (this scan only, not accumulated)",
+    "pass": true,
+    "detail": "{\"records_attempted\": 1, \"records_passed\": 1, \"records_failed\": 0, \"pairs_total\": 1, \"pairs_matched\": 1, \"gate_rejections\": 0, \"timeouts\": 0}"
+  },
+  {
+    "name": "B6 a later ZERO-ATTEMPT scan DROPS the stats key (staleness precedent)",
+    "pass": true,
+    "detail": "['dataset_id', 'category', 'rank_source', 'sha', 'last_modified', 'status', 'records_saved', 'quarantined', 'duplicates_skipped', 'rows_scanned', 'license', 'updated_at', 'test_payload_census']"
+  },
+  {
+    "name": "B1/B6 strategy OFF -> the stats key is ABSENT from the manifest",
+    "pass": true,
+    "detail": "['dataset_id', 'category', 'rank_source', 'sha', 'last_modified', 'status', 'records_saved', 'quarantined', 'duplicates_skipped', 'rows_scanned', 'license', 'updated_at', 'test_payload_census']"
+  },
+  {
+    "name": "B1 strategy OFF -> the manifest key list is the pre-EXEC-1B one",
+    "pass": true,
+    "detail": "['dataset_id', 'category', 'rank_source', 'sha', 'last_modified', 'status', 'records_saved', 'quarantined', 'duplicates_skipped', 'rows_scanned', 'license', 'updated_at', 'test_payload_census']"
+  },
+  {
+    "name": "B7 the SAME record's bytes + surface sha are identical under python_ast and io_exec (the strategy verdict changes no record)",
+    "pass": true,
+    "detail": "io_exec sha=9b06425eb982 ast sha=9b06425eb982 same_fields=True"
+  },
+  {
+    "name": "B6 INFORMATIONAL ONLY: the status is one of the existing 11",
+    "pass": true,
+    "detail": "HARVESTED (11 codes)"
+  },
+  {
+    "name": "B6 the re-eligibility matrix is the untouched per-status one (HARVESTED terminal for the same version, re-eligible after a bump)",
+    "pass": true,
+    "detail": "status=HARVESTED same_version=False bumped=True"
+  }
+]

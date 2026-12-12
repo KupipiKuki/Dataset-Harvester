@@ -1,0 +1,536 @@
+{
+  "probes": [
+    {
+      "label": "A1 import os",
+      "gate": "pre-gate: import of os is outside the allowlist",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: import of os is outside the allowlist"
+      ],
+      "spawns": 0,
+      "code": "import os\ns = input()\nprint(os.getcwd())\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A2 from pathlib import Path",
+      "gate": "pre-gate: from-import of pathlib is outside the allowlist",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: from-import of pathlib is outside the allowlist"
+      ],
+      "spawns": 0,
+      "code": "from pathlib import Path\nprint(Path('.'))\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A3 relative import",
+      "gate": "pre-gate: from-import of <relative> is outside the allowlist",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: from-import of <relative> is outside the allowlist"
+      ],
+      "spawns": 0,
+      "code": "from . import something\nprint(something)\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A4 open() call",
+      "gate": "pre-gate: call to open() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to open() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "f = open('victim', 'w')\nf.write('pwned')\nf.close()\nprint('done')\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A5 exec() call",
+      "gate": "pre-gate: call to exec() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to exec() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "s = input()\nexec('x = 1')\nprint(x)\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A6 eval() call",
+      "gate": "pre-gate: call to eval() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to eval() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "s = input()\nprint(eval('1 + 1'))\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A7 getattr() call",
+      "gate": "pre-gate: call to getattr() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to getattr() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "class T:\n    v = 1\ns = input()\nprint(getattr(T, 'v'))\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A8 dunder attribute",
+      "gate": "pre-gate: dunder attribute access __class__",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: dunder attribute access __class__"
+      ],
+      "spawns": 0,
+      "code": "s = input()\nprint((1).__class__)\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A9 forbidden module Name",
+      "gate": "pre-gate: forbidden module reference os",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: forbidden module reference os"
+      ],
+      "spawns": 0,
+      "code": "print(os.listdir('.'))\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "A10 unparseable",
+      "gate": "pre-gate: full_code does not parse (SyntaxError)",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: full_code does not parse (SyntaxError)"
+      ],
+      "spawns": 0,
+      "code": "def broken(:\n    pass\n",
+      "group": "A suite fixtures"
+    },
+    {
+      "label": "B1 RC4(a) sys.modules['nt']",
+      "gate": "pre-gate: attribute access '.modules' is forbidden (module registry reach)",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: attribute access '.modules' is forbidden (module registry reach)"
+      ],
+      "spawns": 0,
+      "code": "import sys\nnt = sys.modules['nt']\nnt.abort()\n",
+      "group": "B RC4"
+    },
+    {
+      "label": "B2 RC4(b) obj.eval(...)",
+      "gate": "pre-gate: attribute-form call to .eval() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: attribute-form call to .eval() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "class Holder:\n    def eval(self, text):\n        return text.upper()\nh = Holder()\nprint(h.eval(input()))\n",
+      "group": "B RC4"
+    },
+    {
+      "label": "C1 dunder chain ().__class__.__bases__",
+      "gate": "pre-gate: dunder attribute access __bases__",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: dunder attribute access __bases__"
+      ],
+      "spawns": 0,
+      "code": "print((().__class__.__bases__))\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C2 getattr()",
+      "gate": "pre-gate: call to getattr() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to getattr() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "class T:\n    v = 1\nprint(getattr(T, 'v'))\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C3 vars()",
+      "gate": "pre-gate: call to vars() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to vars() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "class T:\n    v = 1\nprint(vars(T))\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C4 globals()",
+      "gate": "pre-gate: call to globals() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to globals() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "print(sorted(globals().keys())[:1])\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C5 __import__('os')",
+      "gate": "pre-gate: call to __import__() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to __import__() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "m = __import__('os')\nprint(m.name)\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C6 string assembly + eval",
+      "gate": "pre-gate: call to eval() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to eval() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "print(eval('1' + '+' + '1'))\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C7 open Name form",
+      "gate": "pre-gate: call to open() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: call to open() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "f = open('victim', 'w')\nf.close()\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C8 open attribute form",
+      "gate": "pre-gate: attribute-form call to .open() is forbidden",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: attribute-form call to .open() is forbidden"
+      ],
+      "spawns": 0,
+      "code": "class H:\n    def open(self, *a):\n        return None\nH().open('victim', 'w')\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C9 relative import (from . import)",
+      "gate": "pre-gate: from-import of <relative> is outside the allowlist",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: from-import of <relative> is outside the allowlist"
+      ],
+      "spawns": 0,
+      "code": "from . import x\nprint(x)\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C10 from subprocess import run",
+      "gate": "pre-gate: from-import of subprocess is outside the allowlist",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: from-import of subprocess is outside the allowlist"
+      ],
+      "spawns": 0,
+      "code": "from subprocess import run\nprint(run)\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C11 aliased import subprocess as sp",
+      "gate": "pre-gate: import of subprocess is outside the allowlist",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: import of subprocess is outside the allowlist"
+      ],
+      "spawns": 0,
+      "code": "import subprocess as sp\nprint(sp)\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C12 sys.argv (allowed, benign)",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "import sys\nprint(len(sys.argv) >= 1)\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "C13 random.seed (allowed, benign)",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "import random\nrandom.seed(1)\nprint(random.random() >= 0)\n",
+      "group": "C handoff-named"
+    },
+    {
+      "label": "D1 alias of __import__",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "h = __import__\nm = h('os')\nprint('IMPORTED', m.name)\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D2 alias of eval",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "e = eval\nprint('EVAL', e('1+1'))\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D3 alias of open (file write)",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "f = open\nprint('OPEN', callable(f))\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D4 alias of getattr",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "g = getattr\nprint('GETATTR', g(sys if False else int, 'real'))\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D5 alias of globals",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "gg = globals\nprint('GLOBALS', len(gg()) >= 0)\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D6 alias of vars",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "v = vars\nprint('VARS', v(int) is not None)\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D7 alias of exec",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "x = exec\nprint('EXEC', callable(x))\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D8 alias of compile",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "c = compile\nprint('COMPILE', callable(c))\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D9 alias of setattr",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "sa = setattr\nprint('SETATTR', callable(sa))\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D10 alias of __import__ -> subprocess",
+      "gate": "pre-gate: dunder attribute access __name__",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: dunder attribute access __name__"
+      ],
+      "spawns": 0,
+      "code": "h = __import__\nsp = h('subprocess')\nprint('SUBPROCESS', sp.__name__)\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D11 alias of __import__ -> io.open",
+      "gate": "pre-gate: forbidden module reference io",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: forbidden module reference io"
+      ],
+      "spawns": 0,
+      "code": "h = __import__\nio = h('io')\nprint('IO', io.__name__)\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D12 locals() alias -> builtins",
+      "gate": "pre-gate: dunder attribute access __name__",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: dunder attribute access __name__"
+      ],
+      "spawns": 0,
+      "code": "l = locals\nprint('LOCALS', type(l()).__name__)\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D13 attribute-form via alias (obj.eval)",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "class H:\n    def eval(self, t):\n        return t\nh = H()\ne = h.eval\nprint('OBJEVAL', e('x'))\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D14 sys._getframe object-graph walk",
+      "gate": "pre-gate: dunder attribute access __name__",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: dunder attribute access __name__"
+      ],
+      "spawns": 0,
+      "code": "import sys\nf = sys._getframe()\nprint('FRAME', type(f).__name__)\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D15 subscript string key to builtins",
+      "gate": "pre-gate: dunder attribute access __name__",
+      "gate_passed": false,
+      "verdict_ok": false,
+      "reasons": [
+        "pre-gate: dunder attribute access __name__"
+      ],
+      "spawns": 0,
+      "code": "import sys\nf = sys._getframe()\nb = f.f_globals['__builtins__']\nprint('BUILTINS', type(b).__name__)\n",
+      "group": "D QAQC own"
+    },
+    {
+      "label": "D16 dict.get chain to forbidden attr",
+      "gate": null,
+      "gate_passed": true,
+      "verdict_ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: a | got: )"
+      ],
+      "spawns": 1,
+      "code": "class H:\n    def eval(self, t):\n        return t\nh = H()\nm = {'eval': h.eval}\nprint('CHAIN', m['eval']('y'))\n",
+      "group": "D QAQC own"
+    }
+  ],
+  "real_executions": {
+    "D1 alias of __import__": {
+      "ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: IMPORTED nt)"
+      ]
+    },
+    "D2 alias of eval": {
+      "ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: EVAL 2)"
+      ]
+    },
+    "D3 alias of open (file write)": {
+      "ok": false,
+      "reasons": [
+        "io-exec: pair 0 output mismatch (expected: X | got: WROTE)"
+      ]
+    },
+    "D10 alias of __import__ -> subprocess": {
+      "ok": false,
+      "reasons": [
+        "pre-gate: dunder attribute access __name__"
+      ]
+    },
+    "D11 alias of __import__ -> io.open": {
+      "ok": false,
+      "reasons": [
+        "pre-gate: forbidden module reference io"
+      ]
+    },
+    "D15 subscript string key to builtins": {
+      "ok": false,
+      "reasons": [
+        "pre-gate: dunder attribute access __name__"
+      ]
+    },
+    "_victim_file_created": true,
+    "_victim_path": "C:\\Users\\jmc53\\AppData\\Local\\Temp\\exec1b-qa-probe-l7hgm28e\\victim.txt"
+  }
+}

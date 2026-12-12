@@ -1,0 +1,57 @@
+[
+  {
+    "code": "def f(open): pass",
+    "label": "parameter named open, never referenced in the body",
+    "gate": null
+  },
+  {
+    "code": "def f(open):\n    return open",
+    "label": "parameter named open, referenced in the body",
+    "gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+  },
+  {
+    "code": "class H:\n    def eval(self, t):\n        return t",
+    "label": "method named eval, DEFINED, never referenced",
+    "gate": null
+  },
+  {
+    "code": "class H:\n    def eval(self, t):\n        return t\nprint(H().eval(1))",
+    "label": "method named eval, referenced",
+    "gate": "pre-gate: attribute-form call to .eval() is forbidden"
+  },
+  {
+    "code": "def f(**kw):\n    return kw\nprint(f(open=1))",
+    "label": "keyword argument named open",
+    "gate": null
+  },
+  {
+    "code": "x = {'open': 1}",
+    "label": "dict KEY named 'open' (a string constant)",
+    "gate": null
+  },
+  {
+    "code": "x = 'open'",
+    "label": "a plain string 'open'",
+    "gate": null
+  },
+  {
+    "code": "import re\np = re.compile",
+    "label": "re.compile UNCALLED (RC5(b))",
+    "gate": "pre-gate: reference to forbidden callable attribute '.compile' (alias-safe)"
+  },
+  {
+    "code": "import re\np = re.compile('a')",
+    "label": "re.compile CALLED (RC4(b), pre-existing)",
+    "gate": "pre-gate: attribute-form call to .compile() is forbidden"
+  },
+  {
+    "code": "import re\nprint(re.match('a', 'abc') is not None)",
+    "label": "re.match (not a forbidden name)",
+    "gate": null
+  },
+  {
+    "code": "print('{}'.format(1))",
+    "label": "str.format (not a forbidden name)",
+    "gate": null
+  }
+]

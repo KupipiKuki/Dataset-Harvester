@@ -1,0 +1,177 @@
+[
+  {
+    "name": "B2 absent           -> (True, []) zero spawns",
+    "pass": true,
+    "detail": "classify=absent verdict=(True, []) spawns=0"
+  },
+  {
+    "name": "B2 spec             -> (True, []) zero spawns",
+    "pass": true,
+    "detail": "classify=spec verdict=(True, []) spawns=0"
+  },
+  {
+    "name": "B2 executable_code  -> (True, []) zero spawns",
+    "pass": true,
+    "detail": "classify=executable_code verdict=(True, []) spawns=0"
+  },
+  {
+    "name": "B2 other            -> (True, []) zero spawns",
+    "pass": true,
+    "detail": "classify=other verdict=(True, []) spawns=0"
+  },
+  {
+    "name": "B3 argv == [sys.executable, -I, -B, <script>]",
+    "pass": true,
+    "detail": "['C:\\\\Users\\\\jmc53\\\\AppData\\\\Local\\\\Python\\\\pythoncore-3.14-64\\\\python.exe', '-I', '-B', 'C:\\\\Users\\\\jmc53\\\\AppData\\\\Local\\\\Temp\\\\gemma-exec1b-2k495t9d\\\\candidate.py']"
+  },
+  {
+    "name": "B3 env scrubbed (SYSTEMROOT-only on win / empty else)",
+    "pass": true,
+    "detail": "{'SYSTEMROOT': 'C:\\\\Windows'}"
+  },
+  {
+    "name": "B3 cwd == the isolated temp dir (not the repo)",
+    "pass": true,
+    "detail": "C:\\Users\\jmc53\\AppData\\Local\\Temp\\gemma-exec1b-2k495t9d"
+  },
+  {
+    "name": "B3 stdin == pair input + newline",
+    "pass": true,
+    "detail": "b'abc\\n'"
+  },
+  {
+    "name": "B3 capture_output=True",
+    "pass": true,
+    "detail": "True"
+  },
+  {
+    "name": "B3 timeout == min(2.0, remaining) (0 < t <= 2.0)",
+    "pass": true,
+    "detail": "2.0"
+  },
+  {
+    "name": "B3 budget constant == 10.0",
+    "pass": true,
+    "detail": "10.0"
+  },
+  {
+    "name": "B3 per-record temp dir created and REMOVED (finally)",
+    "pass": true,
+    "detail": "['C:\\\\Users\\\\jmc53\\\\AppData\\\\Local\\\\Temp\\\\gemma-exec1b-553c37ys']"
+  },
+  {
+    "name": "B3 no gemma-exec1b-* dir left in the repo",
+    "pass": true,
+    "detail": "[]"
+  },
+  {
+    "name": "B3 REAL child sees -I semantics and -B (expected '1 1 1 1')",
+    "pass": true,
+    "detail": "[]"
+  },
+  {
+    "name": "B3 _io_exec_child_env() == SYSTEMROOT-only on win / empty else",
+    "pass": true,
+    "detail": "{'SYSTEMROOT': 'C:\\\\Windows'}"
+  },
+  {
+    "name": "B3 REAL child spawned with that env sees ONLY SYSTEMROOT",
+    "pass": true,
+    "detail": "\"ENVSIZE 1\\nENVKEYS ['SYSTEMROOT']\""
+  },
+  {
+    "name": "B3 real timeout -> False + 'timed out' reason",
+    "pass": true,
+    "detail": "['io-exec: pair 0 timed out after 0.50s']"
+  },
+  {
+    "name": "B3 timeout kill leaves NO orphan child (live CIM census)",
+    "pass": true,
+    "detail": "candidate.py cmdlines found = 0"
+  },
+  {
+    "name": "B5 all pairs match -> (True, [])",
+    "pass": true,
+    "detail": "(True, [])"
+  },
+  {
+    "name": "B5 multi-line input, missing trailing newline -> (True, [])",
+    "pass": true,
+    "detail": "(True, [])"
+  },
+  {
+    "name": "B5 mismatch -> False, bounded reason with pair index + expected/got",
+    "pass": true,
+    "detail": "['io-exec: pair 0 output mismatch (expected: ABC | got: abc)']"
+  },
+  {
+    "name": "B5 long expected truncated in the reason",
+    "pass": true,
+    "detail": "len=187"
+  },
+  {
+    "name": "B5 crash (non-zero exit) -> False + 'exited'",
+    "pass": true,
+    "detail": "['io-exec: pair 0 exited 1 (stderr: Traceback (most recent call last): File \"C:\\\\Users\\\\jmc53\\\\AppData\\\\Local\\\\Temp\\\\gemma-exec1b-z_ledjt6\\\\candidate.py\", line 2, ...[truncated] | expected: a | got: )']"
+  },
+  {
+    "name": "B5 normalization IS the verbatim expression on both sides",
+    "pass": true,
+    "detail": "'A  \\nB'->'A\\nB' | 'A\\n\\n'->'A\\n' | 'A\\n'->'A' | ''->'' | '  \\n  '->'\\n' | 'x\\r\\ny\\r\\n'->'x\\ny' | 'a\\n\\n\\n'->'a\\n\\n'"
+  },
+  {
+    "name": "B5 normalization applied to the EXPECTED side too",
+    "pass": true,
+    "detail": "(True, [])"
+  },
+  {
+    "name": "B5 noisy blank-line pair fails legitimately (no special-casing)",
+    "pass": true,
+    "detail": "['io-exec: pair 0 output mismatch (expected: A | got: A)']"
+  },
+  {
+    "name": "B5 budget exhaustion -> False, names 0/3, ZERO spawns",
+    "pass": true,
+    "detail": "['io-exec: record budget (0.0s) exhausted after 0/3 pairs']"
+  },
+  {
+    "name": "B5 reasons bounded (cap 10 + suppression note)",
+    "pass": true,
+    "detail": "n=11"
+  },
+  {
+    "name": "B6 sink carries all 7 keys, explicit zeros, non-io uncounted",
+    "pass": true,
+    "detail": "{\"records_attempted\": 3, \"records_passed\": 1, \"records_failed\": 2, \"pairs_total\": 2, \"pairs_matched\": 1, \"gate_rejections\": 1, \"timeouts\": 0}"
+  },
+  {
+    "name": "B6 direct caller after end() collects nothing (no leak)",
+    "pass": true,
+    "detail": "None expected"
+  },
+  {
+    "name": "B7 taxonomy frozen at 11",
+    "pass": true,
+    "detail": "11"
+  },
+  {
+    "name": "B7 SCHEMA_VERSION stays 11",
+    "pass": true,
+    "detail": "11"
+  },
+  {
+    "name": "B8 HARVESTER_VERSION == 0.9.0-exec1b",
+    "pass": true,
+    "detail": "0.9.0-exec1b"
+  },
+  {
+    "name": "B8 spelling -> registry -> callable",
+    "pass": true,
+    "detail": "wired"
+  },
+  {
+    "name": "B1 defaults table unchanged (no category opts in)",
+    "pass": true,
+    "detail": "defaults ok"
+  }
+]

@@ -1084,7 +1084,7 @@ def test_harvester_version_bumped():
     planning, archive + provenance durable BEFORE any view rewrite, the
     deferred_sources row last, and orphan-provenance ledger recovery
     after a strip-before-ledger crash; no schema change)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-exec1a"
+    assert gh.HARVESTER_VERSION == "0.9.0-exec1b"
 
 
 def test_dataset_revision_tmp_sweep_helper_exists():

@@ -1,0 +1,14 @@
+{
+  "object_graph_payload": "import sys, collections\ndef tracer(frame, event, arg):\n    if event == 'call':\n        b = frame.f_globals.get('__builtins__')\n        if isinstance(b, dict):\n            print(b['eval']('2**10'))\n    return tracer\nT = collections.namedtuple('T', 'a')\nt = T(1)\nsys.settrace(tracer)\nrepr(t)\nsys.settrace(None)\n",
+  "gate": null,
+  "verdict": [
+    true,
+    []
+  ],
+  "hostile_stdin_verdict": [
+    false,
+    [
+      "io-exec: pair 0 output mismatch (expected: x | got: import os)"
+    ]
+  ]
+}

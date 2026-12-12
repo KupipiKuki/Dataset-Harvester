@@ -27,7 +27,7 @@ Coverage map:
       census key, _record_surface_sha invariance, dedup key target-only.
 - E6  the census routes nothing: identical decisions for identical inputs
       regardless of payload class; taxonomy frozen at 11.
-- E7  version pins follow the bump (0.9.0-exec1a).
+- E7  version pins follow the bump (0.9.0-exec1b).
 - E10 zero execution: no file appears, and a module AST scan pins the
       execution-free surface (only re.compile; no exec/eval/compile calls).
 
@@ -325,9 +325,30 @@ def test_module_has_no_execution_surface():
     """E10 static pin over the module source: no exec/eval/compile BUILTIN
     calls anywhere; the only .compile calls remain re.compile (the E10
     battery grep); ast.literal_eval / ast.parse are the only payload
-    parsing attributes; subprocess is never imported."""
+    parsing attributes; subprocess appears ONLY as the EXEC-1B sanctioned
+    surface (iter-2 RC1 amendment): exactly one `import subprocess` at
+    module top level and exactly ONE subprocess.run call site, enclosed
+    by _io_exec_run_record — the opt-in I/O-harness executor. The
+    sanctioned surface is bounded to that single site: any additional
+    subprocess.run anywhere else in the module fails this pin."""
     source = Path(gh.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
+    # Enclosing-function tracking (RC1: AST walk with parent chain).
+    parents: Dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+
+    def _enclosing_function(node: ast.AST) -> Optional[str]:
+        current = parents.get(node)
+        while current is not None:
+            if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return current.name
+            current = parents.get(current)
+        return None
+
+    subprocess_imports: List[ast.stmt] = []
+    subprocess_run_sites: List[ast.Call] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
@@ -340,12 +361,37 @@ def test_module_has_no_execution_surface():
                     assert func.attr == "compile" and isinstance(func.value, ast.Name) and func.value.id == "re", (
                         f"non-re.compile execution-family call at module line {node.lineno}"
                     )
+                if (
+                    func.attr == "run"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "subprocess"
+                ):
+                    subprocess_run_sites.append(node)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = ([a.name for a in node.names] if isinstance(node, ast.Import)
                      else [node.module or ""])
-            assert not any(n.partition(".")[0] == "subprocess" for n in names), (
-                f"subprocess import at module line {node.lineno}"
-            )
+            if any(n.partition(".")[0] == "subprocess" for n in names):
+                subprocess_imports.append(node)
+    # EXEC-1B sanctioned surface: one top-level import (a from-import or a
+    # function-nested import is NOT the sanctioned shape).
+    assert len(subprocess_imports) == 1, (
+        f"expected exactly one subprocess import, found lines "
+        f"{[n.lineno for n in subprocess_imports]}"
+    )
+    imp = subprocess_imports[0]
+    assert isinstance(imp, ast.Import) and any(imp is stmt for stmt in tree.body), (
+        f"subprocess import at module line {imp.lineno} is not a top-level import"
+    )
+    # ...and exactly one subprocess.run call site, inside _io_exec_run_record.
+    assert len(subprocess_run_sites) == 1, (
+        f"expected exactly one subprocess.run call site, found lines "
+        f"{[n.lineno for n in subprocess_run_sites]}"
+    )
+    site = subprocess_run_sites[0]
+    assert _enclosing_function(site) == "_io_exec_run_record", (
+        f"subprocess.run at module line {site.lineno} is enclosed by "
+        f"{_enclosing_function(site)!r}, not _io_exec_run_record"
+    )
 
 
 # ==================================== E2/E3/E4/E5: fake-harvest census pins
@@ -654,10 +700,10 @@ def test_census_routes_nothing(tmp_path, monkeypatch):
 
 
 def test_version_constants_follow_the_bump(tmp_path):
-    """E7: the code-state marker is the EXEC-1A build; SCHEMA_VERSION is
+    """E7: the code-state marker is the EXEC-1B build; SCHEMA_VERSION is
     unchanged at 11 (EXEC-1A adds no table — schema_json is the extension
     surface; the census never bumps it)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-exec1a"
+    assert gh.HARVESTER_VERSION == "0.9.0-exec1b"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:

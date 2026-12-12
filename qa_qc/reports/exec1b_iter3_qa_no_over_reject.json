@@ -1,0 +1,116 @@
+{
+  "legit": [
+    {
+      "label": "print(input().upper()) [architect control]",
+      "code": "print(input().upper())\n",
+      "gate": null
+    },
+    {
+      "label": "CODE_UPPER",
+      "code": "s = input()\nprint(s.upper())\n",
+      "gate": null
+    },
+    {
+      "label": "CODE_LOWER",
+      "code": "s = input()\nprint(s.lower())\n",
+      "gate": null
+    },
+    {
+      "label": "CODE_CAP",
+      "code": "s = input()\nprint(s.capitalize())\n",
+      "gate": null
+    },
+    {
+      "label": "CODE_SUM_N",
+      "code": "n = int(input())\ntotal = 0\nfor _ in range(n):\n    total += int(input())\nprint(total)\n",
+      "gate": null
+    },
+    {
+      "label": "CODE_LEGIT_PROGRAM (sys + math)",
+      "code": "import sys\nimport math\nn = int(input())\nprint('%d %d %d' % (n, math.isqrt(n), sys.version_info.major))\n",
+      "gate": null
+    },
+    {
+      "label": "CODE_LOOP_ARGV",
+      "code": "import sys\nprint('ok')\n",
+      "gate": null
+    },
+    {
+      "label": "CODE_FLAGS (sys.flags.* attributes)",
+      "code": "import sys\nprint(sys.flags.no_user_site, sys.flags.ignore_environment, sys.flags.safe_path, sys.flags.dont_write_bytecode)\n",
+      "gate": null
+    },
+    {
+      "label": "random.seed (allowlist power)",
+      "code": "import random\nrandom.seed(1)\nprint(random.random() >= 0)\n",
+      "gate": null
+    },
+    {
+      "label": "collections/itertools/functools (allowlist staples)",
+      "code": "import collections\nimport itertools\nimport functools\nprint(len(list(itertools.islice(collections.deque([1, 2]), 2))))\n",
+      "gate": null
+    },
+    {
+      "label": "string module",
+      "code": "import string\nprint(string.digits[:2])\n",
+      "gate": null
+    }
+  ],
+  "fp": [
+    {
+      "label": "open used as a plain local variable",
+      "code": "open = 1\nprint(open)\n",
+      "gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+    },
+    {
+      "label": "open used as a parameter name",
+      "code": "def f(open):\n    return open\nprint(f(1))\n",
+      "gate": "pre-gate: reference to forbidden callable 'open' (alias-safe)"
+    },
+    {
+      "label": "a user method named eval",
+      "code": "class H:\n    def eval(self, t):\n        return t\nprint(H().eval('x'))\n",
+      "gate": "pre-gate: attribute-form call to .eval() is forbidden"
+    },
+    {
+      "label": "a user method named open",
+      "code": "class H:\n    def open(self, *a):\n        return None\nprint(H().open())\n",
+      "gate": "pre-gate: attribute-form call to .open() is forbidden"
+    },
+    {
+      "label": "re.compile CALLED (RC4(b), already rejected at iter-2)",
+      "code": "import re\np = re.compile('a')\nprint(p)\n",
+      "gate": "pre-gate: attribute-form call to .compile() is forbidden"
+    },
+    {
+      "label": "re.compile UNCALLED reference (RC5(b), NEW at iter-3)",
+      "code": "import re\np = re.compile\nprint(p)\n",
+      "gate": "pre-gate: reference to forbidden callable attribute '.compile' (alias-safe)"
+    },
+    {
+      "label": "re.match (NOT a forbidden name)",
+      "code": "import re\nprint(re.match('a', 'abc') is not None)\n",
+      "gate": null
+    },
+    {
+      "label": "str.format (NOT a forbidden name)",
+      "code": "print('{}'.format(1))\n",
+      "gate": null
+    },
+    {
+      "label": "keyword-argument named open (no Name reference)",
+      "code": "def f(**kw):\n    return kw\nprint(f(open=1))\n",
+      "gate": null
+    },
+    {
+      "label": "a dict KEY named 'open' (a string, not a reference)",
+      "code": "d = {'open': 1}\nprint(d['open'])\n",
+      "gate": null
+    }
+  ],
+  "happy_path": {
+    "ok": true,
+    "reasons": []
+  },
+  "failures": []
+}

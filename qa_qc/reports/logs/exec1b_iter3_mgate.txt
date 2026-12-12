@@ -1,0 +1,35 @@
+=== (0) UNMUTATED COPY, alias tests ===
+[exit 0]
+................                                                         [100%]
+16 passed, 45 deselected in 1.78s
+
+=== (1) MUTATED COPY (arm (a) removed), alias-import test ===
+[exit 1]
+F                                                                        [100%]
+================================== FAILURES ===================================
+________________ test_rc5_gate_rejects_bare_name_alias_import _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000024E635A36F0>
+
+    def test_rc5_gate_rejects_bare_name_alias_import(monkeypatch):
+        """RC5(a) on the decisive QAQC vector: h = __import__; h('os') ù pre-gate
+        reason naming the alias, ZERO spawns, ZERO mkdtemp, no dir leak."""
+        ok, reasons, spawns, created = _rc5_gate_verdict(monkeypatch, CODE_RC5_ALIAS_IMPORT)
+        assert ok is False
+>       assert reasons[0].startswith("pre-gate: ")
+E       AssertionError: assert False
+E        +  where False = <built-in method startswith of str object at 0x0000024E4EA33810>('pre-gate: ')
+E        +    where <built-in method startswith of str object at 0x0000024E4EA33810> = 'io-exec: pair 0 output mismatch (expected: a | got: )'.startswith
+
+tests\test_exec1b_io_exec.py:925: AssertionError
+=========================== short test summary info ===========================
+FAILED tests\test_exec1b_io_exec.py::test_rc5_gate_rejects_bare_name_alias_import
+1 failed, 60 deselected in 1.81s
+
+=== (2) MUTATED COPY (arm (a) removed), attribute-alias tests (arm (b) intact) ===
+[exit 0]
+..                                                                       [100%]
+2 passed, 59 deselected in 1.32s
+
+=== cleanup ===
+mproof dir removed: True

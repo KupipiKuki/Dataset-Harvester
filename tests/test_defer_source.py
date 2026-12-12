@@ -317,7 +317,7 @@ def test_defer_archive_integrity_matches_ledger_and_sidecar(tmp_path):
     assert sidecar["status"] == "pending-verification"
     assert sidecar["verification_attempts"] == []
     assert sidecar["schema"] == gh.DEFER_PROVENANCE_SCHEMA == "deferred-source.v1"
-    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-exec1a"
+    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-exec1b"
 
 
 def test_defer_provenance_line_map_points_at_the_original_lines(tmp_path):

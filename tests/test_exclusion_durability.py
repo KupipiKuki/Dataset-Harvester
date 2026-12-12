@@ -564,7 +564,7 @@ def test_hardening_version_and_schema_pins(tmp_path):
     11 (TOMB-1 adds the request_tombstones table; HARDEN-1/2 add no table —
     HARDEN-1 reads the two v9/v10 ledgers, HARDEN-2 reorders the deferral
     writes and recovers the deferred_sources row from orphan provenance)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-exec1a"
+    assert gh.HARVESTER_VERSION == "0.9.0-exec1b"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 11

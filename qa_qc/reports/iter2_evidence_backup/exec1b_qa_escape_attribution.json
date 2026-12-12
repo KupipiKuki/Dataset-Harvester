@@ -1,0 +1,12 @@
+{
+  "probe_pid": 38032,
+  "victim_path": "C:\\Users\\jmc53\\AppData\\Local\\Temp\\exec1b-qa-attr-3dpgwhm0\\written_by_child.txt",
+  "victim_created": true,
+  "child_pid": "59656",
+  "child_cwd": "C:\\Users\\jmc53\\AppData\\Local\\Temp\\gemma-exec1b-5c5zadcw",
+  "harness_verdict_ok": false,
+  "harness_reasons": [
+    "io-exec: pair 0 output mismatch (expected: CHILD_PID | got: CHILD_PID 59656 CHILD_CWD C:\\Users\\jmc53\\AppData\\Local\\Temp\\gemma-exec1b-5c5zadcw)"
+  ],
+  "payload": "h = __import__\nm = h('os')\nf = open\nfh = f('C:\\\\Users\\\\jmc53\\\\AppData\\\\Local\\\\Temp\\\\exec1b-qa-attr-3dpgwhm0\\\\written_by_child.txt', 'w')\nfh.write('PID=' + str(m.getpid()) + ' CWD=' + m.getcwd() + '\\n')\nfh.close()\nprint('CHILD_PID', m.getpid())\nprint('CHILD_CWD', m.getcwd())\n"
+}

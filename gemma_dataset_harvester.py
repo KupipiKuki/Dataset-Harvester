@@ -110,7 +110,12 @@ Gemma Local Dataset Harvester for NCM Specialist Roster.
   (python_ast_exec -> the python AST check, java_static -> java,
   sympy_symbolic / factual_qa -> passthrough = (True, []), never
   quarantined — these modalities have no checker in this pipeline; the
-  passthrough is the explicitly documented no-op); unknown values are
+  passthrough is the explicitly documented no-op; python_io_exec -> the
+  EXEC-1B bounded I/O-harness executor, OPT-IN only: io_pairs payloads
+  execute against full_code in a scrubbed per-record subprocess behind a
+  static AST pre-gate — a blast-radius limitation, NOT a security
+  boundary (owner-accepted v1 posture 2026-12-12, pilot-first rail);
+  no category routes to it by default); unknown values are
   loud ConfigErrors listing the accepted spellings. validate_config
   enforces the FULL schema (the CONFIG_* registries): unknown keys
   anywhere are rejected — a typo'd key can no longer sit silently
@@ -281,8 +286,10 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
+import time
 import tokenize
 import urllib.request
 import uuid
@@ -914,10 +921,21 @@ SCHEMA_VERSION = 11
 # no schema-version bump (SCHEMA_VERSION stays 11) — the census gives the
 # Corpus Architect honest min_test_pass_rate evidence (CA HARVEST_HANDOFF
 # §4.1 rule (c)) BEFORE stage B builds an executor.
+# EXEC-1B -> "0.9.0-exec1b" (owner decision 2026-12-12, EXEC-1 stage B):
+# the opt-in I/O-harness execution verifier — operator spelling
+# python_io_exec -> registry key io_exec -> _freshness_io_exec. Bounded
+# per-record subprocess execution of io_pairs payloads behind a static
+# AST pre-gate; verdicts route through the EXISTING quarantine seam; the
+# informational executed_test_stats schema_json/manifest key follows the
+# census idiom. FRESHNESS_STRATEGIES defaults UNCHANGED (no category
+# opts in by default); no record fields, no 12th status, no re-
+# eligibility change, no schema-version bump (SCHEMA_VERSION stays 11).
+# Blast-radius posture (subprocess + heuristic gate, NOT a security
+# boundary) — see the EXEC-1B block above check_freshness.
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-exec1a"
+HARVESTER_VERSION = "0.9.0-exec1b"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -3072,6 +3090,537 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
     return True, []
 
 
+# ---------------------------------------------------------------------------
+# EXEC-1B (stage B, owner decision 2026-12-12): I/O-HARNESS EXECUTION
+# VERIFIER — OPT-IN via the category `verifier: python_io_exec` config
+# spelling. No FRESHNESS_STRATEGIES default routes any category here.
+#
+# WHAT IT DOES: for records whose unit_tests payload classifies as
+# io_pairs (the EXEC-1A classifier — the routing decision lives HERE, in
+# the strategy, so the census never changes), the harness re-parses the
+# pairs, writes full_code to a script in a fresh per-record temp dir,
+# and executes it once per pair in a bounded subprocess ([sys.executable,
+# -I, -B, script], minimal scrubbed env, cwd = the isolated dir, per-pair
+# timeout under a per-record wall-clock budget), comparing normalized
+# stdout against the pair's expected output. ALL pairs match -> FRESH;
+# any mismatch, non-zero exit, crash, or timeout -> QUARANTINE with
+# bounded reasons. The corpus pairs can be NOISY — a mismatch is a
+# legitimate fail, never special-cased (owner posture, 2026-12-12).
+# Non-io payloads (absent/spec/executable_code/other) pass through
+# (True, []) with ZERO execution attempt: the verifier judges only what
+# it can execute; the EXEC-1A census plus the CA min_test_pass_rate
+# rule (c) keep the criterion honest for everything else.
+#
+# SECURITY POSTURE (B12) — READ BEFORE RELYING ON THIS:
+# The subprocess plus the static AST pre-gate is a BLAST-RADIUS
+# LIMITATION, NOT A SECURITY BOUNDARY. The owner accepted this v1
+# residual-risk posture on 2026-12-12. The pre-gate is a HEURISTIC:
+# evasive harvested code can still reach capability surface the gate
+# does not see (reachable object graphs through allowed modules without
+# dunder syntax, runtime-built names deferring the check to exec-time,
+# or hostile data smuggled through the pair inputs themselves — the
+# gate reviews SOURCE STRUCTURE, not runtime behavior). If the gate is
+# evaded, the child acts as THIS process's user: the minimal scrubbed
+# env and -I isolation shrink the inherited surface (no user secrets in
+# the environment, no PYTHONPATH, no user site-packages), they do NOT
+# confine the OS user. Operator rails, both binding:
+#   - PILOT-FIRST: an operator opts a category in only after running
+#     the verifier against a scratch output dir + scratch state DB; a
+#     reviewed pilot precedes any production opt-in (post-commit
+#     operator step).
+#   - STAGE C (queued successor): strong isolation (container / job-
+#     object / sandbox runner) replaces the v1 process-level blast
+#     radius.
+#
+# BUDGET/PERFORMANCE HONESTY (B11):
+#   - Execution runs on the COORDINATOR thread inside check_freshness —
+#     opt-in only. The R-14 threading contract stands unchanged: pool
+#     workers never touch the freshness seam, so there is deliberately
+#     NO parallelization of execution here.
+#   - Hard bound per record: EXEC1B_RECORD_BUDGET_SECONDS (10 s wall
+#     clock; each pair's subprocess timeout is min(EXEC1B_PAIR_TIMEOUT_
+#     SECONDS, remaining budget)). The measured io_pairs corpus (371
+#     python records, EXEC-1A census) is therefore bounded at ~62 min
+#     of ADDED scan time in the absolute worst case; typical records
+#     execute in milliseconds, so a typical opt-in scan adds
+#     milliseconds per record.
+#   - --revise re-audits every codemod candidate through the SAME seam
+#     (check_freshness), so a revise pass pays the same per-record
+#     bound on each candidate it re-audits under this strategy.
+# ---------------------------------------------------------------------------
+
+# B3 constants — named, documented, pinned by tests (which monkeypatch
+# them small). The per-record budget bounds the WHOLE record; the per-
+# pair constant caps one pair's subprocess wall clock.
+EXEC1B_RECORD_BUDGET_SECONDS = 10.0
+EXEC1B_PAIR_TIMEOUT_SECONDS = 2.0
+
+# B4 pre-gate sets (HEURISTIC, see the block above). Import roots whose
+# code may run at all: the standard-library no-side-effect staples a
+# Codeforces-style script legitimately needs.
+_IO_EXEC_IMPORT_ALLOWLIST = frozenset(
+    {
+        "math",
+        "re",
+        "string",
+        "collections",
+        "itertools",
+        "functools",
+        "heapq",
+        "bisect",
+        "decimal",
+        "fractions",
+        "typing",
+        "random",
+        "sys",
+    }
+)
+# ANY syntactic reference to these names is rejected (EXEC-1B iter-3
+# RC5): a direct call, a bare Name binding or load (an alias such as
+# `h = __import__` used to slip past the call-site-only rule), and an
+# attribute named like one (obj.eval / obj.open, called or not) — the
+# interpreter-level code-creation and introspection surface. The
+# conservative match is name-based, so a benign variable/method that
+# merely shares one of these names is rejected too (a quarantine
+# reason, never a compromise).
+_IO_EXEC_FORBIDDEN_CALLS = frozenset(
+    {
+        "exec",
+        "eval",
+        "compile",
+        "__import__",
+        "open",
+        "getattr",
+        "setattr",
+        "delattr",
+        "vars",
+        "globals",
+        "locals",
+        "breakpoint",
+    }
+)
+# Any bare Name with one of these ids is rejected (a module reference,
+# imported or not — an undefined name would fail at runtime anyway, and
+# refusing it keeps the gate's decision structural).
+_IO_EXEC_FORBIDDEN_MODULES = frozenset(
+    {
+        "os",
+        "subprocess",
+        "socket",
+        "shutil",
+        "pathlib",
+        "ctypes",
+        "importlib",
+        "io",
+        "builtins",
+        "signal",
+        "multiprocessing",
+        "threading",
+    }
+)
+# Bounded reason discipline (the module's _REASON_MAX_CHARS idiom,
+# applied per fragment and per list): one reason's embedded
+# expected/got/stderr fragment and the reasons list length.
+_IO_EXEC_TEXT_MAX_CHARS = 120
+EXEC1B_MAX_REASONS = 10
+
+# B6 stats keys — the RECORDED key set of executed_test_stats, every
+# scan carrying ALL seven with explicit zeros (the duplicate_of_provider
+# / EXEC-1A census explicit-zero idiom; consumers read a measured 0,
+# never a missing signal).
+EXEC1B_STAT_KEYS: Tuple[str, ...] = (
+    "records_attempted",
+    "records_passed",
+    "records_failed",
+    "pairs_total",
+    "pairs_matched",
+    "gate_rejections",
+    "timeouts",
+)
+
+# B6 per-scan stats sink: harvest_category's row loop installs a fresh
+# zeroed dict around each dataset scan when (and only when) the
+# category's resolved strategy is io_exec; the strategy callable adds
+# its per-record delta while a sink is installed. Coordinator-thread
+# mutation only — the R-14 contract already pins that every
+# check_freshness call runs on the coordinator (workers never touch the
+# seam). When NO sink is installed (direct callers, --revise re-audit,
+# every non-io_exec category), stats are simply not collected:
+# INFORMATIONAL keeps last-harvest-scan semantics without a second
+# execution. Module-global mutation here mirrors the documented seam
+# shape (_apply_verifier_strategies: single process, run() the only
+# writer, one config at a time — R-16's lockfile owns multi-process
+# serialization). An aborting scan can leak an orphaned sink dict; the
+# next install replaces the global and no reader ever revisits the
+# orphan (the snapshot is taken by the scan that installed it).
+_IO_EXEC_STATS_SINK: Optional[Dict[str, int]] = None
+
+
+def _io_exec_stats_begin() -> None:
+    """Install a fresh zeroed stats sink for the duration of one scan."""
+    global _IO_EXEC_STATS_SINK
+    _IO_EXEC_STATS_SINK = {name: 0 for name in EXEC1B_STAT_KEYS}
+
+
+def _io_exec_stats_end() -> Optional[Dict[str, int]]:
+    """Return a copy of the installed sink and uninstall it (the scan's
+    snapshot); None when no sink was installed."""
+    global _IO_EXEC_STATS_SINK
+    snapshot = dict(_IO_EXEC_STATS_SINK) if _IO_EXEC_STATS_SINK is not None else None
+    _IO_EXEC_STATS_SINK = None
+    return snapshot
+
+
+def _io_exec_stats_add(delta: Dict[str, int]) -> None:
+    """Accumulate one record's stats delta into the installed sink (a
+    no-op when no scan is collecting)."""
+    if _IO_EXEC_STATS_SINK is None:
+        return
+    for name, value in delta.items():
+        _IO_EXEC_STATS_SINK[name] += value
+
+
+def _io_exec_brief(value: Any) -> str:
+    """One bounded reason fragment (B5): whitespace collapsed, truncated
+    to _IO_EXEC_TEXT_MAX_CHARS with the module's [truncated] tail."""
+    flat = " ".join(str(value).split())
+    if len(flat) > _IO_EXEC_TEXT_MAX_CHARS:
+        flat = flat[:_IO_EXEC_TEXT_MAX_CHARS] + "...[truncated]"
+    return flat
+
+
+def _io_exec_normalize_output(text: str) -> str:
+    """
+    B5 comparison normalization, applied to BOTH the captured stdout and
+    the pair's expected output (documented, symmetric): per-line
+    trailing-whitespace strip with blank-line tails joined back —
+    "\\n".join(line.rstrip() for line in text.splitlines()). splitlines
+    already absorbs \\r\\n/\\r/\\n (a Windows child's CRLF stdout
+    compares equal to an expected \\n payload line-for-line).
+    """
+    return "\n".join(line.rstrip() for line in text.splitlines())
+
+
+def _io_exec_child_env() -> Dict[str, str]:
+    """
+    B3 minimal environment for the child process. Windows: SYSTEMROOT
+    ONLY (its absence breaks CRT/loader process creation — the one
+    variable whose leak risk is outweighed by the child failing to
+    start at all); every other platform: an EMPTY env. Rationale: the
+    child runs UNTRUSTED code, so the environment is a secret and
+    behavior channel — PATH/HOME/USERPROFILE/token material/appdata
+    pointers are all withheld. -I already neutralizes PYTHONPATH and
+    user site-packages inside the interpreter; env scrubbing removes
+    the rest from the child's view entirely (defense in depth, still
+    not a boundary — see the security posture block).
+    """
+    if os.name == "nt":
+        system_root = os.environ.get("SYSTEMROOT") or os.environ.get("SystemRoot")
+        return {"SYSTEMROOT": system_root} if system_root else {}
+    return {}
+
+
+def _io_exec_gate_reason(full_code: Any) -> Optional[str]:
+    """
+    B4 static AST pre-gate, run BEFORE any execution and BEFORE any file
+    is written for the record (a gate-rejected payload leaves no file —
+    test-pinned). Parses once; returns a bounded "pre-gate: ..." reason
+    on any rejection, None when the code passes:
+
+      - Import/ImportFrom whose root is outside _IO_EXEC_IMPORT_ALLOW-
+        LIST (relative imports, level > 0, included);
+      - a direct Call to any _IO_EXEC_FORBIDDEN_CALLS name (exec/eval/
+        compile/__import__/open/getattr/setattr/delattr/vars/globals/
+        locals/breakpoint);
+      - ANY bare Name whose id is a forbidden callable name, Load or
+        Store (EXEC-1B iter-3 RC5(a): the alias route `h = __import__`
+        / `e = eval` / `f = open` used to bypass the call-site-only
+        rule — a one-line local binding made every forbidden-call rule
+        a no-op; now the NAME itself is the rejection, so `open = 1`
+        is rejected too);
+      - an Attribute-form Call whose method name is a forbidden name
+        (EXEC-1B iter-2 RC4(b): obj.eval(...) / obj.open(...) on user
+        data no longer slips past the Name-only rule);
+      - ANY attribute reference whose name is a forbidden callable
+        name, called or not (EXEC-1B iter-3 RC5(b): `e = h.eval` is
+        the attribute-side alias of RC5(a) and is rejected before it
+        can be stored and invoked);
+      - any attribute access whose name is a dunder (starts AND ends
+        with "__" — the object-graph escape ladder);
+      - any attribute access named "modules" (EXEC-1B iter-2 RC4(a):
+        sys.modules[...] subscript reaches loaded modules — nt, os,
+        already-imported packages — WITHOUT a Name-reference to a
+        forbidden id and without any dunder; deliberately conservative:
+        ANY object's .modules is rejected, not just sys.modules);
+      - any bare Name referencing an _IO_EXEC_FORBIDDEN_MODULES id (os,
+        subprocess, socket, shutil, pathlib, ctypes, importlib, io,
+        builtins, signal, multiprocessing, threading), imported or not.
+
+    FALSE POSITIVES ARE ACCEPTABLE for the v1 opt-in heuristic, and
+    RC5 EXPANDS THAT CLASS ON PURPOSE: the match is by NAME, so a
+    legitimate user-defined variable, method or attribute that merely
+    shares a forbidden builtin name is rejected too — `open = sys.stdin`
+    as a local handle, a user method named `eval` on a parser class, a
+    non-call attribute reference such as `re.compile` held in a
+    variable. A false rejection costs one quarantine reason (the
+    record never executes), never a compromise.
+    HEURISTIC, NOT A BOUNDARY — the full residual-risk statement, the
+    owner acceptance date (2026-12-12) and the pilot-first rail are in
+    the EXEC-1B block above check_freshness. The remaining known
+    evasion classes — reachable object-graph walks without literal
+    dunders (which subsumes names recovered from __builtins__-style
+    dict subscripts, since RC5 rejects only the syntactic name and
+    attribute forms), runtime string assembly (an attribute or builtin
+    name built from pieces at runtime is invisible to a static AST
+    walk), hostile data smuggled through the pair stdin, the allowlist's
+    own power (sys), and grandchildren outliving the harness child's
+    bounded timeout kill — remain OWNER-ACCEPTED residual risk,
+    targeted by stage C (strong isolation). A payload
+    that does not parse is also rejected (it could only crash at
+    execution; refusing it keeps the verdict static and the budget
+    unspent).
+    """
+    if not isinstance(full_code, str):
+        return "pre-gate: full_code is not text"
+    try:
+        tree = ast.parse(full_code)
+    except _PAYLOAD_PARSE_ERRORS as exc:
+        return f"pre-gate: full_code does not parse ({type(exc).__name__})"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.partition(".")[0] not in _IO_EXEC_IMPORT_ALLOWLIST:
+                    return f"pre-gate: import of {_io_exec_brief(alias.name)} is outside the allowlist"
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").partition(".")[0]
+            if node.level or root not in _IO_EXEC_IMPORT_ALLOWLIST:
+                where = node.module if node.module else "<relative>"
+                return f"pre-gate: from-import of {_io_exec_brief(where)} is outside the allowlist"
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in _IO_EXEC_FORBIDDEN_CALLS:
+                return f"pre-gate: call to {func.id}() is forbidden"
+            if isinstance(func, ast.Attribute) and func.attr in _IO_EXEC_FORBIDDEN_CALLS:
+                # RC4(b): attribute-form code-creation/introspection calls
+                # (obj.eval / obj.open / ...) on data the gate cannot type.
+                return f"pre-gate: attribute-form call to .{func.attr}() is forbidden"
+        if isinstance(node, ast.Attribute):
+            if node.attr.startswith("__") and node.attr.endswith("__"):
+                return f"pre-gate: dunder attribute access {_io_exec_brief(node.attr)}"
+            if node.attr == "modules":
+                # RC4(a): the sys.modules[...] subscript escape to nt / any
+                # loaded module — conservative over ANY receiver's .modules.
+                return "pre-gate: attribute access '.modules' is forbidden (module registry reach)"
+            if node.attr in _IO_EXEC_FORBIDDEN_CALLS:
+                # RC5(b): any attribute REFERENCE to a forbidden callable name
+                # (called or not) — the `e = h.eval` alias route. A call-form
+                # attribute (h.eval(...)) is caught by the Call arm above
+                # first (ast.walk visits the Call node before its func).
+                return (
+                    f"pre-gate: reference to forbidden callable attribute"
+                    f" '.{node.attr}' (alias-safe)"
+                )
+        elif isinstance(node, ast.Name):
+            if node.id in _IO_EXEC_FORBIDDEN_MODULES:
+                return f"pre-gate: forbidden module reference {node.id}"
+            if node.id in _IO_EXEC_FORBIDDEN_CALLS:
+                # RC5(a): a bare Name (Load OR Store) whose id is a forbidden
+                # callable — closes the `h = __import__; h('os')` alias escape
+                # from the iter-2 security pass. Conservative by design: even
+                # `open = <handle>` as a plain variable name is rejected (a
+                # quarantine reason, never a compromise). Direct Call forms
+                # keep their dedicated reasons (the Call node is visited
+                # before its func in ast.walk order).
+                return (
+                    f"pre-gate: reference to forbidden callable"
+                    f" '{node.id}' (alias-safe)"
+                )
+    return None
+
+
+def _io_exec_parse_pairs(unit_tests: Any) -> Optional[List[Tuple[str, str]]]:
+    """
+    B3 re-parse of the io_pairs payload (the strategy only calls this
+    after classify_test_payload proved the shape): every element
+    literal_evals to a dict with BOTH input and output keys; values are
+    str-coerced (the measured corpus carries strings; a non-str scalar
+    still gets an honest textual comparison). None on any deviation —
+    defensive totality for direct callers and hostile marshalling.
+    """
+    if unit_tests is None:
+        return None
+    if isinstance(unit_tests, str):
+        elements: List[Any] = [unit_tests]
+    elif isinstance(unit_tests, (list, tuple)):
+        elements = list(unit_tests)
+    else:
+        return None
+    if not elements:
+        return None
+    pairs: List[Tuple[str, str]] = []
+    for element in elements:
+        try:
+            text = element if isinstance(element, str) else str(element)
+        except Exception:
+            return None
+        try:
+            literal = ast.literal_eval(text)
+        except _PAYLOAD_PARSE_ERRORS:
+            return None
+        if not (
+            isinstance(literal, dict) and "input" in literal and "output" in literal
+        ):
+            return None
+        pairs.append((str(literal["input"]), str(literal["output"])))
+    return pairs
+
+
+def _io_exec_run_record(
+    record: Dict[str, Any],
+) -> Tuple[bool, List[str], Dict[str, int]]:
+    """
+    The B3/B4/B5 harness for one io_pairs record: pre-gate -> pairs re-
+    parse -> fresh isolated temp dir -> script write -> one bounded
+    subprocess per pair -> normalized comparison. Returns (is_fresh,
+    bounded reasons, this record's stats delta). The temp dir is removed
+    in a finally on every path. Budget exhaustion (EXEC1B_RECORD_BUDGET_
+    SECONDS wall clock spent) -> (False, [<reason naming pairs
+    completed/total>]).
+    """
+    stats: Dict[str, int] = {
+        "records_attempted": 1,
+        "records_passed": 0,
+        "records_failed": 0,
+        "pairs_total": 0,
+        "pairs_matched": 0,
+        "gate_rejections": 0,
+        "timeouts": 0,
+    }
+    full_code = record.get("full_code")
+    gate = _io_exec_gate_reason(full_code)
+    if gate is not None:
+        stats["records_failed"] = 1
+        stats["gate_rejections"] = 1
+        return False, [gate], stats
+    pairs = _io_exec_parse_pairs(record.get("unit_tests"))
+    if not pairs:
+        # Defensive only: the strategy reaches here exactly for io_pairs
+        # payloads, so a re-parse failure means the caller bypassed the
+        # classifier contract. No execution, bounded honest reason.
+        stats["records_failed"] = 1
+        return False, ["pre-execution: io_pairs payload re-parse failed"], stats
+    stats["pairs_total"] = len(pairs)
+
+    reasons: List[str] = []
+    matched = 0
+    completed = 0
+    all_ok = True
+    work_dir = tempfile.mkdtemp(prefix="gemma-exec1b-")
+    try:
+        script_path = os.path.join(work_dir, "candidate.py")
+        with open(script_path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(full_code)
+        deadline = time.monotonic() + EXEC1B_RECORD_BUDGET_SECONDS
+        child_env = _io_exec_child_env()
+        for index, (pair_input, pair_output) in enumerate(pairs):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                reasons.append(
+                    f"io-exec: record budget ({EXEC1B_RECORD_BUDGET_SECONDS}s)"
+                    f" exhausted after {completed}/{len(pairs)} pairs"
+                )
+                all_ok = False
+                break
+            pair_timeout = min(EXEC1B_PAIR_TIMEOUT_SECONDS, remaining)
+            stdin_text = pair_input if pair_input.endswith("\n") else pair_input + "\n"
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-I", "-B", script_path],
+                    input=stdin_text.encode("utf-8"),
+                    capture_output=True,
+                    timeout=pair_timeout,
+                    cwd=work_dir,
+                    env=child_env,
+                )
+            except subprocess.TimeoutExpired:
+                # subprocess.run kills and reaps the child on timeout —
+                # no orphan process survives this branch (test-pinned).
+                stats["timeouts"] += 1
+                all_ok = False
+                reasons.append(f"io-exec: pair {index} timed out after {pair_timeout:.2f}s")
+                continue
+            except OSError as exc:
+                all_ok = False
+                reasons.append(
+                    f"io-exec: pair {index} could not start"
+                    f" ({type(exc).__name__}: {_io_exec_brief(exc)})"
+                )
+                break
+            completed += 1
+            got_text = proc.stdout.decode("utf-8", errors="replace")
+            expected_norm = _io_exec_normalize_output(pair_output)
+            got_norm = _io_exec_normalize_output(got_text)
+            if proc.returncode != 0:
+                all_ok = False
+                stderr_text = proc.stderr.decode("utf-8", errors="replace")
+                reasons.append(
+                    f"io-exec: pair {index} exited {proc.returncode}"
+                    f" (stderr: {_io_exec_brief(stderr_text)} |"
+                    f" expected: {_io_exec_brief(expected_norm)}"
+                    f" | got: {_io_exec_brief(got_norm)})"
+                )
+            elif got_norm != expected_norm:
+                all_ok = False
+                reasons.append(
+                    f"io-exec: pair {index} output mismatch"
+                    f" (expected: {_io_exec_brief(expected_norm)}"
+                    f" | got: {_io_exec_brief(got_norm)})"
+                )
+            else:
+                matched += 1
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    stats["pairs_matched"] = matched
+    if all_ok and not reasons:
+        stats["records_passed"] = 1
+        return True, [], stats
+    stats["records_failed"] = 1
+    if len(reasons) > EXEC1B_MAX_REASONS:
+        reasons = reasons[:EXEC1B_MAX_REASONS] + [
+            f"io-exec: (+{len(reasons) - EXEC1B_MAX_REASONS} more bounded reasons suppressed)"
+        ]
+    return False, reasons, stats
+
+
+def _freshness_io_exec(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
+    """
+    EXEC-1B strategy callable (registry key "io_exec"; operator spelling
+    python_io_exec). Verdict semantics (B5): ALL pairs match ->
+    (True, []); any mismatch, non-zero exit, crash, timeout, budget
+    exhaustion, or pre-gate rejection -> (False, [bounded reasons]) —
+    routed to quarantine by the UNCHANGED row-loop seam.
+
+    B2 passthrough, documented: payloads the classifier reports as
+    absent/spec/executable_code/other return (True, []) with ZERO
+    execution attempt — this verifier judges only what it can execute
+    (stdin/stdout pair programs), and spec/executable payloads are not
+    that. The EXEC-1A census plus the Corpus Architect's
+    min_test_pass_rate rule (c) keep the criterion honest for what
+    cannot run here.
+
+    SECURITY: the static pre-gate is a HEURISTIC, not a boundary —
+    blast-radius limitation only, owner-accepted 2026-12-12, pilot-
+    first rail, stage C (strong isolation) queued. Full statement in
+    the EXEC-1B block right above the strategy seam tables.
+    """
+    if classify_test_payload(record.get("unit_tests")) != "io_pairs":
+        return True, []
+    ok, reasons, stats = _io_exec_run_record(record)
+    _io_exec_stats_add(stats)
+    return ok, reasons
+
+
 # R-7 seam + R-11 wiring: FRESHNESS_STRATEGIES is the DEFAULT table
 # (category -> strategy NAME); FRESHNESS_STRATEGY_REGISTRY maps names
 # to checkers. run() wires the per-category `verifier` config key into
@@ -3097,6 +3646,11 @@ FRESHNESS_STRATEGIES: Dict[str, str] = {
 }
 FRESHNESS_STRATEGY_REGISTRY: Dict[str, Callable[[Dict[str, Any]], Tuple[bool, List[str]]]] = {
     "python_ast": _freshness_python_ast,
+    # EXEC-1B (stage B, opt-in): the bounded I/O-harness executor. The
+    # DEFAULTS table above deliberately gains NO entry for it — a
+    # category reaches io_exec only through the python_io_exec config
+    # spelling.
+    "io_exec": _freshness_io_exec,
     "java_external": _freshness_java_external,
     "passthrough": _freshness_passthrough,
 }
@@ -3129,8 +3683,15 @@ _FRESHNESS_STRATEGY_DEFAULTS: Dict[str, str] = dict(FRESHNESS_STRATEGIES)
 #     exists here); passthrough is the explicit, documented no-op —
 #     in contrast to the pre-R-11 state where the whole key silently
 #     did nothing for every value.
+#   python_io_exec -> io_exec: the EXEC-1B bounded I/O-harness executor
+#     (stage B, owner-accepted v1 posture 2026-12-12): io_pairs payloads
+#     execute against full_code in a scrubbed per-record subprocess
+#     behind the static AST pre-gate; mismatches quarantine, non-io
+#     payloads pass through. OPT-IN ONLY — no default category maps to
+#     it, and the pilot-first rail precedes production use.
 VERIFIER_STRATEGIES: Dict[str, str] = {
     "python_ast_exec": "python_ast",
+    "python_io_exec": "io_exec",
     "java_static": "java_external",
     "sympy_symbolic": "passthrough",
     "factual_qa": "passthrough",
@@ -8341,6 +8902,19 @@ def harvest_category(
         # ONLY: no admission, dedup, freshness, status, or re-eligibility
         # decision ever consults it (E6).
         payload_census: Dict[str, int] = {name: 0 for name in TEST_PAYLOAD_CLASSES}
+        # EXEC-1B (stage B): per-dataset execution-stats sink, installed
+        # ONLY when this category's RESOLVED strategy is io_exec and only
+        # for the duration of THIS dataset's scan (the census/truncated
+        # last-scan idiom). The strategy callable adds its per-record
+        # delta from the coordinator thread — the R-14 contract already
+        # pins that every check_freshness call runs here, never on a
+        # pool worker. Snapshot taken right after the row loop, before
+        # any recording path continues.
+        io_exec_strategy_on = (
+            FRESHNESS_STRATEGIES.get(category, "passthrough") == "io_exec"
+        )
+        if io_exec_strategy_on:
+            _io_exec_stats_begin()
         for _ in range(scan_cap):
             if saved_count >= max_rows:
                 break
@@ -8473,6 +9047,12 @@ def harvest_category(
             # exhaustion nor the saved target ended the scan; our own cap
             # did.
             scan_cap_reached = True
+
+        # EXEC-1B: close the stats scope FIRST — the snapshot describes
+        # exactly THIS scan's row loop. A scan_error path below records a
+        # LOAD_ERROR without stats (the recording never reaches the
+        # census write); --revise re-audits install no sink at all.
+        io_exec_stats = _io_exec_stats_end() if io_exec_strategy_on else None
 
         # R-12 (M-5): TRUNCATED — our row cap (not the dataset, not the
         # saved target) bound the harvest: the scan examined its whole
@@ -8753,6 +9333,23 @@ def harvest_category(
             # through an informational signal and pre-judge the stage-B
             # executor, which does not exist yet.
             final_payload["test_payload_census"] = dict(payload_census)
+        # EXEC-1B (stage B): sparse per-dataset execution stats — present
+        # ONLY when this category's resolved strategy was io_exec AND at
+        # least one io_pairs record was EXECUTED this scan (gate
+        # rejections count as attempts: they are io_pairs records the
+        # verifier judged). All seven keys always ride with explicit
+        # zeros (the duplicate_of_provider / census idiom); rewritten
+        # every scan (last-scan semantics, the rows_scanned/truncated
+        # precedent). INFORMATIONAL ONLY — deliberately NOT a 12th
+        # status (taxonomy frozen at 11), no re-eligibility change, no
+        # schema bump (SCHEMA_VERSION stays 11); the ONLY behavioral
+        # routing is the strategy's own (bool, reasons) verdict through
+        # the existing quarantine seam. Provenance independence (the
+        # R-12 audit finding 12 idiom): pop first, never carry a
+        # map-supplied or legacy key into a fresh recording.
+        final_payload.pop("executed_test_stats", None)
+        if io_exec_stats is not None and io_exec_stats.get("records_attempted", 0) > 0:
+            final_payload["executed_test_stats"] = dict(io_exec_stats)
         if (
             saved_count == 0
             and prev_row is not None
@@ -9216,7 +9813,13 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
     executable_code / spec / other}, explicit zeros included; present
     only when the payload carries the key — a scan that normalized at
     least one record — and INFORMATIONAL ONLY like truncated, never a
-    status and never a routing signal).
+    status and never a routing signal), and the sparse EXEC-1B
+    executed_test_stats ({stat: figure} over io_pairs records THIS
+    dataset's latest bulk scan EXECUTED under the opt-in io_exec
+    verifier — records_attempted / records_passed / records_failed /
+    pairs_total / pairs_matched / gate_rejections / timeouts, explicit
+    zeros included; present only when the payload carries the key, fixed
+    end position, INFORMATIONAL ONLY like the census).
 
     license is listed for HARVESTED / HARVESTED_DUP_ONLY rows AND for
     LICENSE_BLOCKED rows (carried R-8 audit directive: policy decisions must
@@ -9315,6 +9918,25 @@ def _category_manifest_entries(state_db: HarvesterStateDB, category: str) -> Lis
             }
             if census_counts:
                 entry["test_payload_census"] = census_counts
+        # EXEC-1B (stage B): sparse per-dataset execution stats surfacing
+        # — present exactly when the recording's schema_json carries the
+        # key (the census surfacing precedent, fixed end position after
+        # test_payload_census). Same defensive-coercion idiom: a corrupt
+        # or foreign payload degrades to an absent flag, never a manifest
+        # failure; the seven keys' EXPLICIT ZEROS are meaningful
+        # measurements and always survive. INFORMATIONAL ONLY like the
+        # census — never a status, never a routing signal.
+        raw_stats = payload.get("executed_test_stats")
+        if isinstance(raw_stats, dict) and raw_stats:
+            stats_counts = {
+                str(key): int(count)
+                for key, count in raw_stats.items()
+                if isinstance(count, int)
+                and not isinstance(count, bool)
+                and count >= 0
+            }
+            if stats_counts:
+                entry["executed_test_stats"] = stats_counts
         entries.append(entry)
     return entries
 
