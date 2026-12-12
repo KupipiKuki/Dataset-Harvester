@@ -1,0 +1,50 @@
+# EXEC-1B PILOT config — opt-in I/O-harness executor against a scratch tree.
+#
+# Purpose: the binding pilot-first rail (owner acceptance 2026-12-12, cycle
+# log EXEC-1B entry). Measure the executor on the known io_pairs source
+# BEFORE any production opt-in. Everything writes under ./live_pilot_exec1b/
+# (gitignored scratch — never committed, never pointed at production).
+#
+# Run (see handoffs/EXEC-1B_PILOT_operator_handoff.md for the full checklist):
+#   python live/preflight.py --config live/pilot_exec1b_categories.yaml --chat
+#   python gemma_dataset_harvester.py --config live/pilot_exec1b_categories.yaml --timeout 600
+#
+# The search query targets MatrixStudio/Codeforces-Python-Submissions — the
+# source of the 371 io_pairs records in the shipped corpus (architect census
+# 2026-12-11, corrected at EXEC-1A). top_k 3 gives discovery margin; the
+# other candidates exercise the non-io passthrough (zero execution).
+
+harvester:
+  top_k: 3
+  max_samples_per_dataset: 500
+  eval_holdout_ratio: 0.10
+  output_dir: "./live_pilot_exec1b/harvested_datasets"
+  state_db: "./live_pilot_exec1b/harvester_state.db"
+
+  # Same owner-mandated posture as production: NC/ND excluded.
+  license_allowlist:
+    - "mit"
+    - "apache-2.0"
+    - "bsd-*"
+    - "cc-by"
+    - "cc-by-3.0"
+    - "cc-by-4.0"
+    - "cc-by-sa"
+    - "cc-by-sa-*"
+    - "cc0-*"
+    - "public-domain"
+    - "unlicense"
+    - "other"
+  license_missing_policy: "allow"
+
+  local_llm:
+    model: "unsloth/gemma-4-31B-it-GGUF:Q4_K_XL"
+    base_url: "http://192.168.1.138:9931/v1"
+    api_key: "local-no-key"
+
+categories:
+  python:
+    search_query: "Codeforces Python Submissions"
+    modality: "code"
+    seq_len: 300          # 1200 chars — the production code-category budget
+    verifier: "python_io_exec"   # EXEC-1B opt-in spelling; NOTHING else opts in

@@ -11,3 +11,5 @@ stub-site/
 *.egg-info/
 # R-16 run lockfile (<state_db>.lock): runtime state, never committed.
 *.db.lock
+# EXEC-1B pilot scratch (operator rail 2026-12-12): never committed.
+live_pilot_exec1b/
