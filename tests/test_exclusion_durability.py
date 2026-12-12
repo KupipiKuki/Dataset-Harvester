@@ -560,11 +560,11 @@ def test_empty_ledgers_keep_existing_semantics(tmp_path):
 
 
 def test_hardening_version_and_schema_pins(tmp_path):
-    """Criterion 7: HARVESTER_VERSION is the exec1b1 marker; SCHEMA_VERSION is
+    """Criterion 7: HARVESTER_VERSION is the guard1 marker; SCHEMA_VERSION is
     11 (TOMB-1 adds the request_tombstones table; HARDEN-1/2 add no table —
     HARDEN-1 reads the two v9/v10 ledgers, HARDEN-2 reorders the deferral
     writes and recovers the deferred_sources row from orphan provenance)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-exec1b1"
+    assert gh.HARVESTER_VERSION == "0.9.0-guard1"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 11

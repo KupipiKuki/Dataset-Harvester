@@ -106,6 +106,24 @@ python gemma_dataset_harvester.py --list-requests
 python gemma_dataset_harvester.py --clear-request REQ-2026-12-11-001
 ```
 
+**One action lever per invocation (LEVER-GUARD-1).** The action levers —
+`--revise`, `--recover`, `--clear-schema-cache`, `--list-deadletters`,
+`--open-request`, `--clear-request`, `--list-requests`, `--unlock`,
+`--export-check`, `--decide-license`, `--decide-split-role`,
+`--retire-source`, `--defer-source` and the **bare** `--duplicate-report`
+audit (with a PATH the flag is `--defer-source`'s input, not an action) —
+are mutually exclusive: two of them in one invocation refuse with a loud
+single-line error **before any work** (no config read, no lock, no DB
+file), instead of one being silently dropped or silently co-fired. The
+same pre-work guard refuses harvest knobs (`--workers`, `--timeout`,
+`--no-schema-cache`, `--kaggle-config`, `--discovery-config`) with any
+action lever, and refuses scoping/input modifiers the chosen action does
+not consume (per the consumption map in `_lever_guard` — e.g. `--category`
+with `--recover`/`--clear-schema-cache`/`--defer-source`, `--dataset` only
+with `--clear-schema-cache`, the `--decision*` flags only with the two
+decide levers). The "combine with nothing else" contract in the help text
+is enforcement, not advice.
+
 **Verifier spellings.** `verifier` accepts exactly the four science-flavored
 spellings `python_ast_exec`, `java_static`, `sympy_symbolic`, `factual_qa`
 (plus keyless configs defaulting per category). `sympy_symbolic` /

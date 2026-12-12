@@ -182,7 +182,7 @@ def test_cli_writes_report_and_exits_zero(dup_tree, capsys):
     report = _report(out_root)
     assert report["mode"] == "duplicate-report"
     assert report["threshold"] == 0.9  # the documented default
-    assert report["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-exec1b1"
+    assert report["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-guard1"
     out = capsys.readouterr().out
     assert "Duplicate audit:" in out  # the one-line summary
     # Atomic writer discipline: no sibling .tmp survives the write.
@@ -546,11 +546,17 @@ def test_lock_mode_is_duplicate_report(dup_tree, monkeypatch):
 
 
 def test_composes_with_nothing_else(dup_tree):
-    """--duplicate-report exits after writing: paired with --revise the
-    audit still runs alone and no manifest/revision work happens."""
+    """--duplicate-report + --revise: REFUSED loudly before any work.
+    DOCUMENTED DEVIATION (LEVER-GUARD-1 L5, architect-adjudicated; the
+    R-12 mandated-adaptation precedent): this test previously PINNED the
+    silent drop (audit alone, exit 0, no manifest) — that pinned drop IS
+    the TOMB-1 finding-2 defect class. Under the one-action lever guard
+    the pair is two ACTION levers and must refuse; neither the audit nor
+    any revise work may run."""
     cfg, out_root = dup_tree
-    assert gh.run(["--config", str(cfg), "--revise", "--duplicate-report"]) == 0
-    assert (out_root / "duplicate_report.json").exists()
+    with pytest.raises(ValueError, match="one action lever"):
+        gh.run(["--config", str(cfg), "--revise", "--duplicate-report"])
+    assert not (out_root / "duplicate_report.json").exists()
     assert not (out_root / "harvest_manifest.json").exists()
 
 

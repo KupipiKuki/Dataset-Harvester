@@ -33,7 +33,7 @@ Coverage map:
       direct callers never leak into recordings; INFORMATIONAL ONLY.
 - B7  no new record fields; staging bytes invariant; surface sha; taxonomy
       frozen at 11; SCHEMA_VERSION stays 11.
-- B8  HARVESTER_VERSION == "0.9.0-exec1b1".
+- B8  HARVESTER_VERSION == "0.9.0-guard1".
 - REFINE (EXEC-1B-REFINE) F5 allowlist expansion (time/operator/array,
   tkinter stays out) and F2 SyntaxWarning suppression on the static
   ast calls — both pinned at the bottom of this file.
@@ -834,10 +834,10 @@ def test_no_new_record_fields_and_surface_invariance(tmp_path, monkeypatch):
 
 
 def test_version_constants_follow_the_bump(tmp_path):
-    """B8: the code-state marker is the exec1b1 build; SCHEMA_VERSION is
+    """B8: the code-state marker is the guard1 build; SCHEMA_VERSION is
     unchanged (no table, no bump — schema_json is the extension
     surface)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-exec1b1"
+    assert gh.HARVESTER_VERSION == "0.9.0-guard1"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:
@@ -1079,10 +1079,17 @@ def test_refine_array_program_executes_through_real_harness():
 # Invalid-escape payloads ("\*", "\s") made the STATIC ast.literal_eval /
 # ast.parse calls leak `<unknown>:N SyntaxWarning` to the console (pilot F2;
 # the child's stderr is captured, so this was analysis noise, not execution).
-# The suppression wraps ONLY the named static calls; every verdict,
-# classification and gate reason is byte-identical before/after — the
-# warning never changed outcomes (literal_eval keeps the backslash and
-# returns the same value; parse succeeds either way).
+# The suppression wraps ONLY the named static calls (the four local
+# catch_warnings sites: the classifier's literal_eval and parse, the gate's
+# parse, and — since LEVER-GUARD-1 FLAG-1 — _io_exec_parse_pairs'
+# literal_eval); AT THOSE SITES every verdict, classification and gate
+# reason is byte-identical before/after — the warning never changed outcomes
+# (literal_eval keeps the backslash and returns the same value; parse
+# succeeds either way). Scope note: this claim is about the SUPPRESSION
+# only — R1's (F5) import-allowlist expansion is a deliberate behavior
+# change and alters 4 gate reasons (imports of time/operator/array move
+# from refused to allowed, plus the compound bad-escape-import-time case);
+# it has nothing to do with the suppression.
 
 PAYLOAD_IO_BAD_ESCAPE = "{'input': 'a\\*', 'output': 'b\\s'}"
 PAYLOAD_FN_BAD_ESCAPE = "def test_esc():\n    assert 'a\\*'\n"
@@ -1142,5 +1149,46 @@ def test_refine_classifier_invalid_escape_leaks_no_syntax_warning(
         warnings.simplefilter("always")
         verdict = gh.classify_test_payload(payload)
     assert verdict == expected  # byte-identical to the pre-suppression outcome
+    assert [w.category for w in caught if issubclass(w.category, SyntaxWarning)] == []
+
+
+# ===== LEVER-GUARD-1 (FLAG-1): the FOURTH static site — _io_exec_parse_pairs =====
+# EXEC-1B-REFINE left _io_exec_parse_pairs' ast.literal_eval unwrapped (audit
+# FLAG-1: the module header claim read as if every static site suppressed
+# locally — QAQC iter-1 F1 found sites 5/6 unwrapped too, closed at
+# iteration 2). The wrap below covers site 4; TOGETHER WITH the iter-2
+# production-site wraps (slice_python_functions,
+# _python_deprecation_reasons) it makes the header claim true for all
+# SIX static sites — pinned by tests/test_static_ast_sites.py. These
+# tests reach the site directly AND through
+# _freshness_io_exec/_io_exec_run_record, pinning zero leaks AND an
+# unchanged verdict/pairs value.
+
+
+def test_guard_flag1_parse_pairs_leaks_no_syntax_warning():
+    """FLAG-1 (direct): _io_exec_parse_pairs on an invalid-escape io_pairs
+    element records ZERO SyntaxWarnings, and the returned pairs are exactly
+    the unsuppressed values (literal_eval keeps the backslash either way —
+    the suppression is console noise only)."""
+    _raw_ast_emits_syntax_warning(PAYLOAD_IO_BAD_ESCAPE, use_literal_eval=True)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        pairs = gh._io_exec_parse_pairs([PAYLOAD_IO_BAD_ESCAPE])
+    assert pairs == [("a\\*", "b\\s")]
+    assert [w.category for w in caught if issubclass(w.category, SyntaxWarning)] == []
+
+
+def test_guard_flag1_run_record_leaks_no_syntax_warning():
+    """FLAG-1 through the real harness: a record whose io_pairs element
+    carries invalid escapes reaches the child through _freshness_io_exec ->
+    _io_exec_run_record -> _io_exec_parse_pairs with ZERO SyntaxWarnings
+    and a verdict unchanged by the suppression (CODE_UPPER emits 'A\\*',
+    the pair expects 'b\\s' -> the bounded mismatch reason naming pair 0,
+    exactly the unsuppressed outcome)."""
+    _raw_ast_emits_syntax_warning(PAYLOAD_IO_BAD_ESCAPE, use_literal_eval=True)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        ok, reasons = gh._freshness_io_exec(_record(CODE_UPPER, [PAYLOAD_IO_BAD_ESCAPE]))
+    assert ok is False and len(reasons) == 1 and "pair 0" in reasons[0]
     assert [w.category for w in caught if issubclass(w.category, SyntaxWarning)] == []
 

@@ -939,10 +939,26 @@ SCHEMA_VERSION = 11
 # and the static ast.parse / ast.literal_eval calls suppress their
 # SyntaxWarning locally (console noise only, zero verdict change). No
 # other behavior change; schema and harness budgets stay 11/exec1b.
+# LEVER-GUARD-1 -> "0.9.0-guard1" (TOMB-1 auditor finding 2, owner
+# direction 2026-12-12): the one-action lever guard in run()'s pre-work
+# window (_lever_guard) — two or more ACTION levers, a harvest-mode
+# knob with any action, or a scoping/input modifier the chosen action
+# does not consume refuse with a bounded single-line ValueError before
+# the config read, before any lock, before any DB file (the silent
+# drop/compose class ends here; the "combine with nothing else" help
+# prose is now enforced). Plus the FLAG-1/3 micro-fixes: the
+# unsuppressed static ast sites are wrapped in the same local
+# catch_warnings/SyntaxWarning-ignore idiom as the REFINE trio —
+# _io_exec_parse_pairs' re-parse (iteration 1) and, closing the QAQC
+# F1 finding under the owner option (a), the production-path parses
+# slice_python_functions and _python_deprecation_reasons (iteration 2)
+# — so the claim above holds for ALL SIX static sites, pinned by
+# tests/test_static_ast_sites.py. The F2
+# comment wording is precise. No other behavior change; schema stays 11.
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-exec1b1"
+HARVESTER_VERSION = "0.9.0-guard1"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -2484,7 +2500,15 @@ def slice_python_functions(source_code: str, max_lines: int = 40) -> List[Tuple[
       are not standalone header->code training units.
     """
     try:
-        tree = ast.parse(source_code)
+        # F2 site 5 (LEVER-GUARD-1 iter-2, owner option (a)): the same
+        # local suppression idiom as the payload-analysis sites — an
+        # invalid-escape source must not leak a <unknown>:N SyntaxWarning
+        # from this STATIC parse on the production slicing path. The
+        # except SyntaxError outcome is byte-identical (the warning never
+        # altered the parse result; suppression, zero behavior change).
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(source_code)
     except SyntaxError:
         return []
 
@@ -2928,12 +2952,15 @@ def classify_test_payload(unit_tests: List[str]) -> str:
             all_literal_containers = False
             continue
         text = text.strip()
-        # F2 (EXEC-1B-REFINE): the ast primitives compile the text, so a
-        # string literal with an invalid escape sequence emits a
-        # <unknown>:N SyntaxWarning from this STATIC analysis (nothing
-        # executes). Suppression is local to the call and ignores only
-        # SyntaxWarning — the verdict for every input is unchanged (the
-        # warning never altered the parse outcome).
+        # F2 (EXEC-1B-REFINE; FLAG-3 precision, LEVER-GUARD-1): the two
+        # static primitives reach the invalid escape differently —
+        # ast.parse builds the tree (CPython 3.14 warns while folding a
+        # string constant with an invalid escape) and ast.literal_eval
+        # compiles the text in eval mode (same warning) — so a
+        # <unknown>:N SyntaxWarning leaks from this STATIC analysis
+        # (nothing executes). Suppression is local to the call and
+        # ignores only SyntaxWarning — the verdict for every input is
+        # unchanged (the warning never altered the parse outcome).
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", SyntaxWarning)
@@ -3053,7 +3080,14 @@ def _python_deprecation_reasons(full_code: str) -> List[str]:
     returns a single SyntaxError reason (existing quarantine behavior).
     """
     try:
-        tree = ast.parse(full_code)
+        # F2 site 6 (LEVER-GUARD-1 iter-2, owner option (a)): as site 5 —
+        # the local SyntaxWarning ignore on the python-freshness parse.
+        # Zero behavior change: unparseable code keeps returning its
+        # single SyntaxError reason, and a valid parse is identical with
+        # or without the warning (the constant keeps its backslash).
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(full_code)
     except SyntaxError as exc:
         return [f"SyntaxError: {exc}"]
     dotted, bare = _deprecated_symbol_patterns()
@@ -3498,7 +3532,14 @@ def _io_exec_parse_pairs(unit_tests: Any) -> Optional[List[Tuple[str, str]]]:
         except Exception:
             return None
         try:
-            literal = ast.literal_eval(text)
+            # F2 site 4 (LEVER-GUARD-1 FLAG-1): the same local
+            # SyntaxWarning suppression as the three REFINE sites —
+            # invalid-escape io_pairs elements must not leak console
+            # noise from this static re-parse; the returned value is
+            # unchanged (literal_eval keeps the backslash either way).
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                literal = ast.literal_eval(text)
         except _PAYLOAD_PARSE_ERRORS:
             return None
         if not (
@@ -10187,6 +10228,204 @@ def _validate_request_id(flag: str, value: str) -> str:
     return value
 
 
+# ---------------------------------------------------------------------------
+# LEVER-GUARD-1 (TOMB-1 auditor finding 2, owner direction 2026-12-12):
+# the one-action lever guard. run()'s action branches return or fall
+# through, so a second action lever used to be silently DROPPED
+# (--open-request X --defer-source org/x -> the defer never ran) or
+# silently COMPOSED (--open-request X --clear-request Y -> both fired in
+# the recovery block); harvest-mode knobs and dead scoping/input
+# modifiers were silently ignored with action levers. Several help texts
+# already said "combine with nothing else" — prose only. This guard
+# enforces it inside run()'s established PRE-WORK ValueError window
+# (after parse and the R-14 scalar guards, before the config read,
+# before any lock, before any DB file): a bounded single-line ValueError
+# naming the conflicting flags, exit 1, nothing executed. The action
+# branches themselves are untouched — the multi-action combinations
+# simply stop being reachable.
+# ---------------------------------------------------------------------------
+
+# The ACTION lever set. --duplicate-report counts as an action ONLY in
+# its bare audit shape (args.duplicate_report is True); with a PATH it
+# is the DEFER-UNVERIFIED-1 input modifier for --defer-source, not an
+# action (the existing pre-work PATH guards stay in charge of it).
+_ACTION_LEVERS = (
+    "--revise", "--recover", "--clear-schema-cache", "--list-deadletters",
+    "--open-request", "--clear-request", "--list-requests", "--unlock",
+    "--export-check", "--decide-license", "--decide-split-role",
+    "--retire-source", "--defer-source", "--duplicate-report",
+)
+
+# The modifier consumption map, read off the helper bodies (LEVER-GUARD-1
+# report enumerates the sites): which action levers actually consume each
+# scoping/input modifier. An action not listed here never reads the
+# modifier, so combining them used to be the silent-ignore defect class.
+_LEVER_MODIFIER_CONSUMERS = {
+    # target_cats (from --category) is consumed by: revise (loop),
+    # recover (_recovery_delete_dataset_rows), clear-schema-cache
+    # (_recovery_clear_schema_cache), list-deadletters (consulted at the
+    # recover-hint suffix), export-check (_run_export_check ->
+    # build_export_gate_report), decide-license (state-row loops),
+    # retire-source / defer-source (view sweeps), duplicate-report bare
+    # (requested_category). NOT consumed: open/clear/list-request
+    # (ids only), unlock (returns before any scoping), decide-split-role
+    # (its target_cats argument is never read).
+    "--category": {
+        "--revise", "--recover", "--clear-schema-cache",
+        "--list-deadletters", "--export-check", "--decide-license",
+        "--retire-source", "--defer-source", "--duplicate-report",
+    },
+    # args.dataset: _recovery_clear_schema_cache only (log line + scope).
+    "--dataset": {"--clear-schema-cache"},
+    # _run_retire_source reads both (required there); nothing else does.
+    "--retire-note": {"--retire-source"},
+    "--retired-by": {"--retire-source"},
+    # _run_defer_source reads both (required there); nothing else does.
+    "--defer-note": {"--defer-source"},
+    "--deferred-by": {"--defer-source"},
+    # _run_decide_license and _run_decide_split_role both read
+    # decision/decision_note/decided_by; --decision-sha is read by
+    # _run_decide_license ONLY; --decision-split by
+    # _run_decide_split_role ONLY (required there).
+    "--decision": {"--decide-license", "--decide-split-role"},
+    "--decision-sha": {"--decide-license"},
+    "--decision-note": {"--decide-license", "--decide-split-role"},
+    "--decided-by": {"--decide-license", "--decide-split-role"},
+    "--decision-split": {"--decide-split-role"},
+    # args.duplicate_threshold reaches _run_duplicate_report (bare
+    # audit) only; --defer-source stores the PATH report block verbatim.
+    "--duplicate-threshold": {"--duplicate-report"},
+}
+
+# Harvest mode (no action lever) consumes exactly one scoping modifier:
+# --category (the per-category loop); every other modifier above is
+# dead there too. The harvest knobs are handled separately (L2).
+_LEVER_HARVEST_MODIFIERS = {"--category"}
+
+
+class _SuppliedFlagAction(argparse.Action):
+    """Records EXPLICITLY supplied flags whose argparse default is
+    indistinguishable from a passed value (--workers 1 == the shipped
+    default; LEVER-GUARD-1 must still refuse it with an action lever).
+    The set lives on the parse namespace, which is fresh per parse_args
+    call, so repeated run() invocations in one process never accumulate;
+    resolved values and the --help surface are unchanged."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        supplied = getattr(namespace, "_supplied_flags", None)
+        if supplied is None:
+            supplied = set()
+            setattr(namespace, "_supplied_flags", supplied)
+        supplied.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
+def _active_action_levers(args: argparse.Namespace) -> List[str]:
+    """The action levers present in this invocation, in _ACTION_LEVERS
+    order (bare --duplicate-report only — a PATH is an input, not an
+    action)."""
+    present = {
+        "--revise": bool(args.revise),
+        "--recover": args.recover is not None,
+        "--clear-schema-cache": bool(args.clear_schema_cache),
+        "--list-deadletters": bool(args.list_deadletters),
+        "--open-request": args.open_request is not None,
+        "--clear-request": args.clear_request is not None,
+        "--list-requests": bool(args.list_requests),
+        "--unlock": bool(args.unlock),
+        "--export-check": bool(args.export_check),
+        "--decide-license": args.decide_license is not None,
+        "--decide-split-role": args.decide_split_role is not None,
+        "--retire-source": args.retire_source is not None,
+        "--defer-source": args.defer_source is not None,
+        "--duplicate-report": args.duplicate_report is True,
+    }
+    return [name for name in _ACTION_LEVERS if present[name]]
+
+
+def _lever_guard(args: argparse.Namespace) -> None:
+    """LEVER-GUARD-1: the pre-work refusal validation (L1-L3). Raises a
+    bounded single-line ValueError naming the conflicting flags; returns
+    None when the invocation is legal. Touches nothing — no config read,
+    no lock, no file, no DB (every message is composed from fixed flag
+    names only, so it is single-line and bounded by construction)."""
+    supplied = getattr(args, "_supplied_flags", None) or set()
+    actions = _active_action_levers(args)
+
+    # L1: one action lever per invocation.
+    if len(actions) > 1:
+        if set(actions) == {"--defer-source", "--duplicate-report"}:
+            # L6 carve-out: this pair already had a dedicated loud
+            # refusal (DEFER-UNVERIFIED-1, formerly inside
+            # _run_defer_source); its exact wording is preserved and the
+            # refusal simply moves EARLIER (still nothing executed).
+            raise ValueError(
+                "--defer-source takes a PATH with --duplicate-report (the"
+                " bare flag form runs the standalone audit — it is not an"
+                " input)"
+            )
+        raise ValueError(
+            f"one action lever per invocation: {' + '.join(actions)} are"
+            " mutually exclusive actions — run() would silently drop or"
+            " silently co-fire them (LEVER-GUARD-1); drop all but one"
+        )
+    action = actions[0] if actions else None
+
+    # L2: the harvest-mode knobs refuse with ANY action lever (harvest
+    # mode — no action — keeps them working).
+    if action is not None:
+        knobs = {
+            "--workers": "workers" in supplied,
+            "--timeout": "timeout" in supplied,
+            "--no-schema-cache": bool(args.no_schema_cache),
+            "--kaggle-config": args.kaggle_config is not None,
+            "--discovery-config": args.discovery_config is not None,
+        }
+        for knob, present in knobs.items():
+            if present:
+                raise ValueError(
+                    f"{knob} is a harvest-mode flag; it cannot be"
+                    f" combined with the action lever {action}"
+                    " (LEVER-GUARD-1)"
+                )
+
+    # L3: dead modifiers refuse — a scoping/input modifier must be
+    # consumed by the single action lever (or, with no action, by the
+    # harvest path itself).
+    modifiers = {
+        "--category": args.category is not None,
+        "--dataset": args.dataset is not None,
+        "--retire-note": args.retire_note is not None,
+        "--retired-by": args.retired_by is not None,
+        "--defer-note": args.defer_note is not None,
+        "--deferred-by": args.deferred_by is not None,
+        "--decision": args.decision is not None,
+        "--decision-sha": args.decision_sha is not None,
+        "--decision-note": args.decision_note is not None,
+        "--decided-by": args.decided_by is not None,
+        "--decision-split": args.decision_split is not None,
+        "--duplicate-threshold": "duplicate_threshold" in supplied,
+    }
+    for modifier, present in modifiers.items():
+        if not present:
+            continue
+        owners = " + ".join(sorted(_LEVER_MODIFIER_CONSUMERS[modifier]))
+        if action is None:
+            if modifier in _LEVER_HARVEST_MODIFIERS:
+                continue
+            raise ValueError(
+                f"{modifier} is consumed only by the action lever(s)"
+                f" {owners}; with harvest mode it is silently ignored"
+                " (LEVER-GUARD-1 refuses dead modifiers)"
+            )
+        if action not in _LEVER_MODIFIER_CONSUMERS[modifier]:
+            raise ValueError(
+                f"{modifier} is not consumed by {action} (it belongs to"
+                f" {owners}) — LEVER-GUARD-1 refuses dead modifiers"
+                " instead of silently dropping them"
+            )
+
+
 def _record_request_tombstone(state_db: HarvesterStateDB, request_id: str) -> None:
     """--open-request: record the open-request tombstone (idempotent -
     a re-open preserves the original opened_at)."""
@@ -12452,6 +12691,23 @@ def run(argv: Optional[List[str]] = None) -> int:
     read-only inventory — ids validated against the CA request-id pattern
     before any DB work; the write levers are lock-guarded like --recover,
     the list works under a held lock.
+
+    LEVER-GUARD-1 (TOMB-1 auditor finding 2): the "combine with nothing
+    else" contract is now ENFORCED in the pre-work window. run() takes
+    exactly ONE action lever (--revise, --recover, --clear-schema-cache,
+    --list-deadletters, --open-request, --clear-request, --list-requests,
+    --unlock, --export-check, --decide-license, --decide-split-role,
+    --retire-source, --defer-source, and the BARE --duplicate-report
+    audit — with a PATH the flag is a --defer-source input, not an
+    action); two or more refuse, instead of one being silently dropped
+    or the recovery block silently co-firing them. The harvest-mode
+    knobs (--workers/--timeout/--no-schema-cache/--kaggle-config/
+    --discovery-config) refuse with any action lever, and a scoping/
+    input modifier refuses unless the chosen action consumes it (see
+    _lever_guard for the full consumption map). Every refusal is a
+    bounded single-line ValueError BEFORE the config read, before any
+    lock, before any DB file — nothing is executed; --list-requests
+    stays lock-free, the guard only refuses conflicting companions.
     """
     parser = argparse.ArgumentParser(description="Run Gemma-driven HuggingFace dataset harvester for NCM.")
     parser.add_argument("--config", type=str, default="categories.yaml", help="Path to categories.yaml")
@@ -12464,21 +12720,25 @@ def run(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--workers",
+        action=_SuppliedFlagAction,
         type=int,
         default=DEFAULT_HARVEST_WORKERS,
         help="R-14: max worker threads for the parallel phases (discovery rank"
         " sources, dataset preview streams, Gemma schema-map calls). 1 = exactly"
         " the serial baseline (default: %(default)s). Harvesting/staging/"
         "compaction stay sequential on the coordinator thread regardless of"
-        " this value.",
+        " this value. Harvest mode only: the pre-work lever guard refuses it"
+        " with any action lever.",
     )
     parser.add_argument(
         "--timeout",
+        action=_SuppliedFlagAction,
         type=float,
         default=GEMMA_TIMEOUT_SECONDS,
         help="R-14: per-call timeout in seconds for every Gemma chat-completion"
         " HTTP call; the repair retry gets its own equal budget"
-        " (default: %(default)s).",
+        " (default: %(default)s). Harvest mode only: the pre-work lever guard"
+        " refuses it with any action lever.",
     )
     parser.add_argument(
         "--recover",
@@ -12489,7 +12749,9 @@ def run(argv: Optional[List[str]] = None) -> int:
         " harvest re-attempts it (re-qualifies YIELD_EXHAUSTED / ERROR_EXHAUSTED"
         " / EMPTY_DATASET / LICENSE_BLOCKED rows; idempotent, never deletes"
         " staging). Scope with --category (default: all categories). Exits"
-        " after the deletion; combine with nothing else.",
+        " after the deletion; combine with nothing else (the pre-work lever"
+        " guard enforces this: conflicting flags refuse loudly before any"
+        " work).",
     )
     parser.add_argument(
         "--clear-schema-cache",
@@ -12534,7 +12796,9 @@ def run(argv: Optional[List[str]] = None) -> int:
         " open id preserves the original opened_at. REQUEST_ID must match"
         " ^REQ-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{3}$ (malformed ids are"
         " rejected before any DB work). Lock-guarded (mode recovery), like"
-        " --recover. Exits after the record; combine with nothing else.",
+        " --recover. Exits after the record; combine with nothing else (the"
+        " pre-work lever guard enforces this: conflicting flags refuse"
+        " loudly before any work).",
     )
     parser.add_argument(
         "--clear-request",
@@ -12547,7 +12811,8 @@ def run(argv: Optional[List[str]] = None) -> int:
         " 0 (idempotent). Never touches dataset state rows, staging, the"
         " ledgers or the views. Same id pattern and lock discipline as"
         " --open-request. Exits after the deletion; combine with nothing"
-        " else.",
+        " else (the pre-work lever guard enforces this: conflicting flags"
+        " refuse loudly before any work).",
     )
     parser.add_argument(
         "--list-requests",
@@ -12589,7 +12854,9 @@ def run(argv: Optional[List[str]] = None) -> int:
         " --category (default: every category). Offline: no harvest, no"
         " network/LLM, no state-DB open or write; lock-guarded (mode"
         " duplicate-report). Exits after writing the report; combine with"
-        " nothing else. DEFER-UNVERIFIED-1 second shape: WITH --defer-source"
+        " nothing else (the pre-work lever guard enforces this: conflicting"
+        " flags refuse loudly before any work). DEFER-UNVERIFIED-1 second"
+        " shape: WITH --defer-source"
         " it instead takes the PATH of an existing DUP-CHECK-1 report whose"
         " sources[DATASET_ID] block is stored as the deferral's"
         " duplicate_profile (an invalid report or a missing source block"
@@ -12598,10 +12865,13 @@ def run(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--duplicate-threshold",
+        action=_SuppliedFlagAction,
         type=float,
         default=DUP_THRESHOLD_DEFAULT,
         help="DUP-CHECK-1: Jaccard threshold for the near class of"
-        " --duplicate-report, 0 < t <= 1 (default: %(default)s).",
+        " --duplicate-report, 0 < t <= 1 (default: %(default)s). Consumed"
+        " by the bare audit only (the pre-work lever guard refuses it"
+        " elsewhere).",
     )
     parser.add_argument(
         "--decide-license",
@@ -12674,7 +12944,8 @@ def run(argv: Optional[List[str]] = None) -> int:
         " category actually holding the dataset). Offline, idempotent (re-"
         " retiring an already-retired dataset is a 0-row no-op that leaves"
         " the ledger untouched), lock-guarded. Exits after the retirement;"
-        " combine with nothing else.",
+        " combine with nothing else (the pre-work lever guard enforces"
+        " this: conflicting flags refuse loudly before any work).",
     )
     parser.add_argument(
         "--retire-note",
@@ -12717,7 +12988,9 @@ def run(argv: Optional[List[str]] = None) -> int:
         " actually holding the dataset). Offline, idempotent (re-deferring an"
         " already-deferred dataset is a 0-row no-op; re-materialized rows yield"
         " a NEW archive, the old one stays), lock-guarded (mode defer-source)."
-        " Exits after the deferral; combine with nothing else.",
+        " Exits after the deferral; combine with nothing else (the pre-work"
+        " lever guard enforces this: conflicting flags refuse loudly before"
+        " any work).",
     )
     parser.add_argument(
         "--defer-note",
@@ -12797,6 +13070,14 @@ def run(argv: Optional[List[str]] = None) -> int:
         _validate_request_id("--open-request", str(args.open_request))
     if args.clear_request is not None:
         _validate_request_id("--clear-request", str(args.clear_request))
+    # LEVER-GUARD-1 (TOMB-1 auditor finding 2): one action lever per
+    # invocation, harvest knobs harvest-only, dead modifiers refused —
+    # the same pre-work contract as the guards above (bounded
+    # single-line ValueError BEFORE the config read, before any lock is
+    # taken, before any DB file exists — nothing to roll back because
+    # nothing happened; see _lever_guard for the action set and the
+    # modifier consumption map).
+    _lever_guard(args)
 
     # R-9 (H-5): friendly dependency guards BEFORE any work. A missing
     # PyYAML previously died as AttributeError on the None sentinel.
@@ -12994,16 +13275,12 @@ def run(argv: Optional[List[str]] = None) -> int:
     # KAGGLE-2: the optional pinned-Kaggle pin list (--kaggle-config) is
     # loaded and schema-validated BEFORE any lock/DB/network work — the
     # same pre-work contract as validate_config above (a bad pin file
-    # fails loudly and does no work). Harvest mode only: --revise is
-    # offline corpus maintenance and never harvests, so it accepts no pin
-    # list at all (loud, not silently ignored).
+    # fails loudly and does no work). LEVER-GUARD-1: the harvest-mode-
+    # only rule ("--kaggle-config is a harvest-mode flag") is enforced in
+    # the pre-work lever guard, so this flag only ever reaches here in
+    # harvest mode — the former post-config --revise refusal is subsumed.
     kaggle_pins: Optional[Dict[str, List[Dict[str, Any]]]] = None
-    if args.revise and args.kaggle_config:
-        raise ValueError(
-            "--kaggle-config is a harvest-mode flag; --revise performs no"
-            " harvesting and accepts no kaggle pin list"
-        )
-    if not args.revise and args.kaggle_config:
+    if args.kaggle_config:
         kaggle_pins = _load_kaggle_datasets_config(
             args.kaggle_config, allowed_categories=categories.keys()
         )
@@ -13011,16 +13288,12 @@ def run(argv: Optional[List[str]] = None) -> int:
     # HANDOFF-1: the optional discovery-filter config (--discovery-config)
     # is loaded and schema-validated BEFORE any lock/DB/network work — the
     # same pre-work contract as --kaggle-config above (a bad filter file
-    # fails loudly and does no work). Harvest mode only: --revise is
-    # offline corpus maintenance and never discovers, so it accepts no
-    # filter file at all (loud, not silently ignored).
+    # fails loudly and does no work). LEVER-GUARD-1: harvest-mode-only is
+    # enforced in the pre-work lever guard (subsuming the former
+    # post-config --revise refusal), so this flag only ever reaches here
+    # in harvest mode.
     discovery_rules: Optional[Dict[str, Dict[str, Any]]] = None
-    if args.revise and args.discovery_config:
-        raise ValueError(
-            "--discovery-config is a harvest-mode flag; --revise performs no"
-            " harvesting and accepts no discovery filter"
-        )
-    if not args.revise and args.discovery_config:
+    if args.discovery_config:
         discovery_rules = _load_discovery_config(
             args.discovery_config, allowed_categories=categories.keys()
         )
