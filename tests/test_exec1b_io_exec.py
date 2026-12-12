@@ -33,7 +33,10 @@ Coverage map:
       direct callers never leak into recordings; INFORMATIONAL ONLY.
 - B7  no new record fields; staging bytes invariant; surface sha; taxonomy
       frozen at 11; SCHEMA_VERSION stays 11.
-- B8  HARVESTER_VERSION == "0.9.0-exec1b".
+- B8  HARVESTER_VERSION == "0.9.0-exec1b1".
+- REFINE (EXEC-1B-REFINE) F5 allowlist expansion (time/operator/array,
+  tkinter stays out) and F2 SyntaxWarning suppression on the static
+  ast calls — both pinned at the bottom of this file.
 
 No network access (HfApi/ask_gemma_schema_map/hf_load_dataset monkeypatched).
 Writes only under tmp_path and the harness's own temp dirs; every real
@@ -41,10 +44,12 @@ subprocess is timeout-bounded; no orphan processes or temp dirs after the
 suite (pinned here and re-checked in the coder battery).
 """
 
+import ast
 import json
 import shutil
 import subprocess as subprocess_mod
 import sys
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -281,7 +286,10 @@ def test_b3_constants_are_pinned():
     assert gh.EXEC1B_PAIR_TIMEOUT_SECONDS == 2.0
     assert gh._IO_EXEC_IMPORT_ALLOWLIST == frozenset(
         {"math", "re", "string", "collections", "itertools", "functools", "heapq",
-         "bisect", "decimal", "fractions", "typing", "random", "sys"}
+         "bisect", "decimal", "fractions", "typing", "random", "sys",
+         # EXEC-1B-REFINE (F5): the three pilot-measured gaps; tkinter and
+         # every other root stay OUT (see the allowlist comment).
+         "time", "operator", "array"}
     )
     assert gh._IO_EXEC_FORBIDDEN_CALLS == frozenset(
         {"exec", "eval", "compile", "__import__", "open", "getattr", "setattr",
@@ -826,10 +834,10 @@ def test_no_new_record_fields_and_surface_invariance(tmp_path, monkeypatch):
 
 
 def test_version_constants_follow_the_bump(tmp_path):
-    """B8: the code-state marker is the EXEC-1B build; SCHEMA_VERSION is
+    """B8: the code-state marker is the exec1b1 build; SCHEMA_VERSION is
     unchanged (no table, no bump — schema_json is the extension
     surface)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-exec1b"
+    assert gh.HARVESTER_VERSION == "0.9.0-exec1b1"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:
@@ -1031,4 +1039,108 @@ def test_rc5_alias_arms_do_not_over_reject(monkeypatch):
     ok, reasons = gh._freshness_io_exec(_record(CODE_UPPER, [pair("abc", "ABC")]))
     assert (ok, reasons) == (True, [])
     assert len(spy.calls) == 1
+
+
+# ================== EXEC-1B-REFINE (R1/F5): allowlist expansion ==================
+# The pilot (qa_qc/reports/EXEC-1B_PILOT_2026-12-12.md, M5) measured 5
+# legitimate programs quarantined for import roots outside the allowlist:
+# 3x time, 1x operator, 1x array. Exactly those three roots joined the set
+# (tkinter — the fourth module seen — stays OUT: GUI capability is unneeded
+# for scored stdin/stdout programs; the decision is documented in the
+# allowlist comment and pinned by the exact-set equality above).
+
+CODE_IMPORT_TIME = "import time\nprint('ok')\n"
+CODE_IMPORT_OPERATOR = "import operator\nprint(operator.add(2, 3))\n"
+CODE_IMPORT_ARRAY = "import array\nprint(sum(array.array('i', [1, 2])))\n"
+
+
+@pytest.mark.parametrize("code", [CODE_IMPORT_TIME, CODE_IMPORT_OPERATOR, CODE_IMPORT_ARRAY])
+def test_refine_allowlist_additions_pass_the_gate(code):
+    """R1 (F5): a program importing each of the three additions clears the
+    pre-gate (no reason) — at the base commit each returned
+    'pre-gate: import of <root> is outside the allowlist'."""
+    assert gh._io_exec_gate_reason(code) is None
+
+
+def test_refine_operator_program_executes_through_real_harness():
+    """R1: deterministic happy path through the REAL harness (no spy):
+    operator.add(2, 3) -> pair input '' / output '5' passes."""
+    ok, reasons = gh._freshness_io_exec(_record(CODE_IMPORT_OPERATOR, [pair("", "5")]))
+    assert (ok, reasons) == (True, [])
+
+
+def test_refine_array_program_executes_through_real_harness():
+    """R1: sum(array.array('i', [1, 2])) -> '3' through the real harness."""
+    ok, reasons = gh._freshness_io_exec(_record(CODE_IMPORT_ARRAY, [pair("", "3")]))
+    assert (ok, reasons) == (True, [])
+
+
+# ================= EXEC-1B-REFINE (R2/F2): SyntaxWarning suppression =================
+# Invalid-escape payloads ("\*", "\s") made the STATIC ast.literal_eval /
+# ast.parse calls leak `<unknown>:N SyntaxWarning` to the console (pilot F2;
+# the child's stderr is captured, so this was analysis noise, not execution).
+# The suppression wraps ONLY the named static calls; every verdict,
+# classification and gate reason is byte-identical before/after — the
+# warning never changed outcomes (literal_eval keeps the backslash and
+# returns the same value; parse succeeds either way).
+
+PAYLOAD_IO_BAD_ESCAPE = "{'input': 'a\\*', 'output': 'b\\s'}"
+PAYLOAD_FN_BAD_ESCAPE = "def test_esc():\n    assert 'a\\*'\n"
+CODE_BAD_ESCAPE_PRINT = 's = input()\nprint("a\\*b")\nprint("c\\sd")\n'
+CODE_BAD_ESCAPE_REJECTED = 'import os\nprint(os.sep)\nprint("a\\*b")\n'
+
+
+def _raw_ast_emits_syntax_warning(source: str, use_literal_eval: bool) -> None:
+    """Non-vacuity: in THIS interpreter the raw static primitives really do
+    warn on an invalid escape (the pilot's noise was measured, not
+    theoretical) — so the suppression below pins live behavior."""
+    with warnings.catch_warnings(record=True) as raw:
+        warnings.simplefilter("always")
+        try:
+            if use_literal_eval:
+                ast.literal_eval(source)
+            else:
+                ast.parse(source)
+        except Exception:
+            pass  # the parse outcome is irrelevant to the warning check
+    assert any(issubclass(w.category, SyntaxWarning) for w in raw), source
+
+
+def test_refine_gate_invalid_escape_leaks_no_syntax_warning():
+    """R2: a payload with invalid escapes through the gate records ZERO
+    SyntaxWarnings, and the reason text is unchanged in BOTH arms (pass
+    and reject) — at the base commit each leaked <unknown>:N warnings."""
+    _raw_ast_emits_syntax_warning(CODE_BAD_ESCAPE_PRINT, use_literal_eval=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        reason_pass = gh._io_exec_gate_reason(CODE_BAD_ESCAPE_PRINT)
+        reason_reject = gh._io_exec_gate_reason(CODE_BAD_ESCAPE_REJECTED)
+    assert reason_pass is None  # valid escapes-only noise; nothing forbidden
+    assert reason_reject == "pre-gate: import of os is outside the allowlist"
+    assert [w.category for w in caught if issubclass(w.category, SyntaxWarning)] == []
+
+
+@pytest.mark.parametrize(
+    "payload,expected,warns_via_literal_eval",
+    [
+        ([PAYLOAD_IO_BAD_ESCAPE], "io_pairs", True),         # literal_eval site
+        ([PAYLOAD_FN_BAD_ESCAPE], "executable_code", False),  # parse + marker site
+    ],
+)
+def test_refine_classifier_invalid_escape_leaks_no_syntax_warning(
+    payload, expected, warns_via_literal_eval
+):
+    """R2: both classifier static sites (ast.literal_eval AND ast.parse)
+    record ZERO SyntaxWarnings for invalid-escape payloads, and the
+    classifications match the pre-suppression behavior exactly. (The
+    def-source payload warns only via ast.parse — literal_eval on it
+    raises SyntaxError before its compile reaches the string constant;
+    the non-vacuity probe follows whichever primitive warns.)"""
+    _raw_ast_emits_syntax_warning(payload[0], use_literal_eval=warns_via_literal_eval)
+    _raw_ast_emits_syntax_warning(payload[0], use_literal_eval=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        verdict = gh.classify_test_payload(payload)
+    assert verdict == expected  # byte-identical to the pre-suppression outcome
+    assert [w.category for w in caught if issubclass(w.category, SyntaxWarning)] == []
 

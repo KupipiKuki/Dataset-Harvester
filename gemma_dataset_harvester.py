@@ -293,6 +293,7 @@ import time
 import tokenize
 import urllib.request
 import uuid
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -932,10 +933,16 @@ SCHEMA_VERSION = 11
 # eligibility change, no schema-version bump (SCHEMA_VERSION stays 11).
 # Blast-radius posture (subprocess + heuristic gate, NOT a security
 # boundary) — see the EXEC-1B block above check_freshness.
+# EXEC-1B-REFINE -> "0.9.0-exec1b1" (owner direction 2026-12-12, pilot
+# findings F2+F5): the io_exec pre-gate import allowlist gains exactly
+# time/operator/array (tkinter stays out — see the allowlist comment),
+# and the static ast.parse / ast.literal_eval calls suppress their
+# SyntaxWarning locally (console noise only, zero verdict change). No
+# other behavior change; schema and harness budgets stay 11/exec1b.
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-exec1b"
+HARVESTER_VERSION = "0.9.0-exec1b1"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -2921,8 +2928,16 @@ def classify_test_payload(unit_tests: List[str]) -> str:
             all_literal_containers = False
             continue
         text = text.strip()
+        # F2 (EXEC-1B-REFINE): the ast primitives compile the text, so a
+        # string literal with an invalid escape sequence emits a
+        # <unknown>:N SyntaxWarning from this STATIC analysis (nothing
+        # executes). Suppression is local to the call and ignores only
+        # SyntaxWarning — the verdict for every input is unchanged (the
+        # warning never altered the parse outcome).
         try:
-            literal = ast.literal_eval(text)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                literal = ast.literal_eval(text)
         except _PAYLOAD_PARSE_ERRORS:
             literal = None
             literal_ok = False
@@ -2939,7 +2954,9 @@ def classify_test_payload(unit_tests: List[str]) -> str:
             all_literal_containers = False
         if not any_executable:
             try:
-                tree = ast.parse(text)
+                with warnings.catch_warnings():  # F2, as above
+                    warnings.simplefilter("ignore", SyntaxWarning)
+                    tree = ast.parse(text)
             except _PAYLOAD_PARSE_ERRORS:
                 tree = None
             if tree is not None and _test_payload_marker_in_tree(tree):
@@ -3158,6 +3175,15 @@ EXEC1B_PAIR_TIMEOUT_SECONDS = 2.0
 # B4 pre-gate sets (HEURISTIC, see the block above). Import roots whose
 # code may run at all: the standard-library no-side-effect staples a
 # Codeforces-style script legitimately needs.
+# EXEC-1B-REFINE (F5, 2026-12-12): the pilot (M5,
+# qa_qc/reports/EXEC-1B_PILOT_2026-12-12.md) measured 5 legitimate
+# programs quarantined for allowlist gaps — 3 importing time, 1
+# operator, 1 array, common competitive-programming stdlib staples —
+# so exactly these three roots are added. tkinter (the fourth module
+# the pilot saw) DELIBERATELY STAYS OUT: a GUI capability is unneeded
+# for scored stdin/stdout programs and its import can touch a display
+# server. The conservative posture is otherwise unchanged: the RC4/RC5
+# arms below stay verbatim and every other rejection class is untouched.
 _IO_EXEC_IMPORT_ALLOWLIST = frozenset(
     {
         "math",
@@ -3173,6 +3199,9 @@ _IO_EXEC_IMPORT_ALLOWLIST = frozenset(
         "typing",
         "random",
         "sys",
+        "time",
+        "operator",
+        "array",
     }
 )
 # ANY syntactic reference to these names is rejected (EXEC-1B iter-3
@@ -3383,7 +3412,12 @@ def _io_exec_gate_reason(full_code: Any) -> Optional[str]:
     if not isinstance(full_code, str):
         return "pre-gate: full_code is not text"
     try:
-        tree = ast.parse(full_code)
+        # F2 (EXEC-1B-REFINE): static parse only — invalid-escape payloads
+        # must not leak a <unknown>:N SyntaxWarning to the console; the
+        # local ignore changes no reason text (parse outcome is identical).
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(full_code)
     except _PAYLOAD_PARSE_ERRORS as exc:
         return f"pre-gate: full_code does not parse ({type(exc).__name__})"
     for node in ast.walk(tree):

@@ -27,7 +27,7 @@ Acceptance coverage (handoff §2):
    bare-flag audit still works (nargs regression guard).
 8. ``--help`` documents the four flags (pre-fix regression proof: this
    whole file fails against 941b520, where --defer-source does not exist).
-9. SCHEMA_VERSION 11 / HARVESTER_VERSION exec1a pins here (the version
+9. SCHEMA_VERSION 11 / HARVESTER_VERSION exec1b1 pins here (the version
    literal moves with every bump; the schema moved 10 to 11 at TOMB-1).
 10. HARDEN-2 crash windows: archive + provenance are written BEFORE any
     view rewrite and the ledger row lands last; a window-A crash (at the
@@ -317,7 +317,7 @@ def test_defer_archive_integrity_matches_ledger_and_sidecar(tmp_path):
     assert sidecar["status"] == "pending-verification"
     assert sidecar["verification_attempts"] == []
     assert sidecar["schema"] == gh.DEFER_PROVENANCE_SCHEMA == "deferred-source.v1"
-    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-exec1b"
+    assert sidecar["harvester_version"] == gh.HARVESTER_VERSION == "0.9.0-exec1b1"
 
 
 def test_defer_provenance_line_map_points_at_the_original_lines(tmp_path):
