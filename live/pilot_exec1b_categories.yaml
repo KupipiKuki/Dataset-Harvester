@@ -38,11 +38,12 @@ harvester:
   license_missing_policy: "allow"
 
   local_llm:
-    # F1 (pilot evidence note): the endpoint now lists the model by its GGUF
-    # file path, not the unsloth alias; the chat endpoint accepted the alias
-    # (7/7 schema calls) but preflight's /models name check requires the
-    # listed ID. Updated for reproducibility.
-    model: "/home/kupipi/.cache/huggingface/hub/models--unsloth--gemma-4-31B-it-GGUF/snapshots/c1ac76e99d5513b141e8adde7288b85c3f9c32ec/gemma-4-31B-it-UD-Q4_K_XL.gguf"
+    # Canonical alias (owner clarification 2026-12-12: the pilot's preflight
+    # model FAIL was an operator launch artifact — the server had been started
+    # by the GGUF direct path, so /models listed the path; the chat endpoint
+    # accepted the alias regardless, 7/7 schema calls). Launch the server with
+    # the alias and preflight passes. See the cycle log PILOT CLARIFICATION.
+    model: "unsloth/gemma-4-31B-it-GGUF:Q4_K_XL"
     base_url: "http://192.168.1.138:9931/v1"
     api_key: "local-no-key"
 
