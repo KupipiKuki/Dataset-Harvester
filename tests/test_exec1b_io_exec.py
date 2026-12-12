@@ -33,7 +33,7 @@ Coverage map:
       direct callers never leak into recordings; INFORMATIONAL ONLY.
 - B7  no new record fields; staging bytes invariant; surface sha; taxonomy
       frozen at 11; SCHEMA_VERSION stays 11.
-- B8  HARVESTER_VERSION == "0.9.0-guard1".
+- B8  HARVESTER_VERSION == "0.9.0-idlock1".
 - REFINE (EXEC-1B-REFINE) F5 allowlist expansion (time/operator/array,
   tkinter stays out) and F2 SyntaxWarning suppression on the static
   ast calls — both pinned at the bottom of this file.
@@ -834,10 +834,10 @@ def test_no_new_record_fields_and_surface_invariance(tmp_path, monkeypatch):
 
 
 def test_version_constants_follow_the_bump(tmp_path):
-    """B8: the code-state marker is the guard1 build; SCHEMA_VERSION is
+    """B8: the code-state marker is the idlock1 build; SCHEMA_VERSION is
     unchanged (no table, no bump — schema_json is the extension
     surface)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-guard1"
+    assert gh.HARVESTER_VERSION == "0.9.0-idlock1"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:

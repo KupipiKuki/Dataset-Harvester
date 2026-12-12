@@ -28,7 +28,16 @@ T5. open/clear are lock-aware (held run lock -> RUN_EXIT_LOCKED, nothing
     release the write levers proceed.
 T6. The frozen 11-status taxonomy gains nothing request-shaped; the
     tombstone rows never appear in harvested_datasets (no coupling).
-T7. HARVESTER_VERSION == "0.9.0-guard1", SCHEMA_VERSION == 11.
+T7. HARVESTER_VERSION == "0.9.0-idlock1", SCHEMA_VERSION == 11.
+T8. ID-LOCKSTEP-1 (TOMB-1 auditor finding 1, owner direction 2026-12-12,
+    cross-repo lockstep with the Corpus Architect): the validator is
+    re.fullmatch, not re.match. Python's `$` inside re.match accepts one
+    trailing newline, so "REQ-2026-12-12-001\n" used to open a tombstone
+    row DISTINCT from the plain id, which a plain-id clear stranded. The
+    newline id is now rejected with no DB/lock file; the plain id, the
+    whitespace shapes and the embedded-newline shapes are pinned around
+    it; and the hazard-closed test proves no stranded newline row is
+    possible.
 
 Every lever case runs through the CLI boundary (``gh.run([...])`` or a
 real subprocess against a tmp config/DB), so the whole file fails against
@@ -173,9 +182,9 @@ def test_request_flags_are_documented_in_help(capsys):
 
 
 def test_version_constants_follow_the_bump(tmp_path):
-    """T7/T1 pins: the code-state marker is the guard1 build and the
+    """T7/T1 pins: the code-state marker is the idlock1 build and the
     schema is v11; a fresh DB stamps user_version 11."""
-    assert gh.HARVESTER_VERSION == "0.9.0-guard1"
+    assert gh.HARVESTER_VERSION == "0.9.0-idlock1"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:
@@ -337,6 +346,97 @@ def test_malformed_clear_preserves_existing_tombstone(tmp_path):
     with pytest.raises(ValueError, match="is not a valid request id"):
         gh.run(["--config", str(cfgp), "--clear-request", "REQ-2026-12-11-1"])
     assert _tombstone_rows(db_path) == before
+
+
+# ================== 3b. ID-LOCKSTEP-1 full-match boundary + hazard (T8)
+
+# The finding-1 shapes. Python's `$` inside re.match accepts ONE trailing
+# newline, so NEWLINE_ID passed the OLD `.match` validator while the plain
+# id and every other padding shape below did not — the pair (plain row,
+# newline row) was storable and a plain-id clear stranded the newline row.
+# The fullmatch validator rejects the whole list; PLAIN_ID alone works.
+PLAIN_ID = "REQ-2026-12-12-001"
+NEWLINE_ID = "REQ-2026-12-12-001\n"
+
+BOUNDARY_REJECTED_IDS = [
+    NEWLINE_ID,                    # trailing newline (the finding-1 shape)
+    "REQ-2026-12-12-001\n\n",      # trailing double newline
+    "REQ-2026-12-12-001\r\n",      # trailing CRLF
+    "REQ-2026-12-12-001 ",         # trailing space
+    "REQ-2026-12-12-001\t",        # trailing tab
+    " REQ-2026-12-12-001",         # leading space
+    "\tREQ-2026-12-12-001",        # leading tab
+    "\nREQ-2026-12-12-001",        # leading newline
+    "REQ-2026-\n12-12-001",        # embedded newline
+    "REQ-\n2026-12-12-001",        # embedded newline (other gap)
+]
+
+
+def test_trailing_newline_id_rejected_before_any_work(tmp_path):
+    """T8: the exact hazard shape — "REQ-...\\n" opened a tombstone row
+    under the old re.match validator. fullmatch rejects it in the pre-work
+    window: ValueError from BOTH write levers, no DB file, no lock file."""
+    db_path = tmp_path / "state-newline.db"
+    cfgp = _yaml(tmp_path, "newline", tmp_path / "out-newline", db_path, ["physics"])
+    with pytest.raises(ValueError, match="is not a valid request id"):
+        gh.run(["--config", str(cfgp), "--open-request", NEWLINE_ID])
+    with pytest.raises(ValueError, match="is not a valid request id"):
+        gh.run(["--config", str(cfgp), "--clear-request", NEWLINE_ID])
+    assert not db_path.exists()
+    assert not _lock_path(db_path).exists()
+
+
+def test_cli_subprocess_trailing_newline_id_exits_1_without_db(tmp_path):
+    """T8: through the REAL CLI the newline id exits 1 with the bounded
+    rejection on stderr and creates no state DB (rc probe)."""
+    db_path = tmp_path / "state-cli-nl.db"
+    cfgp = _yaml(tmp_path, "clinl", tmp_path / "out-clinl", db_path, ["physics"])
+    proc = _cli(cfgp, "--open-request", NEWLINE_ID)
+    assert proc.returncode == 1, proc.stderr
+    assert "is not a valid request id" in proc.stderr
+    assert not db_path.exists()
+
+
+def test_boundary_whitespace_and_embedded_newline_ids_rejected_plain_accepted(
+    tmp_path,
+):
+    """T8 boundary sweep: every padding/embedded-newline shape is rejected
+    BEFORE any config/lock/DB work (no DB file, no lock file), while the
+    plain id is accepted and opens exactly one row."""
+    for idx, bad in enumerate(BOUNDARY_REJECTED_IDS):
+        db_path = tmp_path / f"state-bnd-{idx}.db"
+        cfgp = _yaml(tmp_path, f"bnd{idx}", tmp_path / "out-bnd", db_path,
+                     ["physics"])
+        with pytest.raises(ValueError, match="is not a valid request id"):
+            gh.run(["--config", str(cfgp), "--open-request", bad])
+        assert not db_path.exists()
+        assert not _lock_path(db_path).exists()
+    db_path = tmp_path / "state-bnd-plain.db"
+    cfgp = _yaml(tmp_path, "bndplain", tmp_path / "out-bndplain", db_path,
+                 ["physics"])
+    assert gh.run(["--config", str(cfgp), "--open-request", PLAIN_ID]) == 0
+    assert [row[0] for row in _tombstone_rows(db_path)] == [PLAIN_ID]
+
+
+def test_newline_id_cannot_strand_a_tombstone_row(tmp_path):
+    """T8 hazard closed (TOMB-1 finding 1): open the plain id (ONE row);
+    attempting to OPEN the newline id is rejected — no second, distinct
+    row; attempting to CLEAR by newline id is rejected — the plain row
+    stands; clearing the plain id removes the single row and the table is
+    EMPTY. A stranded newline row is impossible."""
+    db_path = tmp_path / "state-strand.db"
+    cfgp = _yaml(tmp_path, "strand", tmp_path / "out-strand", db_path, ["physics"])
+    assert gh.run(["--config", str(cfgp), "--open-request", PLAIN_ID]) == 0
+    rows = _tombstone_rows(db_path)
+    assert len(rows) == 1 and rows[0][0] == PLAIN_ID
+    with pytest.raises(ValueError, match="is not a valid request id"):
+        gh.run(["--config", str(cfgp), "--open-request", NEWLINE_ID])
+    assert _tombstone_rows(db_path) == rows  # no second row; opened_at intact
+    with pytest.raises(ValueError, match="is not a valid request id"):
+        gh.run(["--config", str(cfgp), "--clear-request", NEWLINE_ID])
+    assert _tombstone_rows(db_path) == rows  # newline clear never reaches DB
+    assert gh.run(["--config", str(cfgp), "--clear-request", PLAIN_ID]) == 0
+    assert _tombstone_rows(db_path) == []  # nothing stranded behind it
 
 
 # ====================================== 4. clear semantics + isolation

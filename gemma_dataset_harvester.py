@@ -955,10 +955,19 @@ SCHEMA_VERSION = 11
 # — so the claim above holds for ALL SIX static sites, pinned by
 # tests/test_static_ast_sites.py. The F2
 # comment wording is precise. No other behavior change; schema stays 11.
+# ID-LOCKSTEP-1 -> "0.9.0-idlock1" (TOMB-1 auditor finding 1, owner
+# direction 2026-12-12, cross-repo lockstep with the Corpus Architect):
+# _validate_request_id now enforces re.fullmatch instead of re.match, so
+# a trailing-newline request id ("REQ-...\n") can no longer open a
+# tombstone row DISTINCT from the plain id (Python's $ inside re.match
+# accepts one trailing newline; a plain-id clear used to strand that
+# row). The shared CA schema pattern keeps its ECMA-portable spelling;
+# the CA documents the full-match contract and pins the jsonschema $
+# artifact. No other behavior change; schema stays 11.
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-guard1"
+HARVESTER_VERSION = "0.9.0-idlock1"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -10210,6 +10219,16 @@ def _recovery_clear_schema_cache(
 # pattern BEFORE any lock/DB work (a malformed id creates no DB file).
 # The levers never touch dataset state rows, staging, the ledgers or the
 # materialized views — per-dataset harvest state is not request state.
+#
+# ID-LOCKSTEP-1 (TOMB-1 auditor finding 1, owner direction 2026-12-12):
+# validation below is re.fullmatch, NOT re.match. Python's `$` inside
+# re.match accepts a single trailing newline, so "REQ-2026-12-12-001\n"
+# and the plain id were DISTINCT stored rows - a plain-id clear stranded
+# the newline row. fullmatch anchors both ends (the `$` stays in the
+# pattern as the SHARED CONTRACT STRING, byte-identical to the CA schema
+# pattern, redundant under fullmatch but kept for the lockstep). A
+# newline-carrying id is now loudly rejected before any lock/DB work, so
+# no stranded newline tombstone row is possible.
 # ---------------------------------------------------------------------------
 _REQUEST_ID_PATTERN = r"^REQ-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{3}$"
 _REQUEST_ID_RE = re.compile(_REQUEST_ID_PATTERN)
@@ -10218,8 +10237,12 @@ _REQUEST_ID_RE = re.compile(_REQUEST_ID_PATTERN)
 def _validate_request_id(flag: str, value: str) -> str:
     """T3: reject a request id that does not match the CA schema pattern
     exactly (bounded single-line message, raised before any lock/DB
-    work). Returns the id unchanged when valid."""
-    if not _REQUEST_ID_RE.match(value):
+    work). ID-LOCKSTEP-1: fullmatch, not match - a trailing newline or
+    any partial match is a malformed id (TOMB-1 finding 1 hazard: under
+    .match a "REQ-...\\n" id opened a tombstone row distinct from the
+    plain id that a plain-id clear could never remove). Returns the id
+    unchanged when valid."""
+    if not _REQUEST_ID_RE.fullmatch(value):
         raise ValueError(
             f'{flag}: "{value}" is not a valid request id - expected the '
             f"Corpus Architect pattern {_REQUEST_ID_PATTERN} "
