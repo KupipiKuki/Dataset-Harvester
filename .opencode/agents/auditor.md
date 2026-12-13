@@ -1,7 +1,7 @@
 ---
-description: Read-only architect/auditor gate for a QAQC-passed engineering task. Returns APPROVE or REJECT with architectural findings. Third model family in the cycle.
+description: Read-only architect/auditor gate for a QAQC-passed engineering task. Returns APPROVE or REJECT with architectural findings. Fourth model family in the cycle (GLM; distinct from architect DeepSeek, coder Qwen, QAQC MiniMax).
 mode: subagent
-model: mistral/deepseek-v4-1-flash-1017
+model: mistral/zai-glm-5-4
 color: "#b0552e"
 permissions:
   - action: edit

@@ -24,20 +24,21 @@ A handoff document is portable: it can be pasted into any capable model, run by 
 human, or attached to a repo bundle. It is also auditable — the issued handoff is
 the record of what was asked.
 
-**Transport status (2026-12-11).** The in-harness rig is active (`.opencode/`;
+**Transport status (2026-12-13).** The in-harness rig is active (`.opencode/`;
 skill `software-engineering`). It executes the same protocol through the
 `architect` -> `coder` -> `qaqc` -> `auditor` subagents. Handoffs remain the
 canonical task contract; the rig adds the delivery mechanism and must satisfy
-every rule in this document. Current roster (owner direction 2026-12-11):
-architect = session model (`alibaba-token-plan/qwen4-max`, Qwen family); coder
+every rule in this document. Current roster (owner direction 2026-12-13, after
+the `alibaba-token-plan` quota was exhausted): architect = session model
+(`opencode-go/deepseek-v4.1-flash`, DeepSeek family); coder
 `opencode-go/qwen3.8-flash` (Qwen family); QAQC `opencode-go/minimax-m3.1-flash`
-(MiniMax family); auditor `mistral/deepseek-v4-1-flash-1017` (DeepSeek family).
-Coder/QAQC/auditor remain three distinct families. Disclosure: the architect and
-coder now share the Qwen family, so the auditor gate is NOT absorbed by the
-architect; it stays with the DeepSeek agent. The previous roster line here
-(2026-12-04: coder qwen3.8-flash / QAQC GLM / auditor mistral-large-latest) had
-drifted from the agent frontmatter and the cycle log; the frontmatter is the
-source of truth and this line now agrees with it.
+(MiniMax family); auditor `mistral/zai-glm-5-4` (GLM family). Four distinct
+families. The auditor gate is NOT absorbed by the architect. The prior line here
+(2026-12-11) recorded the architect on `alibaba-token-plan/qwen4-max` and the
+auditor on DeepSeek; both are superseded — the Alibaba plan is exhausted and the
+auditor moved to GLM so the architect (DeepSeek) and auditor no longer share a
+family. Standing rule: no `alibaba-token-plan` dispatches until restored. The
+agent frontmatter is the source of truth and this line agrees with it.
 
 ---
 
