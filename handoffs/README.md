@@ -32,13 +32,17 @@ every rule in this document. Current roster (owner direction 2026-12-13, after
 the `alibaba-token-plan` quota was exhausted): architect = session model
 (`opencode-go/deepseek-v4.1-flash`, DeepSeek family); coder
 `opencode-go/qwen3.8-flash` (Qwen family); QAQC `opencode-go/minimax-m3.1-flash`
-(MiniMax family); auditor `mistral/zai-glm-5-4` (GLM family). Four distinct
+(MiniMax family); auditor `opencode-go/glm-5.4` (GLM family). Four distinct
 families. The auditor gate is NOT absorbed by the architect. The prior line here
 (2026-12-11) recorded the architect on `alibaba-token-plan/qwen4-max` and the
 auditor on DeepSeek; both are superseded — the Alibaba plan is exhausted and the
 auditor moved to GLM so the architect (DeepSeek) and auditor no longer share a
-family. Standing rule: no `alibaba-token-plan` dispatches until restored. The
-agent frontmatter is the source of truth and this line agrees with it.
+family. The auditor first tried `mistral/zai-glm-5-4`, which the mistral key
+scope (`APIKeyScope.vibe`) rejects; it now runs on `opencode-go/glm-5.4` (same GLM
+family). Provider isolation is therefore absent (all four roles ride
+`opencode-go`), accepted because the four families remain distinct. Standing
+rule: no `alibaba-token-plan` dispatches until restored. The agent frontmatter is
+the source of truth and this line agrees with it.
 
 ---
 

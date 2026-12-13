@@ -25,7 +25,7 @@ The agent frontmatter is the source of truth; this table is the current record.
 | Architect / orchestrator | `architect` (or the session agent) | inherits session model (currently `opencode-go/deepseek-v4.1-flash`, DeepSeek family) | orchestrates; one of four distinct families below |
 | Coder | `coder` | `opencode-go/qwen3.8-flash` (Qwen3.8 Flash) | Qwen family |
 | QAQC | `qaqc` | `opencode-go/minimax-m3.1-flash` (MiniMax M3.1 Flash) | MiniMax family — different from coder |
-| Auditor | `auditor` | `mistral/zai-glm-5-4` (GLM 5.4) | GLM family — different from all three |
+| Auditor | `auditor` | `opencode-go/glm-5.4` (GLM 5.4) | GLM family — different from all three |
 | Independent checker | (spawned ad hoc) | a family outside the cycle, e.g. `mistral/mistral-large-4` (Mistral) | independent of the four |
 
 Cross-family independence coder != QAQC != auditor is the invariant worth preserving
@@ -36,12 +36,16 @@ provider as long as they are different model families.
 `alibaba-token-plan` quota is exhausted, so the earlier recorded architect model
 (`alibaba-token-plan/qwen4-max`) is no longer usable. The architect now runs on the
 actual session model, `opencode-go/deepseek-v4.1-flash` (DeepSeek family), and the
-auditor was **moved off DeepSeek to GLM** (`mistral/zai-glm-5-4`) so the four roles
+auditor was **moved off DeepSeek to GLM** (`opencode-go/glm-5.4`) so the four roles
 are four distinct families: **DeepSeek architect / Qwen coder / MiniMax QAQC / GLM
 auditor**. This is strictly stronger than the prior three-family arrangement. The
-architect must still NOT absorb the auditor gate. Provider isolation: architect,
-coder and QAQC ride `opencode-go`; the auditor rides `mistral`. Standing rule: no
-`alibaba-token-plan` dispatches until the plan is restored. Variant/tier is the
+architect must still NOT absorb the auditor gate. Provider isolation is **absent** —
+all four roles ride `opencode-go` — and that is accepted under the protocol's own
+rule: different model families suffice even when the provider is shared. (The
+`mistral` key is scoped `APIKeyScope.vibe` and rejects its GLM entry
+`mistral/zai-glm-5-4`; catalog-listed is not dispatchable — the same lesson as the
+Alibaba catalog vs quota.) Standing rule: no `alibaba-token-plan` dispatches until
+the plan is restored. Variant/tier is the
 cost-depth dial — use lower variants for gather/coder, never to weaken the auditor
 gate. Where genuine cross-family scepticism matters (adversarial falsification on a
 high-blast-radius task), spawn an independent checker from a family outside the four
