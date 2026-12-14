@@ -1,7 +1,7 @@
 ---
 description: Read-only architect/auditor gate for a QAQC-passed engineering task. Returns APPROVE or REJECT with architectural findings. Fourth model family in the cycle (GLM; distinct from architect DeepSeek, coder Qwen, QAQC MiniMax).
 mode: subagent
-model: opencode-go/glm-5.4
+model: mistral/mistral-large-4
 color: "#b0552e"
 permissions:
   - action: edit

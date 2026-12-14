@@ -23,35 +23,57 @@ The agent frontmatter is the source of truth; this table is the current record.
 | Role | Agent ID | Model | Independence |
 |---|---|---|---|
 | Architect / orchestrator | `architect` (or the session agent) | inherits session model (currently `opencode-go/deepseek-v4.1-flash`, DeepSeek family) | orchestrates; one of four distinct families below |
-| Coder | `coder` | `opencode-go/qwen3.8-flash` (Qwen3.8 Flash) | Qwen family |
-| QAQC | `qaqc` | `opencode-go/minimax-m3.1-flash` (MiniMax M3.1 Flash) | MiniMax family — different from coder |
-| Auditor | `auditor` | `opencode-go/glm-5.4` (GLM 5.4) | GLM family — different from all three |
-| Independent checker | (spawned ad hoc) | a family outside the cycle, e.g. `mistral/mistral-large-4` (Mistral) | independent of the four |
+| Coder (primary) | `coder` | `opencode-go/glm-5.3-flash` (GLM 5.3 Flash — "Mistral-GLM5.3 Flash") | GLM family |
+| QAQC | `qaqc` | `openai/gpt-6-luna` (GPT-6 Luna) | OpenAI family — different from coder |
+| Auditor | `auditor` | `mistral/mistral-large-4` (Mistral Large 4); **preferred path: the Vibe bridge**, `ncm-auditor` alias `mistral-large-4-0` | Mistral family — different from both |
+| Secondary coder / gather | (spawned ad hoc) | `opencode-go/qwen3.8-flash` (Qwen3.8 Flash) | Qwen family — independent of the four |
+
+**Roster (owner direction 2026-12-13, OpenCode quota exhausted → credits):**
+architect **DeepSeek** / coder **GLM 5.3 Flash** / QAQC **GPT-6 Luna** / auditor
+**Mistral Large 4** — four distinct families, each distinct from the architect. The
+architect must NOT absorb the auditor gate.
+
+**Read-only gates may run through the Mistral Vibe bridge** (the sibling repo's
+`workflow.mistral_bridge`; `ncm-mistral` when installed). It dispatches a read-only
+role with a Vibe-configured model, checks tracked Git state before and after, and
+returns a receipt. Use it for the auditor (and optionally QAQC) when OpenCode
+spend should be avoided. Constraints, verified 2026-12-13:
+`ROLES = ("ncm-qaqc", "ncm-auditor", "ncm-delivery")`; it enables **only the
+`read_file` tool**, so it **cannot host a coder**; Vibe is configured with two
+aliases (`mistral-large-4-0`, `mistral-medium-3.5`) — **GPT-6 Luna is not a Vibe
+alias**, so QAQC stays on OpenCode. Commands (from `ncm_platform`):
+
+```powershell
+python -m workflow.mistral_bridge health
+python -m workflow.mistral_bridge dispatch --agent ncm-auditor --model mistral-large-4-0 `
+  --cwd "C:\Git\Corpus Architect" --prompt-file <review-brief.md> --timeout 900 --max-turns 12
+```
+
+Consume the receipt only when `ok` is true and the reported model alias matches;
+read the verdict from `parsed.parsed_json`, and persist the receipt JSON (and the
+brief) as the gate evidence. The bridge writes nothing; the caller retains
+responsibility for evidence validation and the handoff/approval process.
 
 Cross-family independence coder != QAQC != auditor is the invariant worth preserving
 when swapping models. Variant/tier is a cost-depth dial. QAQC and auditor may share a
 provider as long as they are different model families.
 
-**Cause for care (2026-12-13, Alibaba plan exhausted — owner direction).** The
-`alibaba-token-plan` quota is exhausted, so the earlier recorded architect model
-(`alibaba-token-plan/qwen4-max`) is no longer usable. The architect now runs on the
-actual session model, `opencode-go/deepseek-v4.1-flash` (DeepSeek family), and the
-auditor was **moved off DeepSeek to GLM** (`opencode-go/glm-5.4`) so the four roles
-are four distinct families: **DeepSeek architect / Qwen coder / MiniMax QAQC / GLM
-auditor**. This is strictly stronger than the prior three-family arrangement. The
-architect must still NOT absorb the auditor gate. Provider isolation is **absent** —
-all four roles ride `opencode-go` — and that is accepted under the protocol's own
-rule: different model families suffice even when the provider is shared. (The
-`mistral` key is scoped `APIKeyScope.vibe` and rejects its GLM entry
-`mistral/zai-glm-5-4`; catalog-listed is not dispatchable — the same lesson as the
-Alibaba catalog vs quota.) Standing rule: no `alibaba-token-plan` dispatches until
-the plan is restored. Variant/tier is the
-cost-depth dial — use lower variants for gather/coder, never to weaken the auditor
-gate. Where genuine cross-family scepticism matters (adversarial falsification on a
-high-blast-radius task), spawn an independent checker from a family outside the four
-(e.g. `mistral/mistral-large-4`) ad hoc and record it in the task report. Lower-tier
-fetch/gather work may be pushed to a simple Qwen model
-(`opencode-go/qwen3.8-flash`); the architect audits the returned digest against the
+**Cause for care (2026-12-13, quota and key-scope changes).** Earlier the same day
+the Alibaba plan was exhausted (architect moved to the actual session model,
+`opencode-go/deepseek-v4.1-flash`, and the auditor was briefly GLM). The OpenCode
+monthly quota is now exhausted and the account runs on credits, so the roster above
+minimises OpenCode spend: the auditor's preferred path is the **Vibe bridge**
+(Mistral auth, no OpenCode spend), while the coder and QAQC use OpenCode credits
+(GLM 5.3 Flash, GPT-6 Luna) and the secondary coder/gather uses
+`opencode-go/qwen3.8-flash`. The `mistral` OpenCode key is scoped
+`APIKeyScope.vibe` and rejected its GLM entries (`mistral/zai-glm-5-4`,
+`mistral/zai-glm-5-3-flash` unverified), which is why the coder runs GLM via
+`opencode-go` rather than `mistral`. Standing rule: no `alibaba-token-plan`
+dispatches until restored; catalog-listed is not dispatchable. Where genuine
+cross-family scepticism matters (adversarial falsification on a high-blast-radius
+task), spawn an independent checker from a family outside the four ad hoc and
+record it in the task report. Lower-tier fetch/gather work may be pushed to
+`opencode-go/qwen3.8-flash`; the architect audits the returned digest against the
 repo before issuing handoffs.
 
 If the same model must act as both coder and QAQC, the four compensations in

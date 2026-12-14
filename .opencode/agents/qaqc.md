@@ -1,7 +1,7 @@
 ---
 description: Independent verifier for one engineering task. Runs the battery, audits every acceptance criterion firsthand, and returns PASS/FAIL with evidence. Different model family from the coder.
 mode: subagent
-model: opencode-go/minimax-m3.1-flash
+model: openai/gpt-6-luna
 color: "#3b7dd8"
 permissions:
   - action: edit

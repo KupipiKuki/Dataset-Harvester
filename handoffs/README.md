@@ -24,24 +24,31 @@ A handoff document is portable: it can be pasted into any capable model, run by 
 human, or attached to a repo bundle. It is also auditable — the issued handoff is
 the record of what was asked.
 
-**Transport status (2026-12-13).** The in-harness rig is active (`.opencode/`;
-skill `software-engineering`). It executes the same protocol through the
-`architect` -> `coder` -> `qaqc` -> `auditor` subagents. Handoffs remain the
-canonical task contract; the rig adds the delivery mechanism and must satisfy
-every rule in this document. Current roster (owner direction 2026-12-13, after
-the `alibaba-token-plan` quota was exhausted): architect = session model
-(`opencode-go/deepseek-v4.1-flash`, DeepSeek family); coder
-`opencode-go/qwen3.8-flash` (Qwen family); QAQC `opencode-go/minimax-m3.1-flash`
-(MiniMax family); auditor `opencode-go/glm-5.4` (GLM family). Four distinct
-families. The auditor gate is NOT absorbed by the architect. The prior line here
-(2026-12-11) recorded the architect on `alibaba-token-plan/qwen4-max` and the
-auditor on DeepSeek; both are superseded — the Alibaba plan is exhausted and the
-auditor moved to GLM so the architect (DeepSeek) and auditor no longer share a
-family. The auditor first tried `mistral/zai-glm-5-4`, which the mistral key
-scope (`APIKeyScope.vibe`) rejects; it now runs on `opencode-go/glm-5.4` (same GLM
-family). Provider isolation is therefore absent (all four roles ride
-`opencode-go`), accepted because the four families remain distinct. Standing
-rule: no `alibaba-token-plan` dispatches until restored. The agent frontmatter is
+**Transport status (2026-12-13, second roster change).** The in-harness rig is
+active (`.opencode/`; skill `software-engineering`). It executes the same protocol
+through the `architect` -> `coder` -> `qaqc` -> `auditor` subagents. Handoffs
+remain the canonical task contract; the rig adds the delivery mechanism and must
+satisfy every rule in this document. Current roster (owner direction 2026-12-13,
+OpenCode monthly quota exhausted, account running on credits): architect = session
+model (`opencode-go/deepseek-v4.1-flash`, DeepSeek family); **primary coder
+`opencode-go/glm-5.3-flash` (GLM 5.3 Flash, GLM family)**; **QAQC
+`openai/gpt-6-luna` (GPT-6 Luna, OpenAI family)**; **auditor
+`mistral/mistral-large-4` (Mistral Large 4, Mistral family), whose preferred
+dispatch path is the Mistral Vibe bridge** (`ncm-auditor`, Vibe alias
+`mistral-large-4-0`, read-only); **secondary coder / gather
+`opencode-go/qwen3.8-flash` (Qwen family)**. Four distinct families, each distinct
+from the architect; the auditor gate is NOT absorbed by the architect.
+
+Bridge constraints, verified 2026-12-13: `workflow.mistral_bridge` dispenses only
+the read-only roles (`ncm-qaqc`, `ncm-auditor`, `ncm-delivery`), enables **only the
+`read_file` tool**, and checks tracked Git state before and after — so it cannot
+host a coder and its receipt must be gated on `ok` + the reported model alias.
+Vibe currently configures two aliases (`mistral-large-4-0`,
+`mistral-medium-3.5`); **GPT-6 Luna is not a Vibe alias**, so QAQC stays on
+OpenCode. The `mistral` OpenCode key is scoped `APIKeyScope.vibe` and rejected its
+GLM entry `mistral/zai-glm-5-4`, which is why the coder runs GLM via
+`opencode-go` rather than `mistral`. Standing rule: no `alibaba-token-plan`
+dispatches until restored; catalog-listed is not dispatchable. The agent frontmatter is
 the source of truth and this line agrees with it.
 
 ---

@@ -1,7 +1,7 @@
 ---
 description: Implements exactly one engineering task from an issued handoff, with regression tests and evidence. Used by the architect-driven engineering cycle; do not invoke for general coding.
 mode: subagent
-model: opencode-go/qwen3.8-flash
+model: opencode-go/glm-5.3-flash
 color: "#4a9e6b"
 permissions:
   - action: edit
