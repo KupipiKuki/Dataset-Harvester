@@ -26,6 +26,13 @@ param(
 
 $ErrorActionPreference = 'Continue'
 
+# Native `powershell -File` joins a comma-separated -AllowPath array into ONE
+# token (Count=1, "a,b,c"), so no wildcard matches. Normalise by splitting each
+# element on commas; both `-AllowPath 'a','b'` and `-AllowPath 'a,b'` then work.
+$AllowPath = @(
+    $AllowPath | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+)
+
 function Get-Porcelain([string]$r) {
     @(& git -C $r status --porcelain -uall 2>&1) | Where-Object { $_ -and ($_ -notmatch '^warning:') }
 }
