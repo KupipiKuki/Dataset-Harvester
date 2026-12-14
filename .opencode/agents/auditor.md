@@ -1,5 +1,5 @@
 ---
-description: Read-only architect/auditor gate for a QAQC-passed engineering task. Returns APPROVE or REJECT with architectural findings. Fourth model family in the cycle (GLM; distinct from architect DeepSeek, coder Qwen, QAQC MiniMax).
+description: Read-only architect/auditor gate for a QAQC-passed engineering task. Returns APPROVE or REJECT with architectural findings. Primary dispatch is the vibe CLI via qa_qc/vibe_audit.ps1 (Mistral Large 4, read-only); this subagent is a fallback and requires the Mistral API.
 mode: subagent
 model: mistral/mistral-large-4
 color: "#b0552e"

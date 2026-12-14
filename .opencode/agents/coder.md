@@ -1,5 +1,5 @@
 ---
-description: Implements exactly one engineering task from an issued handoff, with regression tests and evidence. Used by the architect-driven engineering cycle; do not invoke for general coding.
+description: Implements exactly one engineering task from an issued handoff, with regression tests and evidence. Primary dispatch is the vibe CLI via qa_qc/vibe_coder.ps1 (GLM 5.3 Flash, bounded write); this subagent is the fallback. Do not invoke for general coding.
 mode: subagent
 model: opencode-go/glm-5.3-flash
 color: "#4a9e6b"

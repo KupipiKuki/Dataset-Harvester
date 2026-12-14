@@ -20,59 +20,70 @@ worktree` (never `git stash`), EOL discipline (CR = 0), evidence under
 
 The agent frontmatter is the source of truth; this table is the current record.
 
-| Role | Agent ID | Model | Independence |
+| Role | Agent ID | Model | Dispatch |
 |---|---|---|---|
-| Architect / orchestrator | `architect` (or the session agent) | inherits session model (currently `opencode-go/deepseek-v4.1-flash`, DeepSeek family) | orchestrates; one of four distinct families below |
-| Coder (primary) | `coder` | `opencode-go/glm-5.3-flash` (GLM 5.3 Flash — "Mistral-GLM5.3 Flash") | GLM family |
-| QAQC | `qaqc` | `openai/gpt-6-luna` (GPT-6 Luna) | OpenAI family — different from coder |
-| Auditor | `auditor` | `mistral/mistral-large-4` (Mistral Large 4); **preferred path: the Vibe bridge**, `ncm-auditor` alias `mistral-large-4-0` | Mistral family — different from both |
-| Secondary coder / gather | (spawned ad hoc) | `opencode-go/qwen3.8-flash` (Qwen3.8 Flash) | Qwen family — independent of the four |
+| Architect / orchestrator | `architect` (or the session agent) | inherits session model (currently `opencode-go/deepseek-v4.1-flash`, DeepSeek family) | subagent orchestrator |
+| Coder (primary) | **not a subagent** | `zai-glm-5-3-flash` (GLM 5.3 Flash) | **`qa_qc/vibe_coder.ps1`** (bounded write) |
+| QAQC | `qaqc` | `openai/gpt-6-luna` (GPT-6 Luna) | subagent (OpenCode credits) |
+| Auditor | **not a subagent** | `mistral-large-4-0` (Mistral Large 4) | **`qa_qc/vibe_audit.ps1`** (read-only) |
+| Secondary coder / gather | (spawned ad hoc) | `opencode-go/qwen3.8-flash` (Qwen3.8 Flash) | subagent |
 
-**Roster (owner direction 2026-12-13, OpenCode quota exhausted → credits):**
-architect **DeepSeek** / coder **GLM 5.3 Flash** / QAQC **GPT-6 Luna** / auditor
-**Mistral Large 4** — four distinct families, each distinct from the architect. The
+**Roster (owner direction 2026-12-13, Mistral API depleted):** the Mistral API
+connection is depleted, so every **Mistral-hosted** model — Mistral Large 4,
+GLM 5.3, GLM 5.3 Flash, DeepSeek V4.1 Flash — is dispatched through the **`vibe`
+CLI** (skill `mistral-cli`), not through an OpenCode provider. Four distinct
+families: architect DeepSeek / coder GLM / QAQC OpenAI / auditor Mistral; the
 architect must NOT absorb the auditor gate.
 
-**Read-only gates may run through the Mistral Vibe bridge** (the sibling repo's
-`workflow.mistral_bridge`; `ncm-mistral` when installed). It dispatches a read-only
-role with a Vibe-configured model, checks tracked Git state before and after, and
-returns a receipt. Use it for the auditor (and optionally QAQC) when OpenCode
-spend should be avoided. Constraints, verified 2026-12-13:
-`ROLES = ("ncm-qaqc", "ncm-auditor", "ncm-delivery")`; it enables **only the
-`read_file` tool**, so it **cannot host a coder**; Vibe is configured with two
-aliases (`mistral-large-4-0`, `mistral-medium-3.5`) — **GPT-6 Luna is not a Vibe
-alias**, so QAQC stays on OpenCode. Commands (from `ncm_platform`):
+**Vibe CLI dispatch (required for the coder and auditor).** Two repo adapters
+implement the skill's contract (`qa_qc/vibe_coder.ps1`, `qa_qc/vibe_audit.ps1`).
+Prompts and evidence live OUTSIDE the checkout
+(`%TEMP%\opencode\vibe\<task>\`), so the tree stays clean and the receipt is
+complete.
 
 ```powershell
-python -m workflow.mistral_bridge health
-python -m workflow.mistral_bridge dispatch --agent ncm-auditor --model mistral-large-4-0 `
-  --cwd "C:\Git\Corpus Architect" --prompt-file <review-brief.md> --timeout 900 --max-turns 12
+# Coder — bounded write. Requires a CLEAN checkout; fails closed unless every
+# changed path matches -AllowPath, at least one path changed, exit 0,
+# outcome=finished, and the observed active_model equals the requested id.
+powershell -NoProfile -File qa_qc\vibe_coder.ps1 `
+  -Repo "C:\Git\Corpus Architect" -PromptFile "$env:TEMP\opencode\vibe\coder-1\brief.md" `
+  -AllowPath 'corpus_architect/**','tests/**','schemas/**','pyproject.toml' `
+  -EvidenceDir "$env:TEMP\opencode\vibe\coder-1" -Model zai-glm-5-3-flash
+
+# Auditor — read-only. Enables only read_file (+ grep); proves the checkout was
+# not modified by comparing a status+binary-diff hash before and after.
+powershell -NoProfile -File qa_qc\vibe_audit.ps1 `
+  -Repo "C:\Git\Corpus Architect" -PromptFile "$env:TEMP\opencode\vibe\audit-1\brief.md" `
+  -EvidenceDir "$env:TEMP\opencode\vibe\audit-1" -Model mistral-large-4-0
 ```
 
-Consume the receipt only when `ok` is true and the reported model alias matches;
-read the verdict from `parsed.parsed_json`, and persist the receipt JSON (and the
-brief) as the gate evidence. The bridge writes nothing; the caller retains
-responsibility for evidence validation and the handoff/approval process.
+Both write `export.json`, `stdout.txt`, `stderr.txt`, and a `gate.json` summary
+(requested/observed model, outcome, stop_reason, cost, usage, session id, changed
+paths, allowlist violations). Treat a run as usable only when `gate.json` reports
+the model match, `outcome: finished`, exit 0, and (for the coder) no allowlist
+violations; for the auditor, `tree_unchanged: true`. The alias collision in the
+Vibe catalog means `zai-glm-5-3-flash` can resolve to the free variant — the
+adapters compare the observed `active_model`, so a mismatch fails closed.
+
+The sibling repo's `workflow.mistral_bridge` (`ncm-mistral`, read-only,
+`ncm-qaqc`/`ncm-auditor`/`ncm-delivery`, aliases `mistral-large-4-0` /
+`mistral-medium-3.5`) remains an alternative for read-only gates; it cannot host
+a coder.
 
 Cross-family independence coder != QAQC != auditor is the invariant worth preserving
 when swapping models. Variant/tier is a cost-depth dial. QAQC and auditor may share a
 provider as long as they are different model families.
 
-**Cause for care (2026-12-13, quota and key-scope changes).** Earlier the same day
-the Alibaba plan was exhausted (architect moved to the actual session model,
-`opencode-go/deepseek-v4.1-flash`, and the auditor was briefly GLM). The OpenCode
-monthly quota is now exhausted and the account runs on credits, so the roster above
-minimises OpenCode spend: the auditor's preferred path is the **Vibe bridge**
-(Mistral auth, no OpenCode spend), while the coder and QAQC use OpenCode credits
-(GLM 5.3 Flash, GPT-6 Luna) and the secondary coder/gather uses
-`opencode-go/qwen3.8-flash`. The `mistral` OpenCode key is scoped
-`APIKeyScope.vibe` and rejected its GLM entries (`mistral/zai-glm-5-4`,
-`mistral/zai-glm-5-3-flash` unverified), which is why the coder runs GLM via
-`opencode-go` rather than `mistral`. Standing rule: no `alibaba-token-plan`
-dispatches until restored; catalog-listed is not dispatchable. Where genuine
-cross-family scepticism matters (adversarial falsification on a high-blast-radius
-task), spawn an independent checker from a family outside the four ad hoc and
-record it in the task report. Lower-tier fetch/gather work may be pushed to
+**Cause for care (2026-12-13, API depletion and quota changes).** Earlier the
+Alibaba plan was exhausted; the OpenCode monthly quota was then exhausted (credits
+remain); and now the **Mistral API is depleted**, so the Mistral-hosted roles run
+on the Vibe CLI subscription instead. The `mistral` OpenCode key was scoped
+`APIKeyScope.vibe` and rejected its GLM entries; catalog-listed is not
+dispatchable. Standing rule: no `alibaba-token-plan` dispatches until restored;
+Mistral-hosted models go through `vibe`. Where genuine cross-family scepticism
+matters (adversarial falsification on a high-blast-radius task), spawn an
+independent checker from a family outside the four ad hoc and record it in the
+task report. Lower-tier fetch/gather work may be pushed to
 `opencode-go/qwen3.8-flash`; the architect audits the returned digest against the
 repo before issuing handoffs.
 
