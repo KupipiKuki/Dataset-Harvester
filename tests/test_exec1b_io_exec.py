@@ -14,11 +14,13 @@ Coverage map:
       process half is the base-worktree harness in the coder report).
 - B2  non-io_pairs payloads pass through (True, []) with ZERO subprocess
       spawn (spy-pinned, all four other classes).
-- B3  constants pinned; the actual subprocess call shape: [sys.executable,
-      -I, -B, script], minimal scrubbed env (SYSTEMROOT-only on Windows,
-      empty elsewhere), cwd = the isolated temp dir, newline-appended stdin,
-      per-pair timeout cap; real child proves -I interpreter flags; temp
-      dirs removed after every record.
+- B3  constants pinned (EXEC-1B-BATCH: the record budget is the SOLE
+      bound — the per-pair constant is GONE); the actual subprocess call
+      shape: [sys.executable, -I, -B, driver.py, candidate.py,
+      inputs.json] — ONE child per record — minimal scrubbed env
+      (SYSTEMROOT-only on Windows, empty elsewhere), cwd = the isolated
+      temp dir, DEVNULL stdin, record-budget timeout; real child proves
+      -I interpreter flags; temp dirs removed after every record.
 - B4  static pre-gate: every rejection family, "pre-gate: " reason prefix,
       zero execution (spy), and the would-write payload leaves NO file.
       Iteration-2 RC4 arms pinned here: .modules attribute rejection,
@@ -33,7 +35,14 @@ Coverage map:
       direct callers never leak into recordings; INFORMATIONAL ONLY.
 - B7  no new record fields; staging bytes invariant; surface sha; taxonomy
       frozen at 11; SCHEMA_VERSION stays 11.
-- B8  HARVESTER_VERSION == "0.9.0-idlock1".
+- B8  HARVESTER_VERSION == "0.9.0-exec1b2".
+- BATCH (EXEC-1B-BATCH, owner decision 2026-12-14): one child per
+      record runs all pairs through the fixed in-process driver; the
+      JSONL protocol, per-pair fresh globals/builtins/stdio, exit
+      semantics, argv/stdin per pair, expected-outputs-never-in-child,
+      the frame/introspection gate arm, batch timeout semantics (partial
+      stdout kept, timeouts counted) and the zero-budget pre-spawn
+      guard are pinned in the EXEC-1B-BATCH section at the bottom.
 - REFINE (EXEC-1B-REFINE) F5 allowlist expansion (time/operator/array,
   tkinter stays out) and F2 SyntaxWarning suppression on the static
   ast calls — both pinned at the bottom of this file.
@@ -170,18 +179,53 @@ def _record(code: str, payload: List[str]) -> Dict[str, Any]:
     return {"full_code": code, "unit_tests": payload}
 
 
-class _RunSpy:
-    """Stands in for subprocess.run: records every call, never spawns."""
+def _proto(results: List[Dict[str, Any]]) -> bytes:
+    """The child's JSONL protocol payload for a per-pair spec (the
+    batched driver's real-stdout shape: one {"index", "returncode",
+    "stdout", "stderr"} object per completed pair)."""
+    return b"".join(
+        (
+            json.dumps(
+                {
+                    "index": index,
+                    "returncode": item.get("returncode", 0),
+                    "stdout": item.get("stdout", ""),
+                    "stderr": item.get("stderr", ""),
+                }
+            )
+            + "\n"
+        ).encode("utf-8")
+        for index, item in enumerate(results)
+    )
 
-    def __init__(self, stdout: bytes = b"", returncode: int = 0):
+
+class _RunSpy:
+    """Stands in for subprocess.run: records every call, never spawns.
+
+    EXEC-1B-BATCH shape: the child's stdout is the JSONL protocol, so
+    the spy builds it from a per-pair spec (`results`); `raw_stdout`
+    overrides the built protocol verbatim (malformed-line tests)."""
+
+    def __init__(
+        self,
+        results: Optional[List[Dict[str, Any]]] = None,
+        raw_stdout: Optional[bytes] = None,
+        returncode: int = 0,
+    ):
         self.calls: List[Dict[str, Any]] = []
-        self.stdout = stdout
+        self.results = results
+        self.raw_stdout = raw_stdout
         self.returncode = returncode
 
     def __call__(self, args, **kwargs):
         self.calls.append({"args": list(args), "kwargs": kwargs})
+        payload = (
+            self.raw_stdout
+            if self.raw_stdout is not None
+            else _proto(self.results if self.results is not None else [])
+        )
         return subprocess_mod.CompletedProcess(
-            args=args, returncode=self.returncode, stdout=self.stdout, stderr=b""
+            args=args, returncode=self.returncode, stdout=payload, stderr=b""
         )
 
 
@@ -283,7 +327,9 @@ def test_b3_constants_are_pinned():
     """B3: constants named and documented; the tests below monkeypatch
     them small — production defaults must not drift silently."""
     assert gh.EXEC1B_RECORD_BUDGET_SECONDS == 10.0
-    assert gh.EXEC1B_PAIR_TIMEOUT_SECONDS == 2.0
+    # EXEC-1B-BATCH: the per-pair timeout constant is GONE — the record
+    # budget is the sole wall-clock bound.
+    assert not hasattr(gh, "EXEC1B_PAIR_TIMEOUT_SECONDS")
     assert gh._IO_EXEC_IMPORT_ALLOWLIST == frozenset(
         {"math", "re", "string", "collections", "itertools", "functools", "heapq",
          "bisect", "decimal", "fractions", "typing", "random", "sys",
@@ -298,6 +344,13 @@ def test_b3_constants_are_pinned():
     assert gh._IO_EXEC_FORBIDDEN_MODULES == frozenset(
         {"os", "subprocess", "socket", "shutil", "pathlib", "ctypes", "importlib",
          "io", "builtins", "signal", "multiprocessing", "threading"}
+    )
+    # EXEC-1B-BATCH (B5): the co-residence hardening set — frame and
+    # introspection attribute names, pinned exactly.
+    assert gh._IO_EXEC_FORBIDDEN_ATTRS == frozenset(
+        {"_getframe", "_current_frames", "settrace", "setprofile",
+         "f_globals", "f_locals", "f_builtins", "f_back",
+         "gi_frame", "cr_frame", "ag_frame", "tb_frame"}
     )
     assert gh.EXEC1B_STAT_KEYS == (
         "records_attempted", "records_passed", "records_failed", "pairs_total",
@@ -390,10 +443,9 @@ def test_crash_nonzero_exit_fails():
 
 def test_timeout_with_tiny_budget_fails(monkeypatch):
     """B5/B9: monkeypatched tiny budget -> bounded timeout verdict; the
-    real child is killed and reaped by subprocess.run (no orphan — the
-    next test pins the absence of leftover children)."""
+    real child is killed and reaped by subprocess.run at the record cap
+    (no orphan — the next test pins the absence of leftover children)."""
     monkeypatch.setattr(gh, "EXEC1B_RECORD_BUDGET_SECONDS", 1.5)
-    monkeypatch.setattr(gh, "EXEC1B_PAIR_TIMEOUT_SECONDS", 1.0)
     gh._io_exec_stats_begin()
     ok, reasons = gh._freshness_io_exec(_record(CODE_BUSY, [pair("a", "a")]))
     stats = gh._io_exec_stats_end()
@@ -427,7 +479,6 @@ def test_timeout_leaves_no_orphan_child(monkeypatch):
     if cmd is None:
         pytest.skip("no process-census tool (powershell/ps) on this host")
     monkeypatch.setattr(gh, "EXEC1B_RECORD_BUDGET_SECONDS", 1.0)
-    monkeypatch.setattr(gh, "EXEC1B_PAIR_TIMEOUT_SECONDS", 0.5)
     ok, reasons = gh._freshness_io_exec(_record(CODE_BUSY, [pair("a", "a")]))
     assert ok is False and "timed out" in reasons[0]
     census = subprocess_mod.run(cmd, capture_output=True, text=True, timeout=60)
@@ -435,15 +486,18 @@ def test_timeout_leaves_no_orphan_child(monkeypatch):
 
 
 def test_budget_exhaustion_names_pairs_completed_and_never_spawns(monkeypatch):
-    """B3: budget exhaustion -> (False, [bounded reason naming
-    completed/total]) with ZERO spawns."""
+    """B3: zero budget -> the pre-spawn guard fails the record with
+    (False, [bounded reason naming completed/total]) with ZERO spawns
+    and ZERO writes (no temp dir is ever created)."""
     monkeypatch.setattr(gh, "EXEC1B_RECORD_BUDGET_SECONDS", 0.0)
     spy = _spy_subprocess(monkeypatch)
+    created = _spy_mkdtemp(monkeypatch)
     ok, reasons = gh._freshness_io_exec(
         _record(CODE_UPPER, [pair("a", "A"), pair("b", "B"), pair("c", "C")])
     )
     assert ok is False
     assert spy.calls == []
+    assert created == []
     assert "0/3" in reasons[0] and "budget" in reasons[0]
 
 
@@ -494,7 +548,7 @@ def test_gate_rejection_leaves_no_file_and_no_stats_pairs(tmp_path, monkeypatch)
 
 def test_allowed_imports_pass_the_gate(monkeypatch):
     """Positive control: the allowlist is real — sys/math programs run."""
-    spy = _spy_subprocess(monkeypatch, stdout=b"ok\n")
+    spy = _spy_subprocess(monkeypatch, results=[{"stdout": "ok\n"}])
     ok, reasons = gh._freshness_io_exec(_record(CODE_LOOP_ARGV, [pair("a", "ok")]))
     assert (ok, reasons) == (True, [])
     assert len(spy.calls) == 1
@@ -539,7 +593,7 @@ def test_rc4_hardening_does_not_over_reject_legitimate_program(monkeypatch):
     reads stdin and touches math / sys attributes still clears the
     hardened gate and executes (one bounded spawn)."""
     assert gh._io_exec_gate_reason(CODE_LEGIT_PROGRAM) is None
-    spy = _spy_subprocess(monkeypatch, stdout=b"9 3 3\n")
+    spy = _spy_subprocess(monkeypatch, results=[{"stdout": "9 3 3\n"}])
     ok, reasons = gh._freshness_io_exec(_record(CODE_LEGIT_PROGRAM, [pair("9", "9 3 3")]))
     assert (ok, reasons) == (True, [])
     assert len(spy.calls) == 1
@@ -549,17 +603,27 @@ def test_rc4_hardening_does_not_over_reject_legitimate_program(monkeypatch):
 
 
 def test_subprocess_call_shape_env_and_cwd(monkeypatch):
-    """The ACTUAL call the harness makes (B3/B9 spy probe): argv, minimal
-    scrubbed env, isolated cwd = script dir, newline-appended stdin
-    bytes, bounded per-pair timeout, capture_output."""
-    spy = _spy_subprocess(monkeypatch, stdout=b"ABC\n")
+    """The ACTUAL call the harness makes (B3/B9 spy probe, EXEC-1B-BATCH
+    forced pin): ONE child per record with the driver argv
+    [sys.executable, -I, -B, driver.py, candidate.py, inputs.json],
+    minimal scrubbed env (SYSTEMROOT-only on Windows, empty elsewhere),
+    isolated cwd = the temp dir, DEVNULL stdin (the pair inputs ride in
+    inputs.json, not the pipe), capture_output, and the RECORD budget as
+    the sole timeout (the per-pair constant is gone)."""
+    spy = _spy_subprocess(monkeypatch, results=[{"stdout": "ABC\n"}])
     ok, reasons = gh._freshness_io_exec(_record(CODE_UPPER, [pair("abc", "ABC")]))
     assert (ok, reasons) == (True, [])
     assert len(spy.calls) == 1
     call = spy.calls[0]
     assert call["args"][:3] == [sys.executable, "-I", "-B"]
-    script = call["args"][3]
-    assert script.endswith("candidate.py")
+    driver = call["args"][3]
+    candidate = call["args"][4]
+    inputs = call["args"][5]
+    assert driver.endswith("driver.py") and candidate.endswith("candidate.py")
+    assert inputs.endswith("inputs.json")
+    assert (
+        Path(driver).parent == Path(candidate).parent == Path(inputs).parent
+    )
     kw = call["kwargs"]
     # env: Windows SYSTEMROOT only; every other platform empty.
     if sys.platform.startswith("win"):
@@ -567,12 +631,13 @@ def test_subprocess_call_shape_env_and_cwd(monkeypatch):
         assert kw["env"]["SYSTEMROOT"]
     else:
         assert kw["env"] == {}
-    assert kw["cwd"] == str(Path(script).parent)
+    assert kw["cwd"] == str(Path(driver).parent)
     assert kw["cwd"] != str(Path.cwd())
     assert str(Path(kw["cwd"]).name).startswith("gemma-exec1b-")
-    assert kw["input"] == b"abc\n"
+    assert kw["stdin"] is subprocess_mod.DEVNULL
+    assert "input" not in kw  # pair inputs ride in inputs.json, not stdin
     assert kw["capture_output"] is True
-    assert 0 < kw["timeout"] <= gh.EXEC1B_PAIR_TIMEOUT_SECONDS
+    assert kw["timeout"] == gh.EXEC1B_RECORD_BUDGET_SECONDS
 
 
 def test_real_child_observes_isolated_interpreter_flags():
@@ -596,7 +661,7 @@ def test_temp_dirs_are_removed_after_records(monkeypatch):
         return d
 
     monkeypatch.setattr(gh.tempfile, "mkdtemp", _spy_mkdtemp)
-    _spy_subprocess(monkeypatch, stdout=b"ABC\n")
+    _spy_subprocess(monkeypatch, results=[{"stdout": "ABC\n"}])
     gh._freshness_io_exec(_record(CODE_UPPER, [pair("abc", "ABC")]))  # executes (spy)
     gh._freshness_io_exec(_record(CODE_IMPORT_OS, [pair("a", "a")]))  # gate: no dir
     assert len(created) == 1
@@ -834,10 +899,10 @@ def test_no_new_record_fields_and_surface_invariance(tmp_path, monkeypatch):
 
 
 def test_version_constants_follow_the_bump(tmp_path):
-    """B8: the code-state marker is the idlock1 build; SCHEMA_VERSION is
-    unchanged (no table, no bump — schema_json is the extension
-    surface)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-idlock1"
+    """B8: the code-state marker is the exec1b2 build (EXEC-1B-BATCH);
+    SCHEMA_VERSION is unchanged (no table, no bump — schema_json is the
+    extension surface)."""
+    assert gh.HARVESTER_VERSION == "0.9.0-exec1b2"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:
@@ -1035,7 +1100,7 @@ def test_rc5_alias_arms_do_not_over_reject(monkeypatch):
     assert gh._io_exec_gate_reason("import re\np = re.compile\nprint(p)\n").startswith(
         "pre-gate: reference to forbidden callable attribute '.compile'"
     )
-    spy = _spy_subprocess(monkeypatch, stdout=b"ABC\n")
+    spy = _spy_subprocess(monkeypatch, results=[{"stdout": "ABC\n"}])
     ok, reasons = gh._freshness_io_exec(_record(CODE_UPPER, [pair("abc", "ABC")]))
     assert (ok, reasons) == (True, [])
     assert len(spy.calls) == 1
@@ -1191,4 +1256,258 @@ def test_guard_flag1_run_record_leaks_no_syntax_warning():
         ok, reasons = gh._freshness_io_exec(_record(CODE_UPPER, [PAYLOAD_IO_BAD_ESCAPE]))
     assert ok is False and len(reasons) == 1 and "pair 0" in reasons[0]
     assert [w.category for w in caught if issubclass(w.category, SyntaxWarning)] == []
+
+
+# ============ EXEC-1B-BATCH: the batched in-process driver (B1-B8) ============
+# Owner decision 2026-12-14 (design record handoffs/EXEC-1B-BATCH_design.md):
+# ONE child per record runs every pair of that record through the fixed
+# in-process driver (candidate.py + driver.py + inputs.json in the
+# per-record temp dir; JSONL protocol on the child's real stdout). The
+# pins below cover the batched shape: spawn count + driver argv, per-
+# pair isolation (fresh globals/builtins/stdio), exit semantics,
+# argv/stdin per pair, expected-outputs-never-in-child, the frame-attr
+# gate arm, batch timeout semantics (partial stdout kept) and the
+# zero-budget pre-spawn guard.
+
+CODE_MUTATE_BUILTINS = (
+    "s = input()\n"
+    "if s == 'poison':\n"
+    "    __builtins__['print'] = lambda *a, **k: None\n"
+    "else:\n"
+    "    print('real print survived')\n"
+)
+CODE_STDIO_MUTATE = (
+    "import sys\n"
+    "s = input()\n"
+    "if s == 'redirect':\n"
+    "    sys.stdout = sys.stderr\n"
+    "print('visible')\n"
+)
+CODE_EXIT_OK = "import sys\nsys.exit(0)\n"
+CODE_EXIT_NONE = "import sys\nsys.exit()\n"
+CODE_EXIT_ONE = "import sys\nprint('partial')\nsys.exit(1)\n"
+CODE_ARGV_STDIN = (
+    "import sys\n"
+    "assert sys.argv == [__file__], sys.argv\n"
+    "print(input().upper())\n"
+)
+CODE_BUSY_SECOND = (
+    "s = input()\n"
+    "if s == 'hang':\n"
+    "    while True:\n"
+    "        pass\n"
+    "print('done')\n"
+)
+
+
+def test_batch_one_child_per_record_and_driver_argv(monkeypatch):
+    """B1/B6(1): a 3-pair record spawns EXACTLY ONE child (the batched
+    driver runs every pair in-process; the v1 harness spawned three),
+    and the argv is the driver shape: [sys.executable, -I, -B,
+    driver.py, candidate.py, inputs.json] from one temp dir."""
+    results = [{"stdout": "A\n"}, {"stdout": "B\n"}, {"stdout": "C\n"}]
+    spy = _spy_subprocess(monkeypatch, results=results)
+    ok, reasons = gh._freshness_io_exec(
+        _record(CODE_UPPER, [pair("a", "A"), pair("b", "B"), pair("c", "C")])
+    )
+    assert (ok, reasons) == (True, [])
+    assert len(spy.calls) == 1  # ONE child per record, not one per pair
+    args = spy.calls[0]["args"]
+    assert args[:3] == [sys.executable, "-I", "-B"]
+    assert args[3].endswith("driver.py")
+    assert args[4].endswith("candidate.py")
+    assert args[5].endswith("inputs.json")
+    assert Path(args[3]).parent == Path(args[4]).parent == Path(args[5]).parent
+
+
+def test_batch_per_pair_builtins_isolation():
+    """B2/B6(2): a pair that poisons a builtin through __builtins__ (the
+    one route a fresh GLOBALS dict alone does not stop) cannot affect
+    the next pair — every pair runs with a FRESH __builtins__ copy."""
+    ok, reasons = gh._freshness_io_exec(
+        _record(
+            CODE_MUTATE_BUILTINS,
+            [pair("poison", ""), pair("clean", "real print survived")],
+        )
+    )
+    assert (ok, reasons) == (True, [])
+
+
+def test_batch_per_pair_stdio_restore():
+    """B2/B6(2): a pair that rebinds sys.stdout (to stderr here) cannot
+    affect the next pair's capture — the driver restores stdio per pair
+    and the protocol rides the REAL stdout."""
+    ok, reasons = gh._freshness_io_exec(
+        _record(CODE_STDIO_MUTATE, [pair("redirect", ""), pair("keep", "visible")])
+    )
+    assert (ok, reasons) == (True, [])
+
+
+def test_batch_sys_exit_zero_passes_and_one_fails():
+    """B2/B6(3): sys.exit(0) and sys.exit() (None -> 0) complete their
+    pair with code 0 (record FRESH); sys.exit(1) fails the record with
+    the bounded exited reason naming pair 0 and the code."""
+    ok, reasons = gh._freshness_io_exec(_record(CODE_EXIT_OK, [pair("a", "")]))
+    assert (ok, reasons) == (True, [])
+    ok, reasons = gh._freshness_io_exec(_record(CODE_EXIT_NONE, [pair("a", "")]))
+    assert (ok, reasons) == (True, [])
+    ok, reasons = gh._freshness_io_exec(_record(CODE_EXIT_ONE, [pair("a", "partial")]))
+    assert ok is False and len(reasons) == 1
+    assert "pair 0" in reasons[0] and "exited 1" in reasons[0]
+
+
+def test_batch_argv_and_stdin_per_pair():
+    """B2/B6(4): every pair sees sys.argv == [candidate_path] (asserted
+    against __file__ inside the candidate) and reads its OWN stdin via
+    input() — two pairs prove both are per-pair, not process-wide."""
+    ok, reasons = gh._freshness_io_exec(
+        _record(CODE_ARGV_STDIN, [pair("abc", "ABC"), pair("x y", "X Y")])
+    )
+    assert (ok, reasons) == (True, [])
+
+
+def test_batch_expected_outputs_never_enter_the_child(monkeypatch):
+    """B1/B6(5): the pair INPUTS ride into the child (inputs.json) — the
+    EXPECTED outputs stay in the parent: the secret expected string
+    appears in NEITHER inputs.json, NOR the fixed driver source, NOR
+    the spawn argv (read from disk at spawn time, before cleanup)."""
+    secret = "TOPSECRET-EXPECTED-7f3a"
+    seen: Dict[str, Any] = {}
+
+    def _capture_run(args, **kwargs):
+        seen["args"] = list(args)
+        seen["inputs"] = Path(args[5]).read_text(encoding="utf-8")
+        seen["driver"] = Path(args[3]).read_text(encoding="utf-8")
+        return subprocess_mod.CompletedProcess(
+            args=list(args),
+            returncode=0,
+            stdout=_proto([{"stdout": secret + "\n"}]),
+            stderr=b"",
+        )
+
+    monkeypatch.setattr(gh.subprocess, "run", _capture_run)
+    ok, reasons = gh._freshness_io_exec(_record(CODE_UPPER, [pair("abc", secret)]))
+    assert (ok, reasons) == (True, [])
+    data = json.loads(seen["inputs"])
+    assert data == ["abc"]  # the pair INPUT only — no output key anywhere
+    assert "output" not in seen["inputs"]
+    assert secret not in seen["inputs"]
+    assert secret not in seen["driver"]
+    assert all(secret not in part for part in seen["args"])
+
+
+@pytest.mark.parametrize(
+    "code,attr",
+    [
+        ("import sys\nf = sys._getframe(0)\nprint(f)\n", "_getframe"),
+        ("import sys\nprint(sys._current_frames())\n", "_current_frames"),
+        ("import sys\nsys.settrace(None)\nprint('ok')\n", "settrace"),
+        ("import sys\nsys.setprofile(None)\nprint('ok')\n", "setprofile"),
+        ("v = obj.f_globals\nprint(v)\n", "f_globals"),
+        ("v = obj.f_locals\nprint(v)\n", "f_locals"),
+        ("v = obj.f_builtins\nprint(v)\n", "f_builtins"),
+        ("v = obj.f_back\nprint(v)\n", "f_back"),
+        ("v = gen.gi_frame\nprint(v)\n", "gi_frame"),
+        ("v = coro.cr_frame\nprint(v)\n", "cr_frame"),
+        ("v = ag.ag_frame\nprint(v)\n", "ag_frame"),
+        ("v = tb.tb_frame\nprint(v)\n", "tb_frame"),
+    ],
+)
+def test_batch_gate_rejects_frame_introspection_attributes(monkeypatch, code, attr):
+    """B5/B6(6): every frame/introspection attribute name — over ANY
+    receiver, called or not — is rejected by the pre-gate with ZERO
+    execution and ZERO writes (the co-residence hardening; non-vacuity:
+    the pre-BATCH gate returned None for every payload here)."""
+    assert attr in gh._IO_EXEC_FORBIDDEN_ATTRS
+    assert gh._io_exec_gate_reason(code) is not None
+    spy = _spy_subprocess(monkeypatch)
+    created = _spy_mkdtemp(monkeypatch)
+    ok, reasons = gh._freshness_io_exec(_record(code, [pair("a", "a")]))
+    assert ok is False
+    assert reasons[0].startswith("pre-gate: ") and attr in reasons[0]
+    assert spy.calls == []
+    assert created == []
+
+
+def test_batch_timeout_counts_one_and_names_first_missing_pair(monkeypatch):
+    """B3/B6(7): a hanging batch is killed at the record cap: the stats
+    count timeouts == 1 and the bounded reason names the budget, the
+    first pair without a result, and completed/total."""
+    monkeypatch.setattr(gh, "EXEC1B_RECORD_BUDGET_SECONDS", 1.5)
+    gh._io_exec_stats_begin()
+    ok, reasons = gh._freshness_io_exec(
+        _record(CODE_BUSY, [pair("a", "A"), pair("b", "B")])
+    )
+    stats = gh._io_exec_stats_end()
+    assert ok is False and len(reasons) == 1
+    assert "timed out" in reasons[0]
+    assert "pair 0" in reasons[0] and "0/2" in reasons[0]
+    assert stats["timeouts"] == 1
+    assert stats["records_attempted"] == 1 and stats["records_failed"] == 1
+    assert stats["pairs_total"] == 2 and stats["pairs_matched"] == 0
+
+
+def test_batch_timeout_keeps_completed_pairs_partial_stdout(monkeypatch):
+    """B3: the record-level timeout KEEPS the partial stdout — a pair
+    that completed (and flushed its protocol line) before the cap still
+    evaluates, and the FIRST pair without a result is the failure
+    point (pair 1 here, after 1/2 completed)."""
+    monkeypatch.setattr(gh, "EXEC1B_RECORD_BUDGET_SECONDS", 1.5)
+    gh._io_exec_stats_begin()
+    ok, reasons = gh._freshness_io_exec(
+        _record(CODE_BUSY_SECOND, [pair("a", "done"), pair("hang", "done")])
+    )
+    stats = gh._io_exec_stats_end()
+    assert ok is False and len(reasons) == 1
+    assert "timed out" in reasons[0]
+    assert "1/2" in reasons[0] and "pair 1" in reasons[0]
+    assert stats["timeouts"] == 1
+    assert stats["pairs_matched"] == 1  # pair 0 evaluated from partial stdout
+
+
+@pytest.mark.parametrize("budget", [0.0, -1.0])
+def test_batch_zero_or_negative_budget_zero_spawns_zero_writes(monkeypatch, budget):
+    """B3/B6(8): a non-positive budget fails the record through the
+    pre-spawn guard — ZERO spawns, ZERO writes (no temp dir), bounded
+    reason naming 0/N + budget."""
+    monkeypatch.setattr(gh, "EXEC1B_RECORD_BUDGET_SECONDS", budget)
+    spy = _spy_subprocess(monkeypatch)
+    created = _spy_mkdtemp(monkeypatch)
+    ok, reasons = gh._freshness_io_exec(
+        _record(CODE_UPPER, [pair("a", "A"), pair("b", "B")])
+    )
+    assert ok is False
+    assert spy.calls == []
+    assert created == []
+    assert "0/2" in reasons[0] and "budget" in reasons[0]
+
+
+def test_batch_protocol_malformed_lines_ignored(monkeypatch):
+    """B4: malformed protocol lines and out-of-range indices are
+    ignored; the affected pair counts as missing and the CHILD-EXIT
+    reason (not a timeout) names the first missing pair."""
+    raw = (
+        b"this is not json\n"
+        + (
+            json.dumps(
+                {"index": 99, "returncode": 0, "stdout": "X\n", "stderr": ""}
+            )
+            + "\n"
+        ).encode("utf-8")
+        + (
+            json.dumps(
+                {"index": 1, "returncode": 0, "stdout": "B\n", "stderr": ""}
+            )
+            + "\n"
+        ).encode("utf-8")
+        + b'{"index": 0, "returncode": '  # truncated JSON, no newline
+    )
+    spy = _spy_subprocess(monkeypatch, raw_stdout=raw)
+    ok, reasons = gh._freshness_io_exec(
+        _record(CODE_UPPER, [pair("a", "A"), pair("b", "B")])
+    )
+    assert len(spy.calls) == 1
+    assert ok is False and len(reasons) == 1
+    assert "child exited" in reasons[0]
+    assert "pair 0" in reasons[0] and "0/2" in reasons[0]
 

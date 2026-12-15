@@ -28,7 +28,7 @@ T5. open/clear are lock-aware (held run lock -> RUN_EXIT_LOCKED, nothing
     release the write levers proceed.
 T6. The frozen 11-status taxonomy gains nothing request-shaped; the
     tombstone rows never appear in harvested_datasets (no coupling).
-T7. HARVESTER_VERSION == "0.9.0-idlock1", SCHEMA_VERSION == 11.
+T7. HARVESTER_VERSION == "0.9.0-exec1b2", SCHEMA_VERSION == 11.
 T8. ID-LOCKSTEP-1 (TOMB-1 auditor finding 1, owner direction 2026-12-12,
     cross-repo lockstep with the Corpus Architect): the validator is
     re.fullmatch, not re.match. Python's `$` inside re.match accepts one
@@ -184,7 +184,7 @@ def test_request_flags_are_documented_in_help(capsys):
 def test_version_constants_follow_the_bump(tmp_path):
     """T7/T1 pins: the code-state marker is the idlock1 build and the
     schema is v11; a fresh DB stamps user_version 11."""
-    assert gh.HARVESTER_VERSION == "0.9.0-idlock1"
+    assert gh.HARVESTER_VERSION == "0.9.0-exec1b2"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:

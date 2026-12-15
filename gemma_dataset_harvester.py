@@ -289,7 +289,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 import tokenize
 import urllib.request
 import uuid
@@ -964,10 +963,26 @@ SCHEMA_VERSION = 11
 # row). The shared CA schema pattern keeps its ECMA-portable spelling;
 # the CA documents the full-match contract and pins the jsonschema $
 # artifact. No other behavior change; schema stays 11.
+# EXEC-1B-BATCH -> "0.9.0-exec1b2" (owner decision 2026-12-14, EXEC-1B
+# stage B iteration F4, design record
+# handoffs/EXEC-1B-BATCH_design.md): the per-pair Python child spawn is
+# replaced by a BATCHED IN-PROCESS DRIVER — ONE child per record runs
+# every pair of that record (candidate.py + fixed driver.py +
+# inputs.json in the per-record temp dir; JSONL protocol on the child's
+# real stdout; expected outputs stay in the parent).
+# EXEC1B_PAIR_TIMEOUT_SECONDS is REMOVED: the 10 s
+# EXEC1B_RECORD_BUDGET_SECONDS is the sole bound (the zero-budget
+# pre-spawn guard keeps its zero-writes/zero-spawns contract). Per-pair
+# isolation via fresh globals + a fresh __builtins__ copy + redirected
+# stdio + sys.argv = [candidate_path]; SystemExit and BaseException are
+# caught per pair. The pre-gate gains _IO_EXEC_FORBIDDEN_ATTRS (the
+# frame/introspection attribute names) for the co-residence residual.
+# Verdict semantics, stats keys, schema, taxonomy: unchanged; schema
+# stays 11.
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-idlock1"
+HARVESTER_VERSION = "0.9.0-exec1b2"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -3158,11 +3173,13 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
 # WHAT IT DOES: for records whose unit_tests payload classifies as
 # io_pairs (the EXEC-1A classifier — the routing decision lives HERE, in
 # the strategy, so the census never changes), the harness re-parses the
-# pairs, writes full_code to a script in a fresh per-record temp dir,
-# and executes it once per pair in a bounded subprocess ([sys.executable,
-# -I, -B, script], minimal scrubbed env, cwd = the isolated dir, per-pair
-# timeout under a per-record wall-clock budget), comparing normalized
-# stdout against the pair's expected output. ALL pairs match -> FRESH;
+# pairs, writes full_code + a FIXED harness driver + the pair INPUTS
+# (never the expected outputs — those stay in the parent) into a fresh
+# per-record temp dir, and executes ONE bounded child per record
+# ([sys.executable, -I, -B, driver.py, candidate.py, inputs.json],
+# minimal scrubbed env, cwd = the isolated dir, one wall-clock budget
+# for the whole record), comparing normalized stdout against the pair's
+# expected output. ALL pairs match -> FRESH;
 # any mismatch, non-zero exit, crash, or timeout -> QUARANTINE with
 # bounded reasons. The corpus pairs can be NOISY — a mismatch is a
 # legitimate fail, never special-cased (owner posture, 2026-12-12).
@@ -3174,7 +3191,19 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
 # SECURITY POSTURE (B12) — READ BEFORE RELYING ON THIS:
 # The subprocess plus the static AST pre-gate is a BLAST-RADIUS
 # LIMITATION, NOT A SECURITY BOUNDARY. The owner accepted this v1
-# residual-risk posture on 2026-12-12. The pre-gate is a HEURISTIC:
+# residual-risk posture on 2026-12-12.
+#
+# EXEC-1B-BATCH co-residence residual (owner decision 2026-12-14): the
+# candidate now runs IN-PROCESS in the same child as the fixed driver
+# (one child per record). Mitigations, all three binding: expected
+# outputs stay in the PARENT (never written into the child's inputs
+# file); each pair runs in fresh globals + a fresh __builtins__ copy +
+# redirected stdio; and the pre-gate gains _IO_EXEC_FORBIDDEN_ATTRS —
+# the frame/introspection attribute names (sys._getframe, .f_globals,
+# sys.settrace, ...) whose frame-walk path could otherwise reach the
+# driver's state from inside a pair. Still a heuristic, not a boundary;
+# EXEC-1C (stage C, strong isolation) remains the fix.
+# The pre-gate is a HEURISTIC:
 # evasive harvested code can still reach capability surface the gate
 # does not see (reachable object graphs through allowed modules without
 # dunder syntax, runtime-built names deferring the check to exec-time,
@@ -3198,10 +3227,16 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
 #     workers never touch the freshness seam, so there is deliberately
 #     NO parallelization of execution here.
 #   - Hard bound per record: EXEC1B_RECORD_BUDGET_SECONDS (10 s wall
-#     clock; each pair's subprocess timeout is min(EXEC1B_PAIR_TIMEOUT_
-#     SECONDS, remaining budget)). The measured io_pairs corpus (371
-#     python records, EXEC-1A census) is therefore bounded at ~62 min
-#     of ADDED scan time in the absolute worst case; typical records
+#     clock — the SOLE bound: EXEC-1B-BATCH removed the per-pair
+#     timeout, so a hanging pair now fails the record at the cap
+#     instead of timing out one pair and continuing). The batched
+#     driver also collapsed the spawn count to ONE child per record
+#     (the EXEC-1B pilot measured ~75 ms per pair, spawn-dominated:
+#     ~50,587 pair executions -> ~63 min wall; one child per record
+#     makes a typical record one spawn + milliseconds of in-process
+#     execution). The measured io_pairs corpus (371 python records,
+#     EXEC-1A census) stays bounded at ~62 min of ADDED scan time in
+#     the absolute worst case (371 records x 10 s); typical records
 #     execute in milliseconds, so a typical opt-in scan adds
 #     milliseconds per record.
 #   - --revise re-audits every codemod candidate through the SAME seam
@@ -3210,10 +3245,11 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
 # ---------------------------------------------------------------------------
 
 # B3 constants — named, documented, pinned by tests (which monkeypatch
-# them small). The per-record budget bounds the WHOLE record; the per-
-# pair constant caps one pair's subprocess wall clock.
+# them small). The per-record budget bounds the WHOLE record and is the
+# sole wall-clock bound (EXEC-1B-BATCH removed the per-pair timeout:
+# one child per record runs every pair, so the record cap is the pair
+# bound too).
 EXEC1B_RECORD_BUDGET_SECONDS = 10.0
-EXEC1B_PAIR_TIMEOUT_SECONDS = 2.0
 
 # B4 pre-gate sets (HEURISTIC, see the block above). Import roots whose
 # code may run at all: the standard-library no-side-effect staples a
@@ -3269,6 +3305,36 @@ _IO_EXEC_FORBIDDEN_CALLS = frozenset(
         "globals",
         "locals",
         "breakpoint",
+    }
+)
+# EXEC-1B-BATCH (B5, co-residence hardening, owner decision 2026-12-14):
+# ANY ast.Attribute whose name is one of these frame/introspection
+# attributes is rejected by the pre-gate below, whatever the receiver.
+# The batched driver (one child per record, EXEC-1B-BATCH design record
+# handoffs/EXEC-1B-BATCH_design.md §5) shares the child process with
+# the candidate, so a frame reference is the shortest path from a pair
+# back to the driver's state — sys._getframe().f_globals, obj.f_back,
+# generator .gi_frame, a sys.settrace hook — and rejecting these names
+# closes that walk. This STRENGTHENS the gate (a new rejection arm; no
+# existing arm changes). Same heuristic class as the arms above: the
+# match is by NAME, so a benign attribute that merely shares one of
+# these names is rejected too (a quarantine reason, never a compromise);
+# runtime-assembled names remain owner-accepted residual risk (stage C
+# is the fix).
+_IO_EXEC_FORBIDDEN_ATTRS = frozenset(
+    {
+        "_getframe",
+        "_current_frames",
+        "settrace",
+        "setprofile",
+        "f_globals",
+        "f_locals",
+        "f_builtins",
+        "f_back",
+        "gi_frame",
+        "cr_frame",
+        "ag_frame",
+        "tb_frame",
     }
 )
 # Any bare Name with one of these ids is rejected (a module reference,
@@ -3424,6 +3490,14 @@ def _io_exec_gate_reason(full_code: Any) -> Optional[str]:
         already-imported packages — WITHOUT a Name-reference to a
         forbidden id and without any dunder; deliberately conservative:
         ANY object's .modules is rejected, not just sys.modules);
+      - any attribute access whose name is a frame/introspection name
+        in _IO_EXEC_FORBIDDEN_ATTRS (EXEC-1B-BATCH B5: _getframe /
+        _current_frames / settrace / setprofile / f_globals / f_locals
+        / f_builtins / f_back / gi_frame / cr_frame / ag_frame /
+        tb_frame) — the co-residence hardening: the candidate shares
+        the child with the fixed driver, and a frame reference is the
+        shortest path from a pair to driver state, so ANY receiver's
+        frame-ish attribute is refused;
       - any bare Name referencing an _IO_EXEC_FORBIDDEN_MODULES id (os,
         subprocess, socket, shutil, pathlib, ctypes, importlib, io,
         builtins, signal, multiprocessing, threading), imported or not.
@@ -3497,6 +3571,16 @@ def _io_exec_gate_reason(full_code: Any) -> Optional[str]:
                     f"pre-gate: reference to forbidden callable attribute"
                     f" '.{node.attr}' (alias-safe)"
                 )
+            if node.attr in _IO_EXEC_FORBIDDEN_ATTRS:
+                # EXEC-1B-BATCH (B5): frame/introspection attributes over
+                # ANY receiver — the co-residence hardening closing the
+                # frame-walk path from a pair to the batched driver's
+                # state (design record §5). A pure STRENGTHENING arm: it
+                # only adds rejections; every arm above is unchanged.
+                return (
+                    f"pre-gate: frame/introspection attribute access"
+                    f" '.{node.attr}' is forbidden"
+                )
         elif isinstance(node, ast.Name):
             if node.id in _IO_EXEC_FORBIDDEN_MODULES:
                 return f"pre-gate: forbidden module reference {node.id}"
@@ -3559,17 +3643,127 @@ def _io_exec_parse_pairs(unit_tests: Any) -> Optional[List[Tuple[str, str]]]:
     return pairs
 
 
+# EXEC-1B-BATCH (B1/B2, owner decision 2026-12-14): the FIXED child
+# driver source — a harness string with NO candidate data, written to
+# the per-record temp dir as driver.py and spawned once per record as
+# [sys.executable, -I, -B, driver.py, candidate.py, inputs.json]. It
+# reads the candidate source + the pair INPUTS (inputs.json carries
+# inputs ONLY — expected outputs never cross into the child), runs each
+# pair IN-PROCESS with fresh globals + a fresh __builtins__ copy +
+# redirected stdio + sys.argv = [candidate_path], catches SystemExit
+# (int -> that code, None -> 0, other -> 1) and every other
+# BaseException (bounded traceback into the captured stderr, code 1),
+# restores stdio/argv in a finally, and emits one JSON protocol line
+# {"index", "returncode", "stdout", "stderr"} per completed pair on the
+# child's REAL stdout (the per-pair StringIOs are restored first), so
+# a record-level timeout still leaves the completed pairs' results in
+# the parent-readable partial stdout. After the last pair the driver
+# exits 0. This replaces the v1 per-pair child spawn (design record §3;
+# the security posture and the hardened pre-gate above are unchanged
+# and BINDING on this driver). Full change for review, owner decision
+# 2026-12-14, design record handoffs/EXEC-1B-BATCH_design.md §3: this
+# constant replaces the v1 per-pair child spawn with the batched
+# in-process driver. The candidate source it exec()s is ALWAYS the
+# pre-gated full_code (the gate above rejected forbidden imports,
+# calls, modules, dunders, .modules and frame attributes before this
+# child was spawned), the expected outputs NEVER enter this child, and
+# each pair runs in fresh globals + a fresh __builtins__ copy +
+# redirected stdio so nothing crosses pair boundaries.
+_IO_EXEC_DRIVER_SOURCE = r'''import builtins
+import json
+import sys
+import traceback
+from io import StringIO
+
+
+def _driver_main(argv):
+    candidate_path = argv[1]
+    inputs_path = argv[2]
+    with open(candidate_path, "r", encoding="utf-8") as handle:
+        source = handle.read()
+    with open(inputs_path, "r", encoding="utf-8") as handle:
+        inputs = json.load(handle)
+    if not isinstance(inputs, list):
+        inputs = []
+    real_stdout = sys.stdout
+    saved_stdin = sys.stdin
+    saved_stdout = sys.stdout
+    saved_stderr = sys.stderr
+    saved_argv = list(sys.argv)
+    for index, pair_input in enumerate(inputs):
+        text = pair_input if isinstance(pair_input, str) else str(pair_input)
+        if not text.endswith("\n"):
+            text = text + "\n"
+        out = StringIO()
+        err = StringIO()
+        code = 0
+        sys.stdin = StringIO(text)
+        sys.stdout = out
+        sys.stderr = err
+        sys.argv = [candidate_path]
+        g = {
+            "__name__": "__main__",
+            "__file__": candidate_path,
+            "__builtins__": dict(builtins.__dict__),
+        }
+        try:
+            exec(compile(source, candidate_path, "exec"), g)
+        except SystemExit as exc:
+            detail = exc.code
+            if detail is None:
+                code = 0
+            elif isinstance(detail, int):
+                code = int(detail)
+            else:
+                code = 1
+                err.write(str(detail)[:2000])
+        except BaseException:
+            code = 1
+            err.write(traceback.format_exc()[-2000:])
+        finally:
+            sys.stdin = saved_stdin
+            sys.stdout = saved_stdout
+            sys.stderr = saved_stderr
+            sys.argv = saved_argv
+        real_stdout.write(
+            json.dumps(
+                {
+                    "index": index,
+                    "returncode": code,
+                    "stdout": out.getvalue(),
+                    "stderr": err.getvalue(),
+                }
+            )
+            + "\n"
+        )
+        real_stdout.flush()
+        g = None
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_driver_main(sys.argv))
+'''
+
+
 def _io_exec_run_record(
     record: Dict[str, Any],
 ) -> Tuple[bool, List[str], Dict[str, int]]:
     """
-    The B3/B4/B5 harness for one io_pairs record: pre-gate -> pairs re-
-    parse -> fresh isolated temp dir -> script write -> one bounded
-    subprocess per pair -> normalized comparison. Returns (is_fresh,
-    bounded reasons, this record's stats delta). The temp dir is removed
-    in a finally on every path. Budget exhaustion (EXEC1B_RECORD_BUDGET_
-    SECONDS wall clock spent) -> (False, [<reason naming pairs
-    completed/total>]).
+    The B3/B4/B5 harness for one io_pairs record (EXEC-1B-BATCH, owner
+    decision 2026-12-14: ONE batched child per record): pre-gate ->
+    pairs re-parse -> zero-budget pre-spawn guard -> fresh isolated
+    temp dir (candidate.py + the FIXED driver source + inputs.json
+    carrying the pair INPUTS ONLY — expected outputs stay here in the
+    parent) -> ONE bounded subprocess -> JSONL protocol parse ->
+    normalized comparison, in pair order. Returns (is_fresh, bounded
+    reasons, this record's stats delta). The temp dir is removed in a
+    finally on every path. EXEC1B_RECORD_BUDGET_SECONDS wall clock is
+    the SOLE bound (the per-pair timeout is gone): a non-positive
+    budget fails the record with zero writes and zero spawns; a record
+    that hangs is killed/reaped by subprocess.run at the cap with its
+    PARTIAL stdout kept, so completed pairs still evaluate. Either way
+    -> (False, [<reason naming pairs completed/total>]).
     """
     stats: Dict[str, int] = {
         "records_attempted": 1,
@@ -3594,63 +3788,126 @@ def _io_exec_run_record(
         stats["records_failed"] = 1
         return False, ["pre-execution: io_pairs payload re-parse failed"], stats
     stats["pairs_total"] = len(pairs)
+    if EXEC1B_RECORD_BUDGET_SECONDS <= 0:
+        # B3 zero-budget pre-spawn guard: a non-positive budget fails the
+        # record BEFORE any temp dir, file write or spawn (test-pinned:
+        # zero writes, zero spawns, reason naming 0/N + budget).
+        stats["records_failed"] = 1
+        return False, [
+            f"io-exec: record budget ({EXEC1B_RECORD_BUDGET_SECONDS}s)"
+            f" exhausted after 0/{len(pairs)} pairs"
+        ], stats
 
     reasons: List[str] = []
     matched = 0
-    completed = 0
     all_ok = True
+    timed_out = False
+    child_rc = 0
+    protocol_text = ""
     work_dir = tempfile.mkdtemp(prefix="gemma-exec1b-")
     try:
-        script_path = os.path.join(work_dir, "candidate.py")
-        with open(script_path, "w", encoding="utf-8", newline="\n") as handle:
+        candidate_path = os.path.join(work_dir, "candidate.py")
+        driver_path = os.path.join(work_dir, "driver.py")
+        inputs_path = os.path.join(work_dir, "inputs.json")
+        with open(candidate_path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(full_code)
-        deadline = time.monotonic() + EXEC1B_RECORD_BUDGET_SECONDS
+        with open(driver_path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(_IO_EXEC_DRIVER_SOURCE)
+        # B1: inputs.json carries the pair INPUTS ONLY — the expected
+        # outputs stay in the parent and never cross into the child.
+        with open(inputs_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump([pair_input for pair_input, _ in pairs], handle)
         child_env = _io_exec_child_env()
-        for index, (pair_input, pair_output) in enumerate(pairs):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                reasons.append(
-                    f"io-exec: record budget ({EXEC1B_RECORD_BUDGET_SECONDS}s)"
-                    f" exhausted after {completed}/{len(pairs)} pairs"
-                )
-                all_ok = False
-                break
-            pair_timeout = min(EXEC1B_PAIR_TIMEOUT_SECONDS, remaining)
-            stdin_text = pair_input if pair_input.endswith("\n") else pair_input + "\n"
-            try:
-                proc = subprocess.run(
-                    [sys.executable, "-I", "-B", script_path],
-                    input=stdin_text.encode("utf-8"),
-                    capture_output=True,
-                    timeout=pair_timeout,
-                    cwd=work_dir,
-                    env=child_env,
-                )
-            except subprocess.TimeoutExpired:
-                # subprocess.run kills and reaps the child on timeout —
-                # no orphan process survives this branch (test-pinned).
-                stats["timeouts"] += 1
-                all_ok = False
-                reasons.append(f"io-exec: pair {index} timed out after {pair_timeout:.2f}s")
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-B", driver_path, candidate_path, inputs_path],
+                capture_output=True,
+                timeout=EXEC1B_RECORD_BUDGET_SECONDS,
+                cwd=work_dir,
+                env=child_env,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired as exc:
+            # subprocess.run kills and reaps the child on timeout — no
+            # orphan process survives this branch (test-pinned). The
+            # PARTIAL stdout is KEPT: every completed pair's protocol
+            # line still evaluates below (B3).
+            timed_out = True
+            stats["timeouts"] += 1
+            partial = exc.stdout
+            protocol_text = (
+                partial.decode("utf-8", errors="replace")
+                if isinstance(partial, (bytes, bytearray))
+                else ""
+            )
+        except OSError as exc:
+            all_ok = False
+            reasons.append(
+                f"io-exec: child could not start"
+                f" ({type(exc).__name__}: {_io_exec_brief(exc)})"
+            )
+        else:
+            child_rc = proc.returncode
+            protocol_text = proc.stdout.decode("utf-8", errors="replace")
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    if all_ok:
+        # B4 protocol parse: one JSON object per completed pair on the
+        # child's real stdout. Malformed lines, non-dict values,
+        # non-integer or out-of-range indices and shape-missing results
+        # are ignored (the pair then counts as missing below).
+        results: Dict[int, Dict[str, Any]] = {}
+        for line in protocol_text.splitlines():
+            line = line.strip()
+            if not line:
                 continue
-            except OSError as exc:
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            index = obj.get("index")
+            if isinstance(index, bool) or not isinstance(index, int):
+                continue
+            if not 0 <= index < len(pairs):
+                continue
+            if not ("returncode" in obj and "stdout" in obj and "stderr" in obj):
+                continue
+            results[index] = obj
+        for index, (pair_input, pair_output) in enumerate(pairs):
+            result = results.get(index)
+            if result is None:
+                # The FIRST pair without a result is the failure point:
+                # a batch timeout (the cap killed the child mid-pair)
+                # or a child exit before that pair ran. Pairs after it
+                # never ran; the record fails either way (verdict
+                # parity with v1: a hanging pair failed the record
+                # there too).
                 all_ok = False
-                reasons.append(
-                    f"io-exec: pair {index} could not start"
-                    f" ({type(exc).__name__}: {_io_exec_brief(exc)})"
-                )
+                if timed_out:
+                    reasons.append(
+                        f"io-exec: record budget"
+                        f" ({EXEC1B_RECORD_BUDGET_SECONDS}s) timed out"
+                        f" after {index}/{len(pairs)} pairs"
+                        f" (pair {index} has no result)"
+                    )
+                else:
+                    reasons.append(
+                        f"io-exec: child exited {child_rc} after"
+                        f" {index}/{len(pairs)} pairs"
+                        f" (pair {index} has no result)"
+                    )
                 break
-            completed += 1
-            got_text = proc.stdout.decode("utf-8", errors="replace")
+            got_norm = _io_exec_normalize_output(result["stdout"])
             expected_norm = _io_exec_normalize_output(pair_output)
-            got_norm = _io_exec_normalize_output(got_text)
-            if proc.returncode != 0:
+            if result["returncode"] != 0:
                 all_ok = False
-                stderr_text = proc.stderr.decode("utf-8", errors="replace")
                 reasons.append(
-                    f"io-exec: pair {index} exited {proc.returncode}"
-                    f" (stderr: {_io_exec_brief(stderr_text)} |"
-                    f" expected: {_io_exec_brief(expected_norm)}"
+                    f"io-exec: pair {index} exited {result['returncode']}"
+                    f" (stderr: {_io_exec_brief(result['stderr'])}"
+                    f" | expected: {_io_exec_brief(expected_norm)}"
                     f" | got: {_io_exec_brief(got_norm)})"
                 )
             elif got_norm != expected_norm:
@@ -3662,8 +3919,6 @@ def _io_exec_run_record(
                 )
             else:
                 matched += 1
-    finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
 
     stats["pairs_matched"] = matched
     if all_ok and not reasons:
