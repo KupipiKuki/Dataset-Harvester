@@ -979,10 +979,24 @@ SCHEMA_VERSION = 11
 # frame/introspection attribute names) for the co-residence residual.
 # Verdict semantics, stats keys, schema, taxonomy: unchanged; schema
 # stays 11.
+# EXEC-1C -> "0.10.0-exec1c" (owner decision 2026-12-14 "WSL2 Ubuntu
+# backend", design record handoffs/EXEC-1C_design.md): the OPT-IN
+# strong-isolation execution backend SHIPS. GEMMA_EXEC1C_BACKEND
+# (unset/empty/process -> unchanged v1 process spawn; wsl2 -> WSL2;
+# unknown -> bounded RuntimeError, never a fallback) +
+# GEMMA_EXEC1C_DISTRO (default Ubuntu) select it; a fail-closed
+# preflight (bwrap --version + python3 resolution, cached per distro)
+# refuses to run when the distro/bwrap/python is unavailable. The wsl2
+# spawn: wsl.exe -d <distro> -e timeout --kill-after=1 <budget>s bwrap
+# --unshare-all --die-with-parent --new-session --clearenv ... prlimit
+# --as= --nproc= python -I -B /work/driver.py ... with /mnt/c, /home
+# and the network invisible inside the sandbox; returncode 124/137
+# maps to the timeout verdict. The v1 process backend stays
+# byte-identical and remains the default.
 # Still
 # deliberately NOT a package version: pyproject owns packaging
 # metadata; this marker names the code state that produced a corpus.
-HARVESTER_VERSION = "0.9.0-exec1b2"
+HARVESTER_VERSION = "0.10.0-exec1c"
 
 # ---------------------------------------------------------------------------
 # R-14 (Opt-5): parallel discovery + LLM schema mapping. Two knobs, both
@@ -3189,9 +3203,35 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
 # rule (c) keep the criterion honest for everything else.
 #
 # SECURITY POSTURE (B12) — READ BEFORE RELYING ON THIS:
-# The subprocess plus the static AST pre-gate is a BLAST-RADIUS
-# LIMITATION, NOT A SECURITY BOUNDARY. The owner accepted this v1
-# residual-risk posture on 2026-12-12.
+# The DEFAULT v1 posture — a same-OS subprocess plus the static AST
+# pre-gate — is a BLAST-RADIUS LIMITATION, NOT A SECURITY BOUNDARY. The
+# owner accepted this v1 residual-risk posture on 2026-12-12; it remains
+# the truthful statement for the process backend (the default).
+#
+# EXEC-1C (owner decision 2026-12-14 "WSL2 Ubuntu backend") SHIPPED the
+# stage-C strong-isolation backend, OPT-IN via GEMMA_EXEC1C_BACKEND
+# (unset/empty/process -> v1 process backend; wsl2 -> WSL2; anything
+# else -> a bounded RuntimeError, never a fallback) + GEMMA_EXEC1C_DISTRO
+# (default Ubuntu). Security posture, wsl2 backend:
+#   - VM BOUNDARY: WSL2 runs a Linux kernel in a Hyper-V VM, separate
+#     from the Windows host.
+#   - PER-RECORD SANDBOX inside the VM: bubblewrap --unshare-all (user /
+#     mount / net / pid / ipc / uts namespaces) + --die-with-parent +
+#     --new-session; only read-only system binds (/usr /lib /lib64 /bin
+#     /etc/alternatives /etc/ld.so.cache), a private /proc /dev /tmp,
+#     and the per-record /work (rw); NO /mnt/c, NO /home, NO network;
+#     --clearenv + a minimal PATH; -I -B. A fail-closed preflight
+#     (bwrap --version + python3 resolution, cached per distro) raises
+#     a bounded RuntimeError on any gap — it never falls back.
+#   - RESOURCE BOUNDS: prlimit --as/--nproc inside the sandbox, the 10 s
+#     record budget enforced by the inner `timeout --kill-after=1`
+#     (124/137 map to the timeout verdict), and an outer budget+2 s
+#     hard stop in the parent.
+#   - RESIDUAL RISK (wsl2): the Linux kernel/user-namespace attack
+#     surface inside the VM (an escape lands in the Ubuntu VM, not on
+#     the Windows host); the distro and its Python must be trusted;
+#     wsl.exe launch latency (~200 ms) counts against the record
+#     budget; the static pre-gate still runs FIRST as defense in depth.
 #
 # EXEC-1B-BATCH co-residence residual (owner decision 2026-12-14): the
 # candidate now runs IN-PROCESS in the same child as the fixed driver
@@ -3202,7 +3242,9 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
 # the frame/introspection attribute names (sys._getframe, .f_globals,
 # sys.settrace, ...) whose frame-walk path could otherwise reach the
 # driver's state from inside a pair. Still a heuristic, not a boundary;
-# EXEC-1C (stage C, strong isolation) remains the fix.
+# the EXEC-1C wsl2 backend (opt-in above) is the strong-isolation
+# answer for the co-residence residual; the process backend keeps it
+# as owner-accepted residual risk.
 # The pre-gate is a HEURISTIC:
 # evasive harvested code can still reach capability surface the gate
 # does not see (reachable object graphs through allowed modules without
@@ -3217,9 +3259,11 @@ def _freshness_passthrough(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
 #     the verifier against a scratch output dir + scratch state DB; a
 #     reviewed pilot precedes any production opt-in (post-commit
 #     operator step).
-#   - STAGE C (queued successor): strong isolation (container / job-
-#     object / sandbox runner) replaces the v1 process-level blast
-#     radius.
+#   - BACKEND CHOICE: strong isolation (the EXEC-1C wsl2 sandbox
+#     backend, opt-in via GEMMA_EXEC1C_BACKEND) replaces the v1
+#     process-level blast radius when the operator opts in; the v1
+#     process backend remains the default with the owner-accepted
+#     heuristic posture above.
 #
 # BUDGET/PERFORMANCE HONESTY (B11):
 #   - Execution runs on the COORDINATOR thread inside check_freshness —
@@ -3458,6 +3502,201 @@ def _io_exec_child_env() -> Dict[str, str]:
     return {}
 
 
+# ---------------------------------------------------------------------------
+# EXEC-1C (stage C, owner decision 2026-12-14 "WSL2 Ubuntu backend", design
+# record handoffs/EXEC-1C_design.md): the OPT-IN strong-isolation execution
+# backend — one bubblewrap sandbox inside the WSL2 VM per record, on top of
+# the unchanged EXEC-1B-BATCH driver protocol. OPT-IN ONLY: the backend is
+# an operator/deployment fact carried by environment variables (no config
+# key, no verifier spelling, no schema change, no CA lockstep — the CA
+# subprocess inherits the environment). FAIL CLOSED: an unavailable or
+# misconfigured WSL2/distro/bwrap raises a bounded RuntimeError, NEVER a
+# silent fall back to the v1 process backend.
+# ---------------------------------------------------------------------------
+
+# Backend selection env var: unset/empty/"process" -> the v1 same-OS process
+# backend (byte-identical spawn, still the default); "wsl2" -> this backend;
+# anything else -> a bounded RuntimeError (unknown backend, never a fallback).
+EXEC1C_BACKEND_ENV = "GEMMA_EXEC1C_BACKEND"
+# Distro selection env var: unset/empty -> "Ubuntu" (the surveyed default).
+EXEC1C_DISTRO_ENV = "GEMMA_EXEC1C_DISTRO"
+# Outer spawn timeout = record budget + grace. The INNER `timeout
+# --kill-after=1` fires first (TERM at the budget; KILL one second later),
+# so the outer cap is a backstop that normally never triggers.
+EXEC1C_WSL_GRACE_SECONDS = 2.0
+# prlimit resource bounds inside the sandbox (address space / process count).
+EXEC1C_MEMORY_BYTES = 536870912
+EXEC1C_MAX_PROCS = 64
+# Per-probe wall bound for the preflight (wsl.exe warm call ~200 ms; this
+# absorbs a cold VM start without ever hanging a record).
+EXEC1C_PREFLIGHT_TIMEOUT_SECONDS = 30.0
+# Preflight cache: distro -> sandbox python path (resolved once per distro
+# per process; tests clear it when monkeypatching env/probes).
+_EXEC1C_PREFLIGHT: Dict[str, str] = {}
+# A Windows drive path (C:\a\b or C:/a/b) for _exec1c_wsl_path.
+_EXEC1C_DRIVE_PATH_RE = re.compile(r"([A-Za-z]):[\\/](.*)")
+
+
+def _exec1c_backend() -> str:
+    """
+    The EXEC-1C backend selector (pure): "process" (the v1 default —
+    unset/empty/"process") or "wsl2" (opt-in strong isolation). Any other
+    value raises a bounded RuntimeError naming the env var and the value —
+    the backend NEVER silently falls back on a typo.
+    """
+    value = os.environ.get(EXEC1C_BACKEND_ENV, "")
+    if value in ("", "process"):
+        return "process"
+    if value == "wsl2":
+        return "wsl2"
+    raise RuntimeError(
+        f"exec1c: unknown backend {_io_exec_brief(value)!r}"
+        f" ({EXEC1C_BACKEND_ENV}; accepted: unset/empty, process, wsl2)"
+    )
+
+
+def _exec1c_distro() -> str:
+    """The WSL distro to run the sandbox in (pure): the env value, or the
+    surveyed default "Ubuntu" when unset/empty. Empty -> default."""
+    value = os.environ.get(EXEC1C_DISTRO_ENV, "")
+    return value if value else "Ubuntu"
+
+
+def _exec1c_preflight(distro: str) -> str:
+    """
+    FAIL-CLOSED backend availability check (EXEC-1C C1): verifies the
+    distro has bubblewrap and resolves the sandbox python path, returning
+    that path (cached per distro in _EXEC1C_PREFLIGHT). Any failure —
+    missing wsl.exe (OSError), missing distro, missing bwrap, missing or
+    empty python3 resolution, probe timeout, non-zero probe rc — raises a
+    bounded RuntimeError naming the backend and distro. It NEVER falls
+    back to the process backend.
+    """
+    cached = _EXEC1C_PREFLIGHT.get(distro)
+    if cached:
+        return cached
+    prefix = f"exec1c: wsl2 backend preflight failed for distro {_io_exec_brief(distro)!r}"
+    try:
+        proc = subprocess.run(
+            ["wsl.exe", "-d", distro, "-e", "bwrap", "--version"],
+            capture_output=True,
+            timeout=EXEC1C_PREFLIGHT_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(
+            f"{prefix} (bwrap --version probe: {type(exc).__name__}: {_io_exec_brief(exc)})"
+        ) from exc
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"{prefix} (bwrap --version probe rc {proc.returncode}:"
+            f" {_io_exec_brief(proc.stderr)})"
+        )
+    try:
+        proc = subprocess.run(
+            [
+                "wsl.exe", "-d", distro, "-e", "sh", "-c",
+                'readlink -f "$(command -v python3)"',
+            ],
+            capture_output=True,
+            timeout=EXEC1C_PREFLIGHT_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(
+            f"{prefix} (python3 resolve probe: {type(exc).__name__}: {_io_exec_brief(exc)})"
+        ) from exc
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"{prefix} (python3 resolve probe rc {proc.returncode}:"
+            f" {_io_exec_brief(proc.stderr)})"
+        )
+    python_path = proc.stdout.decode("utf-8", errors="replace").strip()
+    if not python_path:
+        raise RuntimeError(
+            f"{prefix} (python3 resolve probe returned an empty path)"
+        )
+    _EXEC1C_PREFLIGHT[distro] = python_path
+    return python_path
+
+
+def _exec1c_wsl_path(windows_path: Any) -> str:
+    """
+    Windows drive path -> the WSL2 mount point (pure): `C:\\a\\b` ->
+    `/mnt/c/a/b` (drive letter lowercased, backslashes -> forward
+    slashes; forward-slash separators `C:/a/b` accepted too). A non-drive
+    path (UNC, relative, POSIX) raises a bounded RuntimeError — the wsl2
+    backend only runs per-record work dirs the parent created on a
+    Windows drive.
+    """
+    if not isinstance(windows_path, str):
+        raise RuntimeError(
+            f"exec1c: work dir is not a Windows drive path ({type(windows_path).__name__})"
+        )
+    match = _EXEC1C_DRIVE_PATH_RE.fullmatch(windows_path)
+    if match is None:
+        raise RuntimeError(
+            f"exec1c: work dir is not a Windows drive path: {_io_exec_brief(windows_path)}"
+        )
+    drive, rest = match.group(1).lower(), match.group(2).replace("\\", "/")
+    return f"/mnt/{drive}/{rest}"
+
+
+def _exec1c_bwrap_argv(
+    work_dir: str,
+    python_path: str,
+    distro: str,
+    inner: Optional[List[str]] = None,
+) -> List[str]:
+    """
+    The full WSL2 spawn argv (pure, EXEC-1C C2 / design section 4.2):
+    wsl.exe -d <distro> launches the inner `timeout --kill-after=1
+    <budget>s`, which wraps a bubblewrap sandbox (`--unshare-all`,
+    `--die-with-parent`, `--new-session`, `--clearenv` + a minimal PATH,
+    read-only system binds only, private /proc /dev /tmp, the per-record
+    /work rw, chdir /work), which execs `prlimit --as= --nproc=` around
+    the inner command. prlimit and its options come AFTER every bwrap
+    option and immediately BEFORE the inner command. `inner` is a test
+    seam (the production call passes None and gets the fixed driver
+    argv); the work dir is translated to its WSL mount path.
+    """
+    if _EXEC1C_DRIVE_PATH_RE.fullmatch(work_dir) is not None:
+        work_wsl = _exec1c_wsl_path(work_dir)
+    else:
+        # Already a POSIX path (non-Windows hosts / already-translated).
+        work_wsl = work_dir
+    budget_arg = f"{EXEC1B_RECORD_BUDGET_SECONDS:g}s"
+    return [
+        "wsl.exe", "-d", distro, "-e",
+        "timeout", "--kill-after=1", budget_arg,
+        "bwrap",
+        "--unshare-all", "--die-with-parent", "--new-session",
+        "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
+        "--ro-bind", "/usr", "/usr",
+        "--ro-bind", "/lib", "/lib",
+        "--ro-bind", "/lib64", "/lib64",
+        "--ro-bind", "/bin", "/bin",
+        "--ro-bind", "/etc/alternatives", "/etc/alternatives",
+        "--ro-bind", "/etc/ld.so.cache", "/etc/ld.so.cache",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--bind", work_wsl, "/work",
+        "--chdir", "/work",
+        "prlimit",
+        f"--as={EXEC1C_MEMORY_BYTES}",
+        f"--nproc={EXEC1C_MAX_PROCS}",
+        *(
+            inner
+            if inner is not None
+            else [
+                python_path, "-I", "-B",
+                "/work/driver.py", "/work/candidate.py", "/work/inputs.json",
+            ]
+        ),
+    ]
+
+
 def _io_exec_gate_reason(full_code: Any) -> Optional[str]:
     """
     B4 static AST pre-gate, run BEFORE any execution and BEFORE any file
@@ -3521,7 +3760,9 @@ def _io_exec_gate_reason(full_code: Any) -> Optional[str]:
     walk), hostile data smuggled through the pair stdin, the allowlist's
     own power (sys), and grandchildren outliving the harness child's
     bounded timeout kill — remain OWNER-ACCEPTED residual risk,
-    targeted by stage C (strong isolation). A payload
+    targeted by the EXEC-1C wsl2 strong-isolation backend (opt-in);
+    a heuristic gap in the process backend is only an owner-accepted
+    residual there. A payload
     that does not parse is also rejected (it could only crash at
     execution; refusing it keeps the verdict static and the budget
     unspent).
@@ -3817,12 +4058,31 @@ def _io_exec_run_record(
         # outputs stay in the parent and never cross into the child.
         with open(inputs_path, "w", encoding="utf-8", newline="\n") as handle:
             json.dump([pair_input for pair_input, _ in pairs], handle)
-        child_env = _io_exec_child_env()
+        # EXEC-1C backend dispatch (opt-in, design section 4.3): the
+        # DEFAULT process backend stays BYTE-IDENTICAL to EXEC-1B-BATCH
+        # (same argv, same scrubbed env, same record-budget timeout);
+        # the opt-in wsl2 backend swaps in the bubblewrap argv, an
+        # inherited launcher env (bwrap clears the sandbox env itself)
+        # and the budget+grace outer backstop. Everything else — files,
+        # cwd, stdin, capture — is shared.
+        backend = _exec1c_backend()
+        if backend == "wsl2":
+            distro = _exec1c_distro()
+            python_path = _exec1c_preflight(distro)
+            child_argv = _exec1c_bwrap_argv(work_dir, python_path, distro)
+            child_env = None
+            child_timeout = EXEC1B_RECORD_BUDGET_SECONDS + EXEC1C_WSL_GRACE_SECONDS
+        else:
+            child_argv = [
+                sys.executable, "-I", "-B", driver_path, candidate_path, inputs_path
+            ]
+            child_env = _io_exec_child_env()
+            child_timeout = EXEC1B_RECORD_BUDGET_SECONDS
         try:
             proc = subprocess.run(
-                [sys.executable, "-I", "-B", driver_path, candidate_path, inputs_path],
+                child_argv,
                 capture_output=True,
-                timeout=EXEC1B_RECORD_BUDGET_SECONDS,
+                timeout=child_timeout,
                 cwd=work_dir,
                 env=child_env,
                 stdin=subprocess.DEVNULL,
@@ -3848,7 +4108,18 @@ def _io_exec_run_record(
             )
         else:
             child_rc = proc.returncode
-            protocol_text = proc.stdout.decode("utf-8", errors="replace")
+            if backend == "wsl2" and child_rc in (124, 137):
+                # EXEC-1C timeout mapping (WSL2 only): the inner `timeout
+                # --kill-after=1` fired (124 = TERM, 137 = KILL after
+                # grace) BEFORE the outer backstop — treat it exactly
+                # like TimeoutExpired: the PARTIAL protocol text is kept,
+                # every completed pair still evaluates below, and the
+                # first missing pair becomes the failure point.
+                timed_out = True
+                stats["timeouts"] += 1
+                protocol_text = proc.stdout.decode("utf-8", errors="replace")
+            else:
+                protocol_text = proc.stdout.decode("utf-8", errors="replace")
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -3948,9 +4219,12 @@ def _freshness_io_exec(record: Dict[str, Any]) -> Tuple[bool, List[str]]:
     min_test_pass_rate rule (c) keep the criterion honest for what
     cannot run here.
 
-    SECURITY: the static pre-gate is a HEURISTIC, not a boundary —
-    blast-radius limitation only, owner-accepted 2026-12-12, pilot-
-    first rail, stage C (strong isolation) queued. Full statement in
+    SECURITY: the static pre-gate is a HEURISTIC, not a boundary. The
+    DEFAULT process backend keeps the blast-radius-limitation-only
+    posture (owner-accepted 2026-12-12, pilot-
+    first rail). Strong isolation SHIPPED as the OPT-IN EXEC-1C wsl2
+    backend (GEMMA_EXEC1C_BACKEND=wsl2; fail-closed preflight, never
+    a fallback). Full statement in
     the EXEC-1B block right above the strategy seam tables.
     """
     if classify_test_payload(record.get("unit_tests")) != "io_pairs":

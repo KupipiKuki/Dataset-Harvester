@@ -35,7 +35,7 @@ Coverage map:
       direct callers never leak into recordings; INFORMATIONAL ONLY.
 - B7  no new record fields; staging bytes invariant; surface sha; taxonomy
       frozen at 11; SCHEMA_VERSION stays 11.
-- B8  HARVESTER_VERSION == "0.9.0-exec1b2".
+- B8  HARVESTER_VERSION == "0.10.0-exec1c".
 - BATCH (EXEC-1B-BATCH, owner decision 2026-12-14): one child per
       record runs all pairs through the fixed in-process driver; the
       JSONL protocol, per-pair fresh globals/builtins/stdio, exit
@@ -902,7 +902,7 @@ def test_version_constants_follow_the_bump(tmp_path):
     """B8: the code-state marker is the exec1b2 build (EXEC-1B-BATCH);
     SCHEMA_VERSION is unchanged (no table, no bump — schema_json is the
     extension surface)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-exec1b2"
+    assert gh.HARVESTER_VERSION == "0.10.0-exec1c"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:

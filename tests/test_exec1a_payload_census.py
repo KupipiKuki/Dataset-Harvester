@@ -27,7 +27,7 @@ Coverage map:
       census key, _record_surface_sha invariance, dedup key target-only.
 - E6  the census routes nothing: identical decisions for identical inputs
       regardless of payload class; taxonomy frozen at 11.
-- E7  version pins follow the bump (0.9.0-exec1b2).
+- E7  version pins follow the bump (0.10.0-exec1c).
 - E10 zero execution: no file appears, and a module AST scan pins the
       execution-free surface (only re.compile; no exec/eval/compile calls).
 
@@ -703,7 +703,7 @@ def test_version_constants_follow_the_bump(tmp_path):
     """E7: the code-state marker is the idlock1 build; SCHEMA_VERSION is
     unchanged at 11 (EXEC-1A adds no table — schema_json is the extension
     surface; the census never bumps it)."""
-    assert gh.HARVESTER_VERSION == "0.9.0-exec1b2"
+    assert gh.HARVESTER_VERSION == "0.10.0-exec1c"
     assert gh.SCHEMA_VERSION == 11
     db = HarvesterStateDB(str(tmp_path / "pin.db"))
     try:
