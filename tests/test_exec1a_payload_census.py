@@ -325,12 +325,16 @@ def test_module_has_no_execution_surface():
     """E10 static pin over the module source: no exec/eval/compile BUILTIN
     calls anywhere; the only .compile calls remain re.compile (the E10
     battery grep); ast.literal_eval / ast.parse are the only payload
-    parsing attributes; subprocess appears ONLY as the EXEC-1B sanctioned
-    surface (iter-2 RC1 amendment): exactly one `import subprocess` at
-    module top level and exactly ONE subprocess.run call site, enclosed
-    by _io_exec_run_record — the opt-in I/O-harness executor. The
-    sanctioned surface is bounded to that single site: any additional
-    subprocess.run anywhere else in the module fails this pin."""
+    parsing attributes; subprocess appears ONLY as the sanctioned surface
+    (EXEC-1C iter-2 amendment): exactly one `import subprocess` at
+    module top level and subprocess.run call sites ONLY inside the two
+    sanctioned functions, as an EXACT per-function census —
+    _io_exec_run_record (the EXEC-1B opt-in I/O-harness executor child
+    spawn) has exactly ONE site and _exec1c_preflight (the EXEC-1C
+    fail-closed `bwrap --version` and python3-resolve probes; harness
+    probes, never candidate execution) has exactly TWO. Any subprocess.run
+    anywhere else in the module (or an unexpected extra site inside those
+    functions) fails this pin."""
     source = Path(gh.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
     # Enclosing-function tracking (RC1: AST walk with parent chain).
@@ -382,15 +386,16 @@ def test_module_has_no_execution_surface():
     assert isinstance(imp, ast.Import) and any(imp is stmt for stmt in tree.body), (
         f"subprocess import at module line {imp.lineno} is not a top-level import"
     )
-    # ...and exactly one subprocess.run call site, inside _io_exec_run_record.
-    assert len(subprocess_run_sites) == 1, (
-        f"expected exactly one subprocess.run call site, found lines "
-        f"{[n.lineno for n in subprocess_run_sites]}"
-    )
-    site = subprocess_run_sites[0]
-    assert _enclosing_function(site) == "_io_exec_run_record", (
-        f"subprocess.run at module line {site.lineno} is enclosed by "
-        f"{_enclosing_function(site)!r}, not _io_exec_run_record"
+    # ...and an EXACT per-function census of subprocess.run call sites:
+    # one EXEC-1B child-spawn site in _io_exec_run_record, two EXEC-1C
+    # fail-closed probe sites in _exec1c_preflight — nowhere else.
+    census: Dict[str, int] = {}
+    for site in subprocess_run_sites:
+        fn = _enclosing_function(site)
+        census[fn] = census.get(fn, 0) + 1
+    assert census == {"_io_exec_run_record": 1, "_exec1c_preflight": 2}, (
+        f"unexpected subprocess.run census {census} "
+        f"(sites at module lines {[n.lineno for n in subprocess_run_sites]})"
     )
 
 
