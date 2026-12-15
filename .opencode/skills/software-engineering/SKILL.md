@@ -23,7 +23,7 @@ The agent frontmatter is the source of truth; this table is the current record.
 | Role | Agent ID | Model | Dispatch |
 |---|---|---|---|
 | Architect / orchestrator | `architect` (or the session agent) | inherits session model (currently `opencode-go/deepseek-v4.1-flash`, DeepSeek family) | subagent orchestrator |
-| Coder (primary) | **not a subagent** | `zai-glm-5-3-flash` (GLM 5.3 Flash) | **`qa_qc/vibe_coder.ps1`** (bounded write) |
+| Coder (primary) | **not a subagent** | `zai-glm-5-3` (GLM 5.3; default) or `zai-glm-5-3-flash` (GLM 5.3 Flash; permitted via the same CLI, single-shot only) | **`qa_qc/vibe_coder.ps1`** (bounded write, **Mistral CLI only**) |
 | QAQC | `qaqc` | `openai/gpt-6-luna` (GPT-6 Luna) | subagent (OpenCode credits) |
 | Auditor | **not a subagent** | `mistral-large-4-0` (Mistral Large 4) | **`qa_qc/vibe_audit.ps1`** (read-only) |
 | Secondary coder / gather | (spawned ad hoc) | `opencode-go/qwen3.8-flash` (Qwen3.8 Flash) | subagent |
@@ -34,6 +34,17 @@ GLM 5.3, GLM 5.3 Flash, DeepSeek V4.1 Flash — is dispatched through the **`vib
 CLI** (skill `mistral-cli`), not through an OpenCode provider. Four distinct
 families: architect DeepSeek / coder GLM / QAQC OpenAI / auditor Mistral; the
 architect must NOT absorb the auditor gate.
+
+**GLM 5.3 / GLM 5.3 Flash are Mistral-CLI-only (owner direction 2026-12-15).**
+Both are dispatched exclusively through the `vibe` CLI (skill `mistral-cli`):
+`qa_qc/vibe_coder.ps1 -Model zai-glm-5-3` (default) or
+`-Model zai-glm-5-3-flash`. Never route a GLM model through an OpenCode provider
+— `opencode-go/glm-5.3-flash` is **forbidden**. The `coder` subagent fallback runs
+`opencode-go/qwen3.8-flash` (non-GLM) and exists only for when the Mistral CLI
+adapter cannot be used. Operational note: `zai-glm-5-3-flash` stays permitted via
+the CLI, but it degenerated on its first real multi-step dispatch (repeated-token
+tool-call args, 0 writes); use `zai-glm-5-3` for multi-step tool loops and Flash
+only for single-shot probes.
 
 **Vibe CLI dispatch (required for the coder and auditor).** Two repo adapters
 implement the skill's contract (`qa_qc/vibe_coder.ps1`, `qa_qc/vibe_audit.ps1`).
@@ -48,7 +59,7 @@ complete.
 powershell -NoProfile -File qa_qc\vibe_coder.ps1 `
   -Repo "C:\Git\Corpus Architect" -PromptFile "$env:TEMP\opencode\vibe\coder-1\brief.md" `
   -AllowPath 'corpus_architect/**','tests/**','schemas/**','pyproject.toml' `
-  -EvidenceDir "$env:TEMP\opencode\vibe\coder-1" -Model zai-glm-5-3-flash
+  -EvidenceDir "$env:TEMP\opencode\vibe\coder-1" -Model zai-glm-5-3
 
 # Auditor — read-only. Enables only read_file (+ grep); proves the checkout was
 # not modified by comparing a status+binary-diff hash before and after.
@@ -80,7 +91,9 @@ remain); and now the **Mistral API is depleted**, so the Mistral-hosted roles ru
 on the Vibe CLI subscription instead. The `mistral` OpenCode key was scoped
 `APIKeyScope.vibe` and rejected its GLM entries; catalog-listed is not
 dispatchable. Standing rule: no `alibaba-token-plan` dispatches until restored;
-Mistral-hosted models go through `vibe`. Where genuine cross-family scepticism
+Mistral-hosted models go through `vibe`; **GLM 5.3 / GLM 5.3 Flash are
+Mistral-CLI-only — never `opencode-go/glm-5.3-flash` or any OpenCode provider**.
+Where genuine cross-family scepticism
 matters (adversarial falsification on a high-blast-radius task), spawn an
 independent checker from a family outside the four ad hoc and record it in the
 task report. Lower-tier fetch/gather work may be pushed to

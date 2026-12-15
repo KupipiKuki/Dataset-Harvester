@@ -1,6 +1,7 @@
 # vibe_coder.ps1 — bounded-write Mistral Vibe CLI coder adapter (contract: skill `mistral-cli`, recipe 2)
 #
-# Dispatches a bounded coding task to a Vibe-hosted model (default GLM 5.3 Flash),
+# Dispatches a bounded coding task to a Vibe-hosted model (default GLM 5.3;
+# GLM 5.3 / GLM 5.3 Flash are Mistral-CLI-only -- never an OpenCode provider),
 # requires a CLEAN checkout, verifies the receipt (exit 0, outcome finished,
 # active_model matches), and FAILS CLOSED unless every changed path matches the
 # allowlist and at least one path changed.
@@ -9,7 +10,7 @@
 #   powershell -NoProfile -File qa_qc\vibe_coder.ps1 `
 #     -Repo "C:\Git\Corpus Architect" -PromptFile "$env:TEMP\opencode\vibe\coder-1.md" `
 #     -AllowPath 'corpus_architect/**','tests/**','schemas/**','pyproject.toml' `
-#     -EvidenceDir "$env:TEMP\opencode\vibe\coder-1" -Model zai-glm-5-3-flash
+#     -EvidenceDir "$env:TEMP\opencode\vibe\coder-1" -Model zai-glm-5-3
 #
 # Exits 0 only when the bounded write is usable; otherwise writes the receipt and exits 1.
 
@@ -19,7 +20,7 @@ param(
     [Parameter(Mandatory = $true)][string]$PromptFile,
     [Parameter(Mandatory = $true)][string[]]$AllowPath,
     [Parameter(Mandatory = $true)][string]$EvidenceDir,
-    [string]$Model = 'zai-glm-5-3-flash',
+    [string]$Model = 'zai-glm-5-3',
     [int]$TimeLimit = 1800,
     [int]$MaxTurns = 40
 )

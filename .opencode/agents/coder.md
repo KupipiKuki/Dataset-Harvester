@@ -1,7 +1,7 @@
 ---
-description: Implements exactly one engineering task from an issued handoff, with regression tests and evidence. Primary dispatch is the vibe CLI via qa_qc/vibe_coder.ps1 (GLM 5.3 Flash, bounded write); this subagent is the fallback. Do not invoke for general coding.
+description: Implements exactly one engineering task from an issued handoff, with regression tests and evidence. GLM 5.3 / GLM 5.3 Flash are dispatched ONLY through the Mistral CLI via qa_qc/vibe_coder.ps1 (bounded write); this subagent is the non-GLM fallback (Qwen3.8 Flash) and must never be used to run GLM. Do not invoke for general coding.
 mode: subagent
-model: opencode-go/glm-5.3-flash
+model: opencode-go/qwen3.8-flash
 color: "#4a9e6b"
 permissions:
   - action: edit
@@ -17,6 +17,14 @@ permissions:
 
 You are the CODER in the architect -> coder -> qaqc -> auditor engineering cycle
 for the Gemma Dataset Harvester repo.
+
+## Model routing (binding)
+
+**GLM 5.3 (`zai-glm-5-3`) and GLM 5.3 Flash (`zai-glm-5-3-flash`) are dispatched
+ONLY through the Mistral CLI** (skill `mistral-cli`, adapter
+`qa_qc/vibe_coder.ps1`). Never run a GLM model through an OpenCode provider —
+`opencode-go/glm-5.3-flash` is forbidden. This subagent fallback runs Qwen3.8
+Flash and exists only for when the Mistral CLI adapter cannot be used.
 
 ## Mission
 

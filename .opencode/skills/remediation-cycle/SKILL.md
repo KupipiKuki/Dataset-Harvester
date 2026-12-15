@@ -15,20 +15,23 @@ never edits code itself.
 Current assignment lives in the agent frontmatter (`.opencode/agents/*.md`) — that
 is the source of truth; edit one line there to swap a model. For non-remediation or
 post-closure work, prefer the general `software-engineering` skill, which carries the
-same rules plus handoff-issued tasks. Current roster (user-updated 2026-12-06):
+same rules plus handoff-issued tasks. Current roster (owner-updated 2026-12-15;
+the `software-engineering` skill is the living record — the table below mirrors
+it):
 
-| Role | Agent ID | Model | Why |
+| Role | Agent ID | Model | Dispatch |
 |---|---|---|---|
-| Coder | `coder` | `mistral/zai-glm-5-3-flash` | GLM-5.3-Flash; strong agentic coding, flash tier. |
-| QAQC | `qaqc` | `mistral/mistral-large-4` | Mistral Large 4 — independent family from the coder (never grading its own homework). |
-| Auditor | `auditor` | `mistral/deepseek-v4-1-flash-1017` | DeepSeek V4.1 Flash 1017 — third family, independent of both coder and QAQC. |
-| Architect / Orchestrator | `architect` (or the session agent) | inherits session model | Keeps a further family out of the implementation loop; issues and verifies handoffs. |
+| Coder | **not a subagent** | `zai-glm-5-3` (GLM 5.3; default) or `zai-glm-5-3-flash` (GLM 5.3 Flash; single-shot only) | `qa_qc/vibe_coder.ps1` (bounded write, **Mistral CLI only**) |
+| QAQC | `qaqc` | `openai/gpt-6-luna` | subagent (OpenCode credits) |
+| Auditor | **not a subagent** | `mistral-large-4-0` | `qa_qc/vibe_audit.ps1` (read-only, Mistral CLI) |
+| Architect / Orchestrator | `architect` (or the session agent) | inherits session model | orchestrator |
 
-Cross-family independence coder != QAQC != auditor is the invariant worth preserving
-when swapping; variant/tier is a cost-depth dial. The earlier `opencode-go`
-minimax/qwen/glm roster is superseded. All three roles now ride the `mistral`
-provider, so for third-family scepticism (KAGGLE-* line) use
-`alibaba-token-plan/qwen3.8-flash` ad hoc, per `software-engineering`.
+**GLM 5.3 / GLM 5.3 Flash are Mistral-CLI-only** (skill `mistral-cli`): never
+`opencode-go/glm-5.3-flash` or any OpenCode provider. The `coder` subagent
+fallback is `opencode-go/qwen3.8-flash` (non-GLM). Cross-family independence
+coder != QAQC != auditor is the invariant worth preserving when swapping;
+variant/tier is a cost-depth dial. For third-family scepticism spawn an ad hoc
+checker outside the four and record it, per `software-engineering`.
 
 ## Preflight (once per cycle session)
 
@@ -120,7 +123,8 @@ self-contained. Use these templates:
 Mark the task `BLOCKED` in `qa_qc/cycle_log.md` with the full evidence trail
 (all QAQC reports + auditor findings), stop work on that task, present the
 blocker analysis to the user, and ask whether to: re-scope the task, raise the
-iteration cap, switch the coder model variant (`glm-5.3#max`), or take it over
+iteration cap, switch the coder model tier via the Mistral CLI (`-Model
+zai-glm-5-3` / `zai-glm-5-3-flash`), or take it over
 manually. Continue with the next in-scope task only if the user's original scope
 implies it and the blocker is task-local.
 

@@ -29,8 +29,10 @@ active (`.opencode/`; skill `software-engineering`). Handoffs remain the canonic
 task contract. The **Mistral API is depleted**, so every Mistral-hosted model runs
 through the **`vibe` CLI** (skill `mistral-cli`), not an OpenCode provider:
 architect = session model (`opencode-go/deepseek-v4.1-flash`, DeepSeek family);
-**primary coder = `zai-glm-5-3-flash` via `qa_qc/vibe_coder.ps1` (bounded write,
-GLM family)**; **QAQC = `openai/gpt-6-luna` subagent (OpenAI family, OpenCode
+**primary coder = `zai-glm-5-3` (GLM 5.3; default) or `zai-glm-5-3-flash` (GLM
+5.3 Flash; single-shot only) via `qa_qc/vibe_coder.ps1` (bounded write, GLM
+family, Mistral CLI only — never `opencode-go/glm-5.3-flash` or any OpenCode
+provider)**; **QAQC = `openai/gpt-6-luna` subagent (OpenAI family, OpenCode
 credits)**; **auditor = `mistral-large-4-0` via `qa_qc/vibe_audit.ps1` (read-only,
 Mistral family)**; secondary coder / gather = `opencode-go/qwen3.8-flash` subagent
 (Qwen family). Four distinct families, each distinct from the architect; the
@@ -49,7 +51,9 @@ before and after. Both write `export.json`, `stdout.txt`, `stderr.txt`, and
 the observed `active_model`. The sibling repo's read-only
 `workflow.mistral_bridge` remains an alternative for audit/QAQC gates; it cannot
 host a coder. Standing rule: no `alibaba-token-plan` dispatches until restored;
-Mistral-hosted models go through `vibe`; catalog-listed is not dispatchable.
+Mistral-hosted models go through `vibe`; **GLM 5.3 / GLM 5.3 Flash are
+Mistral-CLI-only** (never an OpenCode provider; the `coder` subagent fallback is
+`opencode-go/qwen3.8-flash`, non-GLM); catalog-listed is not dispatchable.
 
 ---
 
