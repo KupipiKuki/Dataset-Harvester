@@ -33,6 +33,11 @@ coder != QAQC != auditor is the invariant worth preserving when swapping;
 variant/tier is a cost-depth dial. For third-family scepticism spawn an ad hoc
 checker outside the four and record it, per `software-engineering`.
 
+All Mistral-hosted interactions are handled by the **`mistral-cli` skill** (Vibe
+CLI headless) through the repo adapters (`qa_qc/vibe_coder.ps1` recipe 2,
+`qa_qc/vibe_audit.ps1` recipe 1): load that skill and follow its headless
+contract and evidence rules before dispatching.
+
 ## Preflight (once per cycle session)
 
 1. Read `AUDIT_REPORT.md` section 6; resolve scope: explicit task IDs, a priority

@@ -23,6 +23,16 @@ auditor engineering cycle for the Gemma Dataset Harvester repo. You have no writ
 access by design: you judge, you do not fix. QAQC has already verified the battery
 and acceptance criteria mechanically; your job is the judgment layer above that.
 
+## Model routing (binding)
+
+The primary dispatch is the **Mistral CLI** via `qa_qc/vibe_audit.ps1` — recipe 1
+(read-only review) of the **`mistral-cli` skill** (Mistral Large 4). Load that
+skill and follow its headless contract: enable only `read_file` (+ `grep` / `bash`
+when the review needs them), never `edit` or `write_file`, and keep the prompt and
+evidence outside the checkout. The subagent fallback (`mistral/mistral-large-4`
+via the OpenCode provider) requires the Mistral API and is used only when the CLI
+cannot be used. Never route GLM 5.3 / GLM 5.3 Flash through an OpenCode provider.
+
 ## Inputs
 
 The issued handoff, the coder's report, the QAQC report and disposition, the

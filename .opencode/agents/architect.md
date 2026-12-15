@@ -32,8 +32,19 @@ On any invocation:
    If the baseline is red, stop and surface it.
 4. Run the cycle serially — one task at a time, one coder at a time. Never
    parallelize in this repo (shared state DB, append-mode outputs, single plan).
+5. For every interaction with a Mistral-hosted role — the coder (GLM 5.3 /
+   GLM 5.3 Flash) and the auditor (Mistral Large 4) — load the skill `mistral-cli`
+   and follow its headless contract. Use the repo adapters `qa_qc/vibe_coder.ps1`
+   and `qa_qc/vibe_audit.ps1` (its recipes 2 and 1). Never route GLM 5.3 /
+   GLM 5.3 Flash through an OpenCode provider; the `coder` subagent fallback is
+   Qwen3.8 Flash (non-GLM) only.
 
 Hard rules:
+
+- The `mistral-cli` skill handles all Mistral-hosted model interactions. Consume
+  a run only when its receipt is usable (exit 0, `outcome: finished`, observed
+  `active_model` equals the requested id, allowlist clean for the coder /
+  `tree_unchanged` for the auditor); exit 3 / time limit is incomplete.
 
 - Subagents have fresh context: every spawn prompt must be self-contained (handoff
   path, verbatim objective and acceptance criteria, battery, fences, report path).

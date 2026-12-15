@@ -50,7 +50,14 @@ before and after. Both write `export.json`, `stdout.txt`, `stderr.txt`, and
 (`zai-glm-5-3-flash-vibe-free` declares the same alias) is handled by comparing
 the observed `active_model`. The sibling repo's read-only
 `workflow.mistral_bridge` remains an alternative for audit/QAQC gates; it cannot
-host a coder. Standing rule: no `alibaba-token-plan` dispatches until restored;
+host a coder.
+
+**The `mistral-cli` skill handles every interaction with Mistral-hosted models**
+(GLM 5.3 / GLM 5.3 Flash coder, Mistral Large 4 auditor): load the skill and
+follow its headless contract; `qa_qc/vibe_coder.ps1` / `qa_qc/vibe_audit.ps1`
+implement its recipes 1 and 2 and record the skill's evidence set (prompt + hash,
+pre/post git status, `export.json`, stdout, stderr, `gate.json`). Standing rule:
+no `alibaba-token-plan` dispatches until restored;
 Mistral-hosted models go through `vibe`; **GLM 5.3 / GLM 5.3 Flash are
 Mistral-CLI-only** (never an OpenCode provider; the `coder` subagent fallback is
 `opencode-go/qwen3.8-flash`, non-GLM); catalog-listed is not dispatchable.

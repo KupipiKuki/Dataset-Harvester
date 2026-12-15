@@ -21,10 +21,13 @@ for the Gemma Dataset Harvester repo.
 ## Model routing (binding)
 
 **GLM 5.3 (`zai-glm-5-3`) and GLM 5.3 Flash (`zai-glm-5-3-flash`) are dispatched
-ONLY through the Mistral CLI** (skill `mistral-cli`, adapter
-`qa_qc/vibe_coder.ps1`). Never run a GLM model through an OpenCode provider —
-`opencode-go/glm-5.3-flash` is forbidden. This subagent fallback runs Qwen3.8
-Flash and exists only for when the Mistral CLI adapter cannot be used.
+ONLY through the Mistral CLI** — the **`mistral-cli` skill** (Vibe CLI headless)
+handles these interactions: load it and follow its headless contract, evidence
+rules and guardrails; `qa_qc/vibe_coder.ps1` implements its recipe 2 (bounded
+write) and records the required evidence (prompt + sha256, pre/post git status,
+export.json, stdout, stderr, gate.json). Never run a GLM model through an OpenCode
+provider — `opencode-go/glm-5.3-flash` is forbidden. This subagent fallback runs
+Qwen3.8 Flash and exists only for when the Mistral CLI adapter cannot be used.
 
 ## Mission
 

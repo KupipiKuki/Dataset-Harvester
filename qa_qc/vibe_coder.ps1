@@ -54,6 +54,14 @@ if (-not (Test-Path $EvidenceDir)) { New-Item -ItemType Directory -Force $Eviden
 $PromptFile = (Resolve-Path $PromptFile).Path
 $EvidenceDir = (Resolve-Path $EvidenceDir).Path
 
+# Evidence per the `mistral-cli` skill contract: keep the prompt (or its hash) and
+# the pre/post git state beside export.json/stdout/stderr/gate.json.
+$promptHash = (Get-FileHash -Algorithm SHA256 -Path $PromptFile).Hash.ToLower()
+Copy-Item -Path $PromptFile -Destination (Join-Path $EvidenceDir 'prompt.md') -Force
+$headBefore = (& git -C $Repo rev-parse HEAD 2>&1 | Out-String).Trim()
+$beforeStatus = (& git -C $Repo status --porcelain -uall 2>&1 | Out-String)
+[IO.File]::WriteAllText((Join-Path $EvidenceDir 'pre_status.txt'), "HEAD: $headBefore`n$beforeStatus", [Text.UTF8Encoding]::new($false))
+
 $before = Get-Porcelain $Repo
 if ($before.Count -gt 0) {
     Write-Error "Clean checkout required; found $($before.Count) changed/untracked path(s): $($before -join '; ')"
@@ -74,6 +82,9 @@ $code = $LASTEXITCODE
 $elapsed = [Math]::Round(((Get-Date) - $started).TotalSeconds, 1)
 
 $after = Get-Porcelain $Repo
+$headAfter = (& git -C $Repo rev-parse HEAD 2>&1 | Out-String).Trim()
+$afterStatus = (& git -C $Repo status --porcelain -uall 2>&1 | Out-String)
+[IO.File]::WriteAllText((Join-Path $EvidenceDir 'post_status.txt'), "HEAD: $headAfter`n$afterStatus", [Text.UTF8Encoding]::new($false))
 $changed = @($after | ForEach-Object { Get-Path $_ } | Where-Object { $_ } | Sort-Object -Unique)
 $outside = @($changed | Where-Object { -not (Test-Allow $_ $AllowPath) })
 
@@ -83,6 +94,12 @@ if (Test-Path $exportPath) { $export = Get-Content $exportPath -Raw -Encoding UT
 
 $summary = [ordered]@{
     mode            = 'bounded-write'
+    prompt_file     = $PromptFile
+    prompt_sha256   = $promptHash
+    head_before     = $headBefore
+    head_after      = $headAfter
+    pre_status_file = (Join-Path $EvidenceDir 'pre_status.txt')
+    post_status_file = (Join-Path $EvidenceDir 'post_status.txt')
     requested_model = $Model
     observed_model  = if ($export) { $export.config.active_model } else { $null }
     outcome         = if ($export) { $export.outcome } else { $null }

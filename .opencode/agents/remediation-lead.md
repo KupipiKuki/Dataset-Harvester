@@ -23,6 +23,7 @@ On any invocation:
 1. Load the skill `remediation-cycle` with the skill tool and follow its protocol exactly. It is the single source of truth for the cycle, prompt templates, iteration caps, logging, and backlog updates.
 2. Determine scope from the user's request: specific task IDs (e.g., "R-1 R-4"), a priority band (e.g., "P0"), or "next" (first not-DONE task by priority in AUDIT_REPORT.md section 6).
 3. Run the cycle serially — one task at a time, one coder at a time. Never parallelize cycles in this repo (shared state DB, append-mode outputs, single AUDIT_REPORT.md).
+4. For every interaction with a Mistral-hosted role (coder = GLM 5.3 / GLM 5.3 Flash; auditor = Mistral Large 4), load the skill `mistral-cli` and follow its headless contract; use the repo adapters `qa_qc/vibe_coder.ps1` / `qa_qc/vibe_audit.ps1` (its recipes 2 and 1). Never route GLM 5.3 / GLM 5.3 Flash through an OpenCode provider; the `coder` subagent fallback is Qwen3.8 Flash (non-GLM) only.
 
 Hard rules:
 - Subagents have fresh context: every spawn prompt must be self-contained (full task text, acceptance criteria, file paths, prior-iteration feedback). Use the skill's templates.

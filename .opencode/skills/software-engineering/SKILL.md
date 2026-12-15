@@ -52,6 +52,20 @@ Prompts and evidence live OUTSIDE the checkout
 (`%TEMP%\opencode\vibe\<task>\`), so the tree stays clean and the receipt is
 complete.
 
+**The `mistral-cli` skill handles every Mistral-hosted interaction.** Before
+dispatching any Mistral-hosted role (GLM 5.3 / GLM 5.3 Flash coder; Mistral Large
+4 auditor; DeepSeek V4.1 Flash if used ad hoc), load the skill `mistral-cli` and
+follow its headless contract, evidence rules and guardrails. The repo adapters
+implement its recipes (`qa_qc/vibe_coder.ps1` = recipe 2 bounded write;
+`qa_qc/vibe_audit.ps1` = recipe 1 read-only) and record the evidence the skill
+requires: `prompt.md` + prompt SHA-256, pre/post `git status`, `export.json`,
+`stdout.txt`, `stderr.txt`, and `gate.json`. Consume a run only on the skill's
+terms: exit 0, `outcome: finished`, observed `active_model` equals the requested
+id, the coder's path allowlist clean (external `git status --porcelain -uall`
+check) or the auditor's `tree_unchanged: true`. Exit 3 / a time limit is
+incomplete, never success. Never pass `--auto-approve` against a non-disposable
+tree, and never route GLM 5.3 / GLM 5.3 Flash through an OpenCode provider.
+
 ```powershell
 # Coder — bounded write. Requires a CLEAN checkout; fails closed unless every
 # changed path matches -AllowPath, at least one path changed, exit 0,
