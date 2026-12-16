@@ -795,3 +795,9 @@ Newest entries at the bottom. Backlog of record: `AUDIT_REPORT.md` section 6.
   - `REQ-2026-12-15-003`: C-01 min_new_rows 100000 failed + C-02 require_providers [kaggle] failed → 1/3 → **outcome request-more** (accepted false, 0.3333); NO refine_proposal; lessons `refine {proposed:false, reason:"no expressible tightening..."}`; harvest 654.6 s; no clear-request.
 - Both records: 0 schema errors + `validate_attempt_record` OK; D3 J1 suitability shape; lessons `refine` blocks + lessons CLI verified.
 - Evidence: CA `qa_qc/reports/LIVE-E2E-V2_2026-12-15.md` addendum (CA `06b5d65`). No harvester code change.
+## CROSS-REPO — LIVE E2E v2 cap-branch check (attempt 3 at cap, attempt 4 past cap) through Harvester v0.10.0-exec1c (WSL2) — DONE 2026-12-16
+- Same below-gate refine request `REQ-2026-12-15-002`, `GEMMA_EXEC1C_BACKEND=wsl2`, judge unconfigured (D3); `--attempt 3` then `--attempt 4`.
+- **Attempt 3** (`attempt == REFINE_MAX_ATTEMPTS`): `outcome=refine` (accepted false, confidence 0.5, exit 0), proposal `seq_len 150` on C-02; harvest 658.0 s; no clear-request (non-terminal).
+- **Attempt 4** (`attempt > REFINE_MAX_ATTEMPTS`): `outcome=exhausted` (accepted false, confidence 0.5), **no refine_proposal**; reason names the attempt cap (not source exhaustion); harvest 650.6 s; invocations include **clear-request (exit 0)** — terminal; D3 J1; 0 schema errors + validate OK; lessons `refine {proposed:false, reason:"attempt cap: attempt 4 exceeds REFINE_MAX_ATTEMPTS (3) refine proposals; no further proposal"}`.
+- Lessons CLI over attempts 1, 3, 4: `refine: 2, exhausted: 1`, refine `{proposed: 2, skipped: 1, reasons: {<cap reason>: 1}}`, malformed 0.
+- Evidence: CA `qa_qc/reports/LIVE-E2E-V2_2026-12-15.md` addendum §10 (CA `ced76ba`). No harvester code change.
