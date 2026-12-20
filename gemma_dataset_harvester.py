@@ -10806,6 +10806,7 @@ _ACTION_LEVERS = (
     "--open-request", "--clear-request", "--list-requests", "--unlock",
     "--export-check", "--decide-license", "--decide-split-role",
     "--retire-source", "--defer-source", "--duplicate-report",
+    "--release-build", "--release-gate",
 )
 
 # The modifier consumption map, read off the helper bodies (LEVER-GUARD-1
@@ -10891,6 +10892,8 @@ def _active_action_levers(args: argparse.Namespace) -> List[str]:
         "--retire-source": args.retire_source is not None,
         "--defer-source": args.defer_source is not None,
         "--duplicate-report": args.duplicate_report is True,
+        "--release-build": args.release_build is not None,
+        "--release-gate": args.release_gate is not None,
     }
     return [name for name in _ACTION_LEVERS if present[name]]
 
@@ -13177,6 +13180,956 @@ def _run_duplicate_report(
         _release_run_lock(lock_path)
 
 
+# ---------------------------------------------------------------------------
+# DBF-G4-RELEASE-GATE (design record
+# handoffs/DBF-G4-RELEASE-GATE_design.md; agreement row G4 of
+# CA_DATABASE_FINALIZATION_HANDOFF.md): the whole-view release gate plus
+# the frozen-subset builder.
+#
+# The G4 defect class: an approved-contributor list alone does not remove
+# rows from the materialized views, so "route completed" could coexist
+# with export-check exit 3. Closure: release ONLY a frozen package whose
+# full intended views pass the export gate with exit 0, reconcile exactly
+# to the reviewed contributors and nonempty counts, carry verified
+# private-internal destination scope, and hold split integrity across
+# the EXACT submitted bytes.
+#
+# Two standalone action levers, dispatched in run()'s pre-work window
+# immediately after _lever_guard and BEFORE the --config read (the
+# release spec is self-contained JSON; categories.yaml is never
+# required/read for them):
+#   --release-build SPEC.json  build the frozen package from a source
+#                              candidate named in the spec (consistent
+#                              state-DB backup + approved-only view rows
+#                              + byte-exact staging/provenance + redacted
+#                              release_config.yaml + manifest), then run
+#                              the release gate on it and return its
+#                              exit code;
+#   --release-gate SPEC.json   read-only verification of an existing
+#                              frozen package (the package state DB is
+#                              COPIED to a temp file before
+#                              HarvesterStateDB opens it — the gate
+#                              never mutates package_dir).
+#
+# Exit codes: 0 gate passed; RUN_EXIT_EXPORT_BLOCKED (3) blocked receipt
+# written with sorted machine-readable issues; RUN_EXIT_LOCKED (2)
+# build-only (source run lock held, nothing built). Spec/precondition/
+# input faults are bounded single-line ValueErrors in the existing
+# pre-work idiom (nothing created, nothing written).
+#
+# Falsification anchors: the six "DBF-G4-RELEASE-GATE anchor X" comments
+# below are the unique mutation sites pinned by tests/test_release_gate.py's
+# copy-based mutants (a)-(f); they must stay one-per-module and attached
+# to their statement.
+# ---------------------------------------------------------------------------
+RELEASE_SPEC_SCHEMA_VERSION = 1
+RELEASE_MANIFEST_SCHEMA_VERSION = 1
+RELEASE_DESTINATION_SCOPE = "private-internal"
+RELEASE_GATE_MODE = "release-gate"
+_RELEASE_MANIFEST_NAME = "release_package_manifest.json"
+_RELEASE_CONFIG_NAME = "release_config.yaml"
+_RELEASE_DB_NAME = "harvester_state.db"
+_RELEASE_OUT_DIR_NAME = "harvested_datasets"
+_RELEASE_VIEW_NAMES = ("train.jsonl", "eval.jsonl")
+_RELEASE_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _release_atomic_write_text(path: Path, text: str) -> None:
+    """DBF-G4: the R-9 atomic write discipline (temp + fsync + os.replace,
+    UTF-8 with LF line endings) for the package's yaml/json hand-written
+    documents."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _release_atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
+    """DBF-G4: atomic JSON document write for the release manifest and the
+    release receipt — indent-2, allow_nan=False (RFC 8259 §6, the same
+    interchange grammar the strict gate enforces on the views), LF, and
+    deterministic key order (the dict's insertion order is the document
+    order; both writers construct their payloads in the documented field
+    order)."""
+    _release_atomic_write_text(path, json.dumps(payload, indent=2, allow_nan=False) + "\n")
+
+
+def _release_write_view(path: Path, records: List[Dict[str, Any]]) -> None:
+    """DBF-G4: atomic JSONL write for a package view. Each record is the
+    PARSED source row re-serialized without NaN (the strict scan already
+    rejects nonstandard literals, so allow_nan=False is a belt-and-braces
+    guarantee, not a second parser)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        for rec in records:
+            fh.write(json.dumps(rec, ensure_ascii=False, allow_nan=False) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _load_release_spec(spec_path: str, *, for_build: bool) -> Dict[str, Any]:
+    """DBF-G4: strict load + validation of a release spec (E2). Every
+    violation is a bounded single-line ValueError naming the field path;
+    nothing is created or written by the caller on the way out. Returns
+    the normalized spec (paths as Paths, expected-view-hash and pin
+    defaults applied, `source_config` present only in build mode)."""
+    if not isinstance(spec_path, str) or not spec_path.strip():
+        raise ValueError("release spec path must be a non-empty string")
+    path = Path(spec_path)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError(f"release spec not found: {spec_path}")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"release spec unreadable or invalid JSON: {spec_path}"
+            f" ({type(exc).__name__})"
+        )
+    if not isinstance(raw, dict):
+        raise ValueError(f"release spec must be a JSON object: {spec_path}")
+    allowed = {
+        "schema_version", "destination_scope", "categories",
+        "approved_contributors", "package_dir", "expected_view_hashes",
+        "expected_manifest_sha256", "report_path",
+    }
+    if for_build:
+        allowed.add("source_config")
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise ValueError(
+            f"release spec unknown key(s): {', '.join('spec.' + k for k in unknown)}"
+        )
+    required = {
+        "schema_version", "destination_scope", "categories",
+        "approved_contributors", "package_dir",
+    }
+    if for_build:
+        required.add("source_config")
+    missing = sorted(k for k in required if k not in raw)
+    if missing:
+        raise ValueError(
+            f"release spec missing key(s): {', '.join('spec.' + k for k in missing)}"
+        )
+
+    version = raw.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != RELEASE_SPEC_SCHEMA_VERSION:
+        raise ValueError("spec.schema_version: must be the exact integer 1")
+
+    # DBF-G4-RELEASE-GATE anchor A (destination-scope refusal)
+    if raw.get("destination_scope") != RELEASE_DESTINATION_SCOPE:
+        raise ValueError('spec.destination_scope: must be exactly "private-internal"')
+
+    cats = raw.get("categories")
+    if (
+        not isinstance(cats, list)
+        or not cats
+        or any(not isinstance(c, str) or not c.strip() for c in cats)
+        or len(set(cats)) != len(cats)
+    ):
+        raise ValueError(
+            "spec.categories: must be a non-empty unique list of non-empty strings"
+        )
+
+    contribs = raw.get("approved_contributors")
+    if not isinstance(contribs, list) or not contribs:
+        raise ValueError("spec.approved_contributors: must be a non-empty list")
+    approved: List[Dict[str, Any]] = []
+    seen_keys = set()
+    for idx, item in enumerate(contribs):
+        if not isinstance(item, dict) or set(item) != {
+            "dataset_id", "category", "revision", "rows"
+        }:
+            raise ValueError(
+                f"spec.approved_contributors[{idx}]: exact keys"
+                " {dataset_id, category, revision, rows} required"
+            )
+        for field in ("dataset_id", "category", "revision"):
+            value = item[field]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"spec.approved_contributors[{idx}].{field}:"
+                    " must be a non-empty string"
+                )
+        rows = item["rows"]
+        if isinstance(rows, bool) or not isinstance(rows, int) or rows < 1:
+            raise ValueError(
+                f"spec.approved_contributors[{idx}].rows:"
+                " must be an exact integer >= 1"
+            )
+        if item["category"] not in cats:
+            raise ValueError(
+                f"spec.approved_contributors[{idx}].category:"
+                " not in spec.categories"
+            )
+        key = (item["dataset_id"], item["category"], item["revision"])
+        if key in seen_keys:
+            raise ValueError(
+                f"spec.approved_contributors[{idx}]: duplicate"
+                " (dataset_id, category, revision)"
+            )
+        seen_keys.add(key)
+        approved.append(
+            {
+                "dataset_id": item["dataset_id"],
+                "category": item["category"],
+                "revision": item["revision"],
+                "rows": rows,
+            }
+        )
+
+    pkg_value = raw.get("package_dir")
+    if not isinstance(pkg_value, str) or not pkg_value.strip():
+        raise ValueError("spec.package_dir: must be a non-empty string")
+    package_dir = Path(pkg_value)
+
+    expected_view_hashes: Dict[str, Dict[str, str]] = {}
+    evh = raw.get("expected_view_hashes")
+    if evh is not None:
+        if not isinstance(evh, dict) or not evh:
+            raise ValueError(
+                "spec.expected_view_hashes: must be a non-empty mapping"
+                " category -> view -> sha256"
+            )
+        for cat, views in evh.items():
+            if cat not in cats:
+                raise ValueError(
+                    f"spec.expected_view_hashes.{cat}: category not in spec.categories"
+                )
+            if not isinstance(views, dict) or not views:
+                raise ValueError(
+                    f"spec.expected_view_hashes.{cat}: must be a non-empty mapping"
+                )
+            for view, digest in views.items():
+                if view not in _RELEASE_VIEW_NAMES:
+                    raise ValueError(
+                        f"spec.expected_view_hashes.{cat}.{view}:"
+                        " view must be train.jsonl or eval.jsonl"
+                    )
+                if not isinstance(digest, str) or not _RELEASE_HEX64_RE.fullmatch(digest):
+                    raise ValueError(
+                        f"spec.expected_view_hashes.{cat}.{view}:"
+                        " must be a 64-hex lowercase sha256"
+                    )
+            expected_view_hashes[cat] = dict(views)
+
+    pin = raw.get("expected_manifest_sha256")
+    if pin is not None and (
+        not isinstance(pin, str) or not _RELEASE_HEX64_RE.fullmatch(pin)
+    ):
+        raise ValueError(
+            "spec.expected_manifest_sha256: must be a 64-hex lowercase sha256"
+        )
+
+    report_value = raw.get("report_path")
+    if report_value is not None and (
+        not isinstance(report_value, str) or not report_value.strip()
+    ):
+        raise ValueError("spec.report_path: must be a non-empty string")
+    report_path = (
+        Path(report_value)
+        if report_value is not None
+        else Path(str(package_dir) + ".release_gate_report.json")
+    )
+    try:
+        report_path.resolve().relative_to(package_dir.resolve())
+    except ValueError:
+        pass
+    else:
+        raise ValueError("spec.report_path: must not be inside spec.package_dir")
+
+    source_config: Optional[str] = None
+    if for_build:
+        sc = raw.get("source_config")
+        if not isinstance(sc, str) or not sc.strip():
+            raise ValueError(
+                "spec.source_config: must be a non-empty string"
+                " (required for --release-build)"
+            )
+        source_config = sc
+
+    return {
+        "schema_version": RELEASE_SPEC_SCHEMA_VERSION,
+        "destination_scope": raw["destination_scope"],
+        "categories": list(cats),
+        "approved_contributors": approved,
+        "package_dir": package_dir,
+        "report_path": report_path,
+        "expected_view_hashes": expected_view_hashes,
+        "expected_manifest_sha256": pin,
+        "source_config": source_config,
+    }
+
+
+def _release_bounded_fault(prefix: str, exc: BaseException) -> ValueError:
+    """Collapse a config/YAML fault into the bounded single-line pre-work
+    ValueError idiom (first line only, hard length cap)."""
+    first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+    return ValueError(f"{prefix}: {first[:300]}")
+
+
+def _release_backup_state_db(src_path: Path, dst_path: Path) -> None:
+    """DBF-G4 (E3): consistent SQLite backup of the source state DB into
+    the package. The sqlite3 backup API produces a byte-consistent copy
+    of an open-or-closed database without engaging Python-level state;
+    the source is opened READ-ONLY (mode=ro URI) so the build cannot
+    modify it; PRAGMA integrity_check must come back ok on the copy or
+    the build refuses."""
+    if not src_path.exists():
+        raise ValueError(f"release-build: source state DB not found: {src_path}")
+    try:
+        src = sqlite3.connect(src_path.resolve().as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise ValueError(
+            f"release-build: cannot open source state DB {src_path}"
+            f" ({type(exc).__name__})"
+        )
+    try:
+        dst = sqlite3.connect(str(dst_path))
+        try:
+            src.backup(dst)
+            row = dst.execute("PRAGMA integrity_check").fetchone()
+        finally:
+            dst.close()
+    except sqlite3.Error as exc:
+        raise ValueError(
+            f"release-build: source state DB backup failed ({type(exc).__name__})"
+        )
+    finally:
+        src.close()
+    if row is None or str(row[0]).strip().lower() != "ok":
+        raise ValueError(
+            f"release-build: backup integrity_check not ok for {src_path}"
+        )
+
+
+def _release_build_package(spec: Dict[str, Any], source_cfg: Dict[str, Any]) -> None:
+    """DBF-G4 (E3): build the frozen package into a temp staging directory
+    under the destination's parent, then rename it into place (no partial
+    package on failure; the temp tree is removed). The caller holds the
+    source run lock."""
+    package_dir = spec["package_dir"]
+    src_out = Path(source_cfg["harvester"]["output_dir"])
+    src_db = Path(source_cfg["harvester"]["state_db"])
+    parent = package_dir.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    staging_root = Path(tempfile.mkdtemp(prefix=".release-build-", dir=parent))
+    try:
+        # 1. consistent state-DB backup (source read-only, integrity ok)
+        _release_backup_state_db(src_db, staging_root / _RELEASE_DB_NAME)
+        pkg_out = staging_root / _RELEASE_OUT_DIR_NAME
+        # 2. strict source view scan -> approved-only package views +
+        #    byte-exact staging/provenance copies
+        contributor_rows: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+        view_row_counts: Dict[Tuple[str, str], int] = {}
+        for cat in spec["categories"]:
+            approved_keys = {
+                (c["dataset_id"], c["revision"])
+                for c in spec["approved_contributors"]
+                if c["category"] == cat
+            }
+            cat_dir = pkg_out / cat
+            cat_dir.mkdir(parents=True, exist_ok=True)
+            for view_name in _RELEASE_VIEW_NAMES:
+                records, failures = _scan_gate_view(src_out / cat / view_name)
+                if failures:
+                    raise ValueError(
+                        f"release-build: source view {cat}/{view_name}"
+                        f" failed strict scan ({failures[0]['reason']})"
+                    )
+                kept: List[Dict[str, Any]] = []
+                for _line_no, rec in records:
+                    key = (str(rec.get("source_dataset")), str(rec.get("sha")).strip())
+                    # DBF-G4-RELEASE-GATE anchor F (approved-only view filter)
+                    if key in approved_keys:
+                        kept.append(rec)
+                        info = contributor_rows.setdefault(
+                            (cat, key[0], key[1]), {"rows": 0, "views": []}
+                        )
+                        info["rows"] += 1
+                        if view_name not in info["views"]:
+                            info["views"].append(view_name)
+                _release_write_view(cat_dir / view_name, kept)
+                view_row_counts[(cat, view_name)] = len(kept)
+            src_cat_dir = src_out / cat
+            for ds_id, sha in sorted(approved_keys):
+                for side_path in (
+                    _corpus_staging_path(src_cat_dir, ds_id, sha),
+                    _provenance_path(src_cat_dir, ds_id, sha),
+                ):
+                    if side_path.exists():
+                        dst = cat_dir / "staging" / side_path.name
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(side_path, dst)
+        # 3. release_config.yaml — the source config with package-absolute
+        #    output_dir/state_db, api_key redacted, spec categories only
+        pkg_harvester = dict(source_cfg["harvester"])
+        pkg_harvester["output_dir"] = (
+            package_dir / _RELEASE_OUT_DIR_NAME
+        ).resolve().as_posix()
+        pkg_harvester["state_db"] = (package_dir / _RELEASE_DB_NAME).resolve().as_posix()
+        pkg_llm = dict(pkg_harvester.get("local_llm") or {})
+        pkg_llm["api_key"] = ""
+        pkg_harvester["local_llm"] = pkg_llm
+        pkg_cfg = {
+            "harvester": pkg_harvester,
+            "categories": {
+                cat: dict(source_cfg["categories"][cat]) for cat in spec["categories"]
+            },
+        }
+        validate_config(pkg_cfg)
+        _release_atomic_write_text(
+            staging_root / _RELEASE_CONFIG_NAME,
+            yaml.safe_dump(pkg_cfg, sort_keys=False, default_flow_style=False),
+        )
+        # 4. release_package_manifest.json — every package file except the
+        #    manifest itself, sorted posix relative paths
+        views: Dict[str, Dict[str, Any]] = {}
+        for cat in spec["categories"]:
+            views[cat] = {}
+            for view_name in _RELEASE_VIEW_NAMES:
+                vpath = pkg_out / cat / view_name
+                views[cat][view_name] = {
+                    "exists": vpath.exists(),
+                    "rows": view_row_counts[(cat, view_name)],
+                    "sha256": _file_sha256(vpath) if vpath.exists() else None,
+                    "bytes": vpath.stat().st_size if vpath.exists() else 0,
+                }
+        files = []
+        for f in staging_root.rglob("*"):
+            if f.is_file():
+                rel = f.relative_to(staging_root).as_posix()
+                files.append(
+                    {
+                        "path": rel,
+                        "sha256": _file_sha256(f),
+                        "bytes": f.stat().st_size,
+                    }
+                )
+        files.sort(key=lambda entry: entry["path"])
+        manifest = {
+            "schema_version": RELEASE_MANIFEST_SCHEMA_VERSION,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "harvester_version": HARVESTER_VERSION,
+            "destination_scope": spec["destination_scope"],
+            "categories": list(spec["categories"]),
+            "views": views,
+            "contributors": [
+                {
+                    "dataset_id": ds_id,
+                    "category": cat,
+                    "revision": sha,
+                    "rows": info["rows"],
+                    "views": sorted(info["views"]),
+                }
+                for (cat, ds_id, sha), info in sorted(contributor_rows.items())
+            ],
+            "files": files,
+        }
+        _release_atomic_write_json(staging_root / _RELEASE_MANIFEST_NAME, manifest)
+        # 5. rename into place (package_dir was validated absent-or-empty;
+        #    an empty directory has to go for the rename)
+        if package_dir.exists():
+            try:
+                package_dir.rmdir()
+            except OSError:
+                raise ValueError(
+                    f"release-build: package_dir is not empty: {package_dir}"
+                )
+        os.rename(staging_root, package_dir)
+    except BaseException:
+        shutil.rmtree(staging_root, ignore_errors=True)
+        raise
+
+
+def _release_gate_verify(
+    spec: Dict[str, Any],
+    package_dir: Path,
+    pkg_cfg: Dict[str, Any],
+    manifest: Dict[str, Any],
+    state_db: Optional[HarvesterStateDB],
+) -> Dict[str, Any]:
+    """DBF-G4 (E4): the eight verification checks over the frozen package.
+    Read-only — collects issues; never mutates package_dir (the state DB
+    handed in is already a temp-file copy). Returns the E5 receipt."""
+    issues: List[str] = []
+    cats = list(spec["categories"])
+    pkg_out = package_dir / _RELEASE_OUT_DIR_NAME
+    manifest_path = package_dir / _RELEASE_MANIFEST_NAME
+
+    # ---- check 1: frozen manifest integrity
+    manifest_sha = _file_sha256(manifest_path)
+    files_missing: List[str] = []
+    files_extra: List[str] = []
+    hash_mismatches: List[str] = []
+    listed: Dict[str, Dict[str, Any]] = {}
+    manifest_files = manifest.get("files")
+    manifest_shape_ok = (
+        isinstance(manifest.get("schema_version"), int)
+        and not isinstance(manifest.get("schema_version"), bool)
+        and manifest.get("schema_version") == RELEASE_MANIFEST_SCHEMA_VERSION
+        and isinstance(manifest.get("created_at"), str)
+        and bool(manifest.get("created_at", "").strip())
+        and isinstance(manifest.get("harvester_version"), str)
+        and bool(manifest.get("harvester_version", "").strip())
+        and isinstance(manifest.get("destination_scope"), str)
+        and isinstance(manifest.get("categories"), list)
+        and all(isinstance(c, str) for c in manifest.get("categories", []))
+        and isinstance(manifest.get("views"), dict)
+        and isinstance(manifest.get("contributors"), list)
+        and isinstance(manifest_files, list)
+    )
+    if not manifest_shape_ok:
+        issues.append("MANIFEST_MISMATCH: manifest shape invalid")
+    if isinstance(manifest_files, list):
+        for entry in manifest_files:
+            if (
+                not isinstance(entry, dict)
+                or not isinstance(entry.get("path"), str)
+                or not entry.get("path")
+                or not isinstance(entry.get("sha256"), str)
+                or isinstance(entry.get("bytes"), bool)
+                or not isinstance(entry.get("bytes"), int)
+            ):
+                issues.append("MANIFEST_MISMATCH: files entry shape invalid")
+                continue
+            listed[entry["path"]] = entry
+        manifest_rel = manifest_path.relative_to(package_dir).as_posix()
+        actual_set = {
+            f.relative_to(package_dir).as_posix()
+            for f in package_dir.rglob("*")
+            if f.is_file()
+        }
+        for rel, entry in sorted(listed.items()):
+            p = package_dir / rel
+            if not p.is_file():
+                files_missing.append(rel)
+                continue
+            # DBF-G4-RELEASE-GATE anchor E (manifest sha256 verification)
+            if (_file_sha256(p) != entry["sha256"]) or (
+                p.stat().st_size != entry["bytes"]
+            ):
+                hash_mismatches.append(rel)
+        for rel in sorted(actual_set - set(listed)):
+            if rel != manifest_rel:
+                files_extra.append(rel)
+    for rel in files_missing:
+        issues.append(f"MISSING_FILE: {rel}")
+    for rel in files_extra:
+        issues.append(f"EXTRA_FILE: {rel}")
+    for rel in hash_mismatches:
+        issues.append(f"HASH_MISMATCH: {rel}")
+    if manifest.get("harvester_version") != HARVESTER_VERSION:
+        issues.append(
+            "MANIFEST_MISMATCH: harvester_version does not match the running harvester"
+        )
+    if manifest.get("destination_scope") != RELEASE_DESTINATION_SCOPE:
+        issues.append("DESTINATION_SCOPE: manifest destination_scope is not private-internal")
+    if list(manifest.get("categories") or []) != cats:
+        issues.append("MANIFEST_MISMATCH: manifest categories do not match the spec")
+    manifest_verified = (
+        manifest_shape_ok and not files_missing and not files_extra and not hash_mismatches
+    )
+    pin = spec.get("expected_manifest_sha256")
+    if pin is not None and pin != manifest_sha:
+        issues.append("EXPECTED_MANIFEST_MISMATCH: manifest sha256 does not match the spec pin")
+
+    # ---- check 2: package config sanity (paths inside the package,
+    # matching the frozen layout; api_key empty is expected, never checked)
+    harvester_cfg = pkg_cfg["harvester"]
+    config_paths_ok = (
+        Path(harvester_cfg["state_db"]).resolve()
+        == (package_dir / _RELEASE_DB_NAME).resolve()
+        and Path(harvester_cfg["output_dir"]).resolve() == pkg_out.resolve()
+    )
+    if not config_paths_ok:
+        issues.append(
+            "CONFIG_PATH_MISMATCH: release_config state_db/output_dir do not"
+            " match the package layout"
+        )
+
+    # ---- checks 3/5/6 inputs: strict view scan + recomputed view facts
+    recomputed_views: Dict[str, Dict[str, Any]] = {}
+    view_records: Dict[Tuple[str, str], List[Tuple[int, Dict[str, Any]]]] = {}
+    manifest_views = manifest.get("views") if isinstance(manifest.get("views"), dict) else {}
+    actual_contributors: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    for cat in cats:
+        recomputed_views[cat] = {}
+        cat_dir = pkg_out / cat
+        for view_name in _RELEASE_VIEW_NAMES:
+            vpath = cat_dir / view_name
+            records, failures = _scan_gate_view(vpath)
+            view_records[(cat, view_name)] = records
+            entry = {
+                "exists": vpath.exists(),
+                "rows": len(records),
+                "sha256": _file_sha256(vpath) if vpath.exists() else None,
+                "bytes": vpath.stat().st_size if vpath.exists() else 0,
+            }
+            recomputed_views[cat][view_name] = entry
+            for failure in failures:
+                issues.append(
+                    f"VIEW_FAILURE: {cat}/{view_name} {failure['reason']}"
+                )
+            cat_views = manifest_views.get(cat)
+            if not isinstance(cat_views, dict) or cat_views.get(view_name) != entry:
+                issues.append(
+                    f"VIEW_HASH_MISMATCH: {cat}/{view_name} does not match the manifest"
+                )
+            expected = spec["expected_view_hashes"].get(cat, {}).get(view_name)
+            if expected is not None and expected != entry["sha256"]:
+                issues.append(
+                    f"EXPECTED_VIEW_HASH_MISMATCH: {cat}/{view_name}"
+                    " does not match the spec pin"
+                )
+            for _line_no, rec in records:
+                info = actual_contributors.setdefault(
+                    (cat, str(rec.get("source_dataset")), str(rec.get("sha")).strip()),
+                    {"rows": 0, "views": []},
+                )
+                info["rows"] += 1
+                if view_name not in info["views"]:
+                    info["views"].append(view_name)
+    actual_contributor_list = [
+        {
+            "dataset_id": ds_id,
+            "category": cat,
+            "revision": sha,
+            "rows": info["rows"],
+            "views": sorted(info["views"]),
+        }
+        for (cat, ds_id, sha), info in sorted(actual_contributors.items())
+    ]
+    manifest_contributors = manifest.get("contributors")
+    if manifest_contributors != actual_contributor_list:
+        issues.append(
+            "MANIFEST_MISMATCH: manifest contributors do not match the package views"
+        )
+
+    # ---- check 4: export gate exit-0 semantics on the package
+    allowlist = _license_allowlist_from_config(harvester_cfg.get("license_allowlist"))
+    if state_db is not None:
+        gate_report, all_resolved = build_export_gate_report(
+            pkg_out, state_db, cats, allowlist
+        )
+        gate_contributors = [
+            {
+                "dataset_id": e["dataset_id"],
+                "category": e["category"],
+                "revision": e["revision"],
+                "rows": e["rows"],
+                "views": list(e.get("views", [])),
+                "verdict": e.get("verdict"),
+                "reason": e.get("reason"),
+            }
+            for cat in cats
+            for e in gate_report["categories"][cat]["contributors"]
+        ]
+        if gate_report["view_failures_total"]:
+            for cat in cats:
+                for failure in gate_report["categories"][cat]["view_failures"]:
+                    issues.append(
+                        f"VIEW_FAILURE: {cat}/{failure['view']} {failure['reason']}"
+                    )
+        if gate_report["contributors_total"] < 1:
+            issues.append("EXPORT_GATE_BLOCKED: contributors_total < 1")
+        if gate_report["contributors_blocked"] > 0 or not all_resolved:
+            for c in gate_contributors:
+                if c["verdict"] != "ALLOWED":
+                    issues.append(
+                        f"EXPORT_GATE_BLOCKED: {c['category']}/{c['dataset_id']}"
+                        f"@{c['revision']} {c['verdict']}/{c['reason']}"
+                    )
+        export_gate_summary = {
+            "contributors_total": gate_report["contributors_total"],
+            "contributors_blocked": gate_report["contributors_blocked"],
+            "view_failures_total": gate_report["view_failures_total"],
+            "rows_considered": gate_report["rows_considered"],
+            "contributors": gate_contributors,
+        }
+    else:
+        gate_contributors = []
+        issues.append(
+            "STATE_DB_UNREADABLE: package harvester_state.db cannot be opened"
+        )
+        export_gate_summary = {
+            "contributors_total": 0,
+            "contributors_blocked": 0,
+            "view_failures_total": 0,
+            "rows_considered": 0,
+            "contributors": [],
+        }
+
+    # ---- check 5: nonempty counts (both views of every in-scope category)
+    for cat in cats:
+        for view_name in _RELEASE_VIEW_NAMES:
+            entry = recomputed_views[cat][view_name]
+            # DBF-G4-RELEASE-GATE anchor B (nonempty-view enforcement)
+            if not entry["exists"] or entry["rows"] <= 0:
+                issues.append(f"EMPTY_VIEW: {cat}/{view_name} has no rows")
+
+    # ---- check 6: exact approved-ledger reconciliation
+    actual_map = {
+        (c["dataset_id"], c["category"], c["revision"]): c["rows"]
+        for c in gate_contributors
+    }
+    approved_map = {
+        (c["dataset_id"], c["category"], c["revision"]): c["rows"]
+        for c in spec["approved_contributors"]
+    }
+    # DBF-G4-RELEASE-GATE anchor D (approved-ledger reconciliation)
+    missing = sorted(k for k in approved_map if k not in actual_map)
+    extra = sorted(k for k in actual_map if k not in approved_map)
+    row_mismatches = [
+        {
+            "dataset_id": k[0],
+            "category": k[1],
+            "revision": k[2],
+            "approved_rows": approved_map[k],
+            "actual_rows": actual_map[k],
+        }
+        for k in sorted(set(approved_map) & set(actual_map))
+        if approved_map[k] != actual_map[k]
+    ]
+    for k in missing:
+        issues.append(f"MISSING_CONTRIBUTOR: {k[1]}/{k[0]}@{k[2]}")
+    for k in extra:
+        issues.append(f"EXTRA_CONTRIBUTOR: {k[1]}/{k[0]}@{k[2]}")
+    for m in row_mismatches:
+        issues.append(
+            f"ROW_MISMATCH: {m['category']}/{m['dataset_id']}@{m['revision']}"
+            f" approved {m['approved_rows']} row(s), actual {m['actual_rows']}"
+        )
+
+    # ---- check 7: split integrity across the exact package
+    train_hashes = set()
+    eval_hashes = set()
+    orphan_rows = 0
+    ownership_mismatches = 0
+    for cat in cats:
+        for view_name in _RELEASE_VIEW_NAMES:
+            split = "train" if view_name == "train.jsonl" else "eval"
+            target = train_hashes if split == "train" else eval_hashes
+            for _line_no, rec in view_records[(cat, view_name)]:
+                content_sha = _record_content_sha(rec)
+                if content_sha is None:
+                    orphan_rows += 1
+                    continue
+                target.add(content_sha)
+                if state_db is None:
+                    ownership_mismatches += 1
+                    continue
+                claim = state_db.lookup_content(content_sha)
+                if claim is None or claim.get("split") != split:
+                    ownership_mismatches += 1
+    overlap = train_hashes & eval_hashes
+    # DBF-G4-RELEASE-GATE anchor C (train/eval split-leak enforcement)
+    if overlap:
+        issues.append(
+            f"SPLIT_LEAK: {len(overlap)} content hash(es) appear in both"
+            " train and eval views"
+        )
+    if orphan_rows:
+        issues.append(
+            f"SPLIT_OWNERSHIP: {orphan_rows} row(s) without a computable content hash"
+        )
+    if ownership_mismatches:
+        issues.append(
+            f"SPLIT_OWNERSHIP: {ownership_mismatches} row(s) whose content_index"
+            " split does not match the view"
+        )
+
+    # ---- check 8: destination scope (spec is validated private-internal;
+    # the re-check is defense in depth, the manifest check is the real one)
+    if spec.get("destination_scope") != RELEASE_DESTINATION_SCOPE:
+        issues.append("DESTINATION_SCOPE: spec destination_scope is not private-internal")
+    if manifest.get("destination_scope") != RELEASE_DESTINATION_SCOPE:
+        issues.append("DESTINATION_SCOPE: manifest destination_scope is not private-internal")
+
+    issues = sorted(set(issues))
+    status = "passed" if not issues else "blocked"
+    return {
+        "schema_version": RELEASE_SPEC_SCHEMA_VERSION,
+        "mode": RELEASE_GATE_MODE,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "harvester_version": HARVESTER_VERSION,
+        "package_dir": str(package_dir),
+        "destination_scope": spec["destination_scope"],
+        "status": status,
+        "exit_code": 0 if status == "passed" else RUN_EXIT_EXPORT_BLOCKED,
+        "categories": cats,
+        "approved_contributors": len(spec["approved_contributors"]),
+        "views": recomputed_views,
+        "manifest": {
+            "sha256": manifest_sha,
+            "verified": manifest_verified,
+            "files_checked": len(listed),
+            "files_missing": files_missing,
+            "files_extra": files_extra,
+            "hash_mismatches": hash_mismatches,
+        },
+        "reconciliation": {
+            "actual_contributors": len(actual_map),
+            "approved_contributors": len(approved_map),
+            "missing_contributors": [
+                {"dataset_id": k[0], "category": k[1], "revision": k[2]}
+                for k in missing
+            ],
+            "extra_contributors": [
+                {"dataset_id": k[0], "category": k[1], "revision": k[2]}
+                for k in extra
+            ],
+            "row_mismatches": row_mismatches,
+        },
+        "export_gate": export_gate_summary,
+        "split_integrity": {
+            "ok": not overlap and not orphan_rows and not ownership_mismatches,
+            "train_hashes": len(train_hashes),
+            "eval_hashes": len(eval_hashes),
+            "orphan_rows": orphan_rows,
+            "overlap": len(overlap),
+            "ownership_mismatches": ownership_mismatches,
+        },
+        "issues": issues,
+    }
+
+
+def _release_gate_check(spec: Dict[str, Any]) -> int:
+    """DBF-G4 (E4/E5): run the read-only release gate over the frozen
+    package named in the (already validated) spec. Precondition faults
+    (missing package/config/manifest, invalid config or manifest JSON)
+    raise a bounded single-line ValueError with NOTHING written; every
+    verification failure is collected into the blocked receipt (atomic
+    write to spec.report_path, outside the package) and the run returns
+    RUN_EXIT_EXPORT_BLOCKED (3). The package state DB is copied to a
+    temp file before HarvesterStateDB opens it — package_dir is never
+    mutated, no lock is taken, nothing is written inside it."""
+    package_dir = spec["package_dir"]
+    if not package_dir.is_dir():
+        raise ValueError(f"release-gate: package_dir not found: {package_dir}")
+    config_path = package_dir / _RELEASE_CONFIG_NAME
+    if not config_path.is_file():
+        raise ValueError(f"release-gate: release_config.yaml missing in {package_dir}")
+    try:
+        pkg_cfg = validate_config(yaml.safe_load(config_path.read_text(encoding="utf-8")))
+    except ConfigError as exc:
+        raise _release_bounded_fault("release-gate: release_config.yaml invalid", exc)
+    except yaml.YAMLError as exc:
+        raise _release_bounded_fault("release-gate: release_config.yaml invalid YAML", exc)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(
+            f"release-gate: release_config.yaml unreadable ({type(exc).__name__})"
+        )
+    manifest_path = package_dir / _RELEASE_MANIFEST_NAME
+    if not manifest_path.is_file():
+        raise ValueError(
+            f"release-gate: release_package_manifest.json missing in {package_dir}"
+        )
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"release-gate: release_package_manifest.json invalid JSON"
+            f" ({type(exc).__name__})"
+        )
+    if not isinstance(manifest, dict):
+        raise ValueError("release-gate: release_package_manifest.json must be a JSON object")
+    db_path = package_dir / _RELEASE_DB_NAME
+    if not db_path.is_file():
+        raise ValueError(f"release-gate: harvester_state.db missing in {package_dir}")
+    with tempfile.TemporaryDirectory(prefix="release-gate-") as tmp_dir:
+        db_copy = Path(tmp_dir) / _RELEASE_DB_NAME
+        shutil.copy2(db_path, db_copy)
+        state_db: Optional[HarvesterStateDB] = None
+        try:
+            state_db = HarvesterStateDB(str(db_copy))
+            receipt = _release_gate_verify(spec, package_dir, pkg_cfg, manifest, state_db)
+        except sqlite3.Error:
+            receipt = _release_gate_verify(spec, package_dir, pkg_cfg, manifest, None)
+        finally:
+            if state_db is not None:
+                state_db.close()
+    exit_code = receipt["exit_code"]
+    _release_atomic_write_json(spec["report_path"], receipt)
+    LOG.info(
+        f"Release gate: {receipt['status']} (exit {exit_code}),"
+        f" {len(receipt['issues'])} issue(s) -> {spec['report_path']}"
+    )
+    for issue in receipt["issues"]:
+        LOG.warning(f"RELEASE-GATE-ISSUE: {issue}")
+    return exit_code
+
+
+def _run_release_build(spec_path: str) -> int:
+    """--release-build: build the frozen release subset package from the
+    source candidate named in the spec, then run the release gate on the
+    built package and return its exit code (0 passed / 3 blocked; 2 when
+    the source run lock is held — nothing built). The whole read phase
+    holds the source run lock (mode "release-build"); malformed source
+    views/config/DB are bounded pre-work-style ValueErrors with nothing
+    created."""
+    if yaml is None:
+        raise RuntimeError(
+            "`PyYAML` package is required to read the source configuration"
+            " file; install it with `pip install PyYAML` (see requirements.txt)."
+        )
+    _configure_console_logging()
+    spec = _load_release_spec(spec_path, for_build=True)
+    package_dir = spec["package_dir"]
+    if package_dir.exists():
+        if not (package_dir.is_dir() and not any(package_dir.iterdir())):
+            raise ValueError(
+                f"release-build: package_dir exists and is not empty: {package_dir}"
+            )
+    source_cfg_path = Path(spec["source_config"])
+    try:
+        source_cfg = validate_config(
+            yaml.safe_load(source_cfg_path.read_text(encoding="utf-8"))
+        )
+    except FileNotFoundError:
+        raise ValueError(f"release-build: source config not found: {spec['source_config']}")
+    except ConfigError as exc:
+        raise _release_bounded_fault("release-build: source config invalid", exc)
+    except yaml.YAMLError as exc:
+        raise _release_bounded_fault("release-build: source config invalid YAML", exc)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(
+            f"release-build: source config unreadable ({type(exc).__name__})"
+        )
+    unknown_cats = [c for c in spec["categories"] if c not in source_cfg["categories"]]
+    if unknown_cats:
+        raise ValueError(
+            "release-build: spec category(ies) absent from the source config:"
+            f" {', '.join(unknown_cats)}"
+        )
+    lock_path = _run_lock_path(source_cfg["harvester"])
+    if not _acquire_run_lock(lock_path, "release-build"):
+        return RUN_EXIT_LOCKED
+    try:
+        _release_build_package(spec, source_cfg)
+    finally:
+        _release_run_lock(lock_path)
+    return _release_gate_check(spec)
+
+
+def _run_release_gate(spec_path: str) -> int:
+    """--release-gate: read-only verification of an existing frozen
+    release package against the approved ledger (E4). Never mutates
+    package_dir; writes only the receipt, outside the package."""
+    if yaml is None:
+        raise RuntimeError(
+            "`PyYAML` package is required to read the package configuration"
+            " file; install it with `pip install PyYAML` (see requirements.txt)."
+        )
+    _configure_console_logging()
+    spec = _load_release_spec(spec_path, for_build=False)
+    return _release_gate_check(spec)
+
+
 def run(argv: Optional[List[str]] = None) -> int:
     """
     R-9-hardened entry point (the pre-R-9 main() body), extended by the
@@ -13249,9 +14202,12 @@ def run(argv: Optional[List[str]] = None) -> int:
     exactly ONE action lever (--revise, --recover, --clear-schema-cache,
     --list-deadletters, --open-request, --clear-request, --list-requests,
     --unlock, --export-check, --decide-license, --decide-split-role,
-    --retire-source, --defer-source, and the BARE --duplicate-report
+    --retire-source, --defer-source, the BARE --duplicate-report
     audit — with a PATH the flag is a --defer-source input, not an
-    action); two or more refuse, instead of one being silently dropped
+    action — and the DBF-G4 release levers --release-build/--release-gate,
+    which dispatch immediately after the guard, BEFORE the --config
+    read, because the release spec is self-contained); two or more
+    refuse, instead of one being silently dropped
     or the recovery block silently co-firing them. The harvest-mode
     knobs (--workers/--timeout/--no-schema-cache/--kaggle-config/
     --discovery-config) refuse with any action lever, and a scoping/
@@ -13390,6 +14346,45 @@ def run(argv: Optional[List[str]] = None) -> int:
         " clean single allowlist match). Writes"
         " export_gate_report.json; exits RUN_EXIT_EXPORT_BLOCKED (3) when"
         " anything is blocked or requires review.",
+    )
+    parser.add_argument(
+        "--release-build",
+        type=str,
+        default=None,
+        metavar="SPEC_JSON",
+        help="DBF-G4-RELEASE-GATE: build a frozen release subset package"
+        " from the source candidate named in SPEC_JSON (strict release"
+        " spec: schema_version 1, destination_scope private-internal,"
+        " categories + approved_contributors with exact rows). Copies a"
+        " consistent SQLite backup of the source state DB, writes ONLY"
+        " the approved contributors' view rows plus byte-exact"
+        " staging/provenance sidecars, a redacted release_config.yaml"
+        " (api_key empty) and release_package_manifest.json into"
+        " spec.package_dir (must not exist or be empty), then runs the"
+        " release gate on the built package and writes the receipt"
+        " (default <package_dir>.release_gate_report.json). Exits 0 gate"
+        " passed / 3 blocked / 2 source run lock held. Standalone action"
+        " lever: combine with nothing else (the pre-work lever guard"
+        " enforces it); no --config is read - the spec is"
+        " self-contained.",
+    )
+    parser.add_argument(
+        "--release-gate",
+        type=str,
+        default=None,
+        metavar="SPEC_JSON",
+        help="DBF-G4-RELEASE-GATE: read-only verification of an existing"
+        " frozen release package against the approved ledger in"
+        " SPEC_JSON: frozen manifest integrity (sha256/bytes/exact file"
+        " set), package config sanity, recomputed view hashes, the"
+        " strict export gate with exit-0 semantics (every contributor"
+        " ALLOWED, zero view failures), nonempty train/eval counts per"
+        " category, exact approved-ledger reconciliation and"
+        " cross-package train/eval split integrity (content_index"
+        " ownership, no leak), destination scope private-internal."
+        " Writes the release receipt (never inside the package); exits 0"
+        " passed / 3 blocked. Never mutates package_dir. Standalone"
+        " action lever: combine with nothing else; no --config is read.",
     )
     parser.add_argument(
         "--duplicate-report",
@@ -13630,6 +14625,17 @@ def run(argv: Optional[List[str]] = None) -> int:
     # nothing happened; see _lever_guard for the action set and the
     # modifier consumption map).
     _lever_guard(args)
+
+    # DBF-G4-RELEASE-GATE: dispatch the two release levers BEFORE the
+    # --config read — the release spec is self-contained JSON, the
+    # default categories.yaml is never required/read for them (the
+    # levers validate their own inputs and raise the same bounded
+    # single-line pre-work ValueErrors on any fault; nothing was
+    # executed before this point).
+    if args.release_build is not None:
+        return _run_release_build(str(args.release_build))
+    if args.release_gate is not None:
+        return _run_release_gate(str(args.release_gate))
 
     # R-9 (H-5): friendly dependency guards BEFORE any work. A missing
     # PyYAML previously died as AttributeError on the None sentinel.

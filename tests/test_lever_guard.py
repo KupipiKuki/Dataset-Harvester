@@ -103,11 +103,13 @@ ALL_ACTIONS = [
     "--open-request", "--clear-request", "--list-requests", "--unlock",
     "--export-check", "--decide-license", "--decide-split-role",
     "--retire-source", "--defer-source", "--duplicate-report",
+    "--release-build", "--release-gate",
 ]
 
 
 def test_action_set_pinned():
-    """L1: the ACTION lever set is exactly the fourteen flags (handoff §2)."""
+    """L1: the ACTION lever set is exactly the sixteen flags (handoff §2 +
+    DBF-G4-RELEASE-GATE additive release levers)."""
     assert list(gh._ACTION_LEVERS) == ALL_ACTIONS
 
 
@@ -148,6 +150,7 @@ def _ns(**overrides: Any) -> argparse.Namespace:
         "retired_by": None, "defer_note": None, "deferred_by": None,
         "decision": None, "decision_sha": None, "decision_note": None,
         "decided_by": None, "decision_split": None,
+        "release_build": None, "release_gate": None,
         "duplicate_threshold": gh.DUP_THRESHOLD_DEFAULT,
         "workers": gh.DEFAULT_HARVEST_WORKERS, "timeout": gh.GEMMA_TIMEOUT_SECONDS,
         "no_schema_cache": False, "kaggle_config": None, "discovery_config": None,
@@ -180,6 +183,8 @@ def test_active_levers_bare_vs_path_shape():
         "--decide-split-role": _ns(decide_split_role="org/x"),
         "--retire-source": _ns(retire_source="org/x"),
         "--defer-source": _ns(defer_source="org/x"),
+        "--release-build": _ns(release_build="spec.json"),
+        "--release-gate": _ns(release_gate="spec.json"),
     }
     for name, ns in single.items():
         assert gh._active_action_levers(ns) == [name], name
@@ -569,4 +574,69 @@ def test_malformed_request_id_guard_still_first(tmp_path):
         gh.run(["--config", str(tmp_path / "no_such.yaml"),
                 "--open-request", "not-a-req", "--clear-request", REQ_B])
     assert "not a valid request id" in str(excinfo.value)
+    _nothing_executed(paths)
+
+
+# ================================================ DBF-G4-RELEASE-GATE levers
+
+
+RELEASE_REFUSALS = [
+    # two release levers together
+    ["--release-build", "spec.json", "--release-gate", "spec.json"],
+    # release lever + another action lever
+    ["--release-build", "spec.json", "--export-check"],
+    ["--release-gate", "spec.json", "--recover", "org/x"],
+    ["--release-build", "spec.json", "--list-requests"],
+    # harvest knobs with a release lever (L2)
+    ["--release-build", "spec.json", "--workers", "2"],
+    ["--release-gate", "spec.json", "--timeout", "5"],
+    ["--release-gate", "spec.json", "--no-schema-cache"],
+    # dead scoping/input modifiers (the release levers consume none)
+    ["--release-build", "spec.json", "--category", "caps"],
+    ["--release-gate", "spec.json", "--dataset", "org/x"],
+    ["--release-build", "spec.json", "--decision", "allow"],
+    ["--release-gate", "spec.json", "--defer-note", "n"],
+]
+
+
+@pytest.mark.parametrize("argv", RELEASE_REFUSALS)
+def test_release_lever_refusals_pre_work_nothing_executed(tmp_path, argv):
+    """DBF-G4 E1: the two release levers are standalone ACTION levers —
+    combined with each other, any other action, any harvest knob or any
+    scoping/input modifier they refuse with the bounded single-line
+    pre-work ValueError (the config is never read: the path does not
+    exist), nothing executed."""
+    paths = _cfg(tmp_path)
+    with pytest.raises(ValueError) as excinfo:
+        gh.run(["--config", str(tmp_path / "no_such.yaml")] + argv)
+    msg = _assert_single_line_bounded(excinfo.value)
+    assert "--release-" in msg or "release" in " ".join(argv)
+    assert ("one action lever" in msg or "harvest-mode flag" in msg
+            or "consumed" in msg)
+    _nothing_executed(paths)
+
+
+def test_release_gate_passes_guard_and_fails_on_spec_before_config(tmp_path):
+    """DBF-G4 E1 ordering: a LONE --release-gate passes the lever guard
+    and dispatches BEFORE the --config read — the run fails on the
+    missing SPEC file (bounded ValueError), not on the equally missing
+    config (no FileNotFoundError), proving no config read happens."""
+    paths = _cfg(tmp_path)
+    with pytest.raises(ValueError) as excinfo:
+        gh.run(["--config", str(tmp_path / "no_such.yaml"),
+                "--release-gate", str(tmp_path / "no_such_spec.json")])
+    msg = _assert_single_line_bounded(excinfo.value)
+    assert "release spec not found" in msg
+    _nothing_executed(paths)
+
+
+def test_release_build_passes_guard_and_fails_on_spec_before_config(tmp_path):
+    """DBF-G4 E1 ordering: same pre-config dispatch pin for
+    --release-build."""
+    paths = _cfg(tmp_path)
+    with pytest.raises(ValueError) as excinfo:
+        gh.run(["--config", str(tmp_path / "no_such.yaml"),
+                "--release-build", str(tmp_path / "no_such_spec.json")])
+    msg = _assert_single_line_bounded(excinfo.value)
+    assert "release spec not found" in msg
     _nothing_executed(paths)

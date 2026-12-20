@@ -110,8 +110,15 @@ python gemma_dataset_harvester.py --clear-request REQ-2026-12-11-001
 `--revise`, `--recover`, `--clear-schema-cache`, `--list-deadletters`,
 `--open-request`, `--clear-request`, `--list-requests`, `--unlock`,
 `--export-check`, `--decide-license`, `--decide-split-role`,
-`--retire-source`, `--defer-source` and the **bare** `--duplicate-report`
-audit (with a PATH the flag is `--defer-source`'s input, not an action) —
+`--retire-source`, `--defer-source`, the **bare** `--duplicate-report`
+audit (with a PATH the flag is `--defer-source`'s input, not an action),
+and the DBF-G4 release levers `--release-build SPEC_JSON` /
+`--release-gate SPEC_JSON` (frozen-subset package builder and the
+whole-view release gate — both self-contained, no `--config` read;
+`--release-build` builds the package and then gates it, `--release-gate`
+verifies an existing package read-only; exit 3 means the gate blocked
+the release, see
+`handoffs/DBF-G4-RELEASE-GATE_operator_handoff.md`) —
 are mutually exclusive: two of them in one invocation refuse with a loud
 single-line error **before any work** (no config read, no lock, no DB
 file), instead of one being silently dropped or silently co-fired. The
