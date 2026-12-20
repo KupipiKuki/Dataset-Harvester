@@ -152,3 +152,37 @@ disposition), destination scope and cross-package train/eval split
 integrity. Passing `--export-check` on the source candidate is necessary
 context but never sufficient — only the release gate's exit 0 covers the
 released artifact.
+
+## 8. Downstream acceptance receipt and correlated release-delivery trace (Sol G3/G4 closure)
+
+The CA G3 acknowledgement (`architect_decision.ack.json`) confirms local
+disposition persistence only; it is not release acceptance. A release delivery
+must retain one correlated trace tying together:
+
+1. the CA disposition identity — `disposition_id`, `architect_decision.json`,
+   `architect_decision.ack.json` and the byte-identical outbox envelope
+   (request/record/seal/payload hashes);
+2. the frozen package exact identity — `release_package_manifest.json` sha256;
+3. this gate's receipt (`release_gate_report.json`) with `status: "passed"`,
+   `exit_code: 0`, `issues: []` and `manifest.sha256` equal to (2); and
+4. a downstream **consumer receipt** (`consumer_receipt.json`, kind
+   `corpus-architect-downstream-consumer-receipt`, schema_version 1) produced
+   by the receiving training/intake consumer that verifies, before
+   acceptance: disposition↔package correlation (approved contributors/revisions
+   match the package manifest), every package file hash/bytes against the
+   manifest and no extra/missing files, manifest/gate receipt hash equality,
+   nonempty train/eval views per category, split integrity `ok`, destination
+   scope `private-internal`, and the disposition's CA record/seal/decision/ack/
+   envelope/evidence pins; it records `accepted: true`, `accepted_at`,
+   `consumer`, and the check results.
+
+Retain the trace together (e.g. CA `release_trace/<request_id>/`):
+`release_spec.json`, the gate report(s), `release_package_manifest.json` (and
+the frozen package bytes), copies of the disposition decision/ack/envelope and
+evidence manifest, `consumer_receipt.json`, and a `release_delivery_trace.json`
+/ `.md` summary with all hashes; an offline verifier (`release_trace/verify_release_trace.py`)
+re-checks every cross-pin and package file hash without network. First live
+closure trace: CA `REQ-2026-12-20-002` / `DISP-REQ-2026-12-20-002-attempt-1`,
+frozen package manifest sha256
+`e893505d69507d5b4e3dd7fd68ad61d66d634fada53649fb21231d4640b38829`,
+gate exit 0, consumer `private-internal-training-intake` accepted.
