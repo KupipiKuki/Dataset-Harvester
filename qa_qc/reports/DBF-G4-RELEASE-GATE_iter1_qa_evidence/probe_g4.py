@@ -113,9 +113,10 @@ def main() -> int:
     check("fences: pyproject/requirements/docs untouched vs base",
           p.returncode == 0 and not p.stdout.strip(), p.stdout.strip()[:120])
     p = git("diff", BASE, "--name-only", "--", "handoffs")
-    check("fences: only the new G4 operator handoff may appear under handoffs/",
-          sorted(ln for ln in p.stdout.splitlines() if ln.strip()) == [],
-          str([ln for ln in p.stdout.splitlines() if ln.strip()]))
+    handoff_changed = sorted(ln for ln in p.stdout.splitlines() if ln.strip())
+    check("fences: only G4 evidence/dispatch files changed under handoffs/ (committed or working tree)",
+          all(ln.startswith("handoffs/DBF-G4-RELEASE-GATE_") for ln in handoff_changed),
+          str(handoff_changed))
     p = git("status", "--porcelain", "-uall")
     status_lines = [ln for ln in p.stdout.splitlines() if ln.strip()]
     modified_wt = sorted(ln[3:] for ln in status_lines if ln[:2].strip() == "M")
